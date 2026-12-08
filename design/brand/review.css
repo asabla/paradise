@@ -1,0 +1,21 @@
+body {
+  margin: 0;
+  background: var(--paradise-canvas);
+  color: var(--paradise-text);
+  font: var(--paradise-text-body)/var(--paradise-line-body) var(--paradise-font);
+}
+main { max-inline-size: 40rem; margin: auto; padding: var(--paradise-space-xl); }
+h1 { font-size: var(--paradise-text-title); }
+h2 { font-size: var(--paradise-text-heading); margin-block-start: var(--paradise-space-2xl); }
+fieldset { border: 1px solid var(--paradise-control-border); border-radius: var(--paradise-radius-control); }
+label { display: inline-flex; align-items: center; min-height: var(--paradise-size-control); }
+input { accent-color: var(--paradise-accent); }
+input:focus-visible { outline: var(--paradise-size-focus-ring) solid var(--paradise-focus); }
+.sizes, ul { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--paradise-space-xl); }
+figure { margin: 0; text-align: center; }
+figcaption { color: var(--paradise-text-muted); font-size: var(--paradise-text-small); }
+ul { padding: 0; list-style: none; }
+.positive { color: var(--paradise-positive); }
+.warning { color: var(--paradise-warning); }
+.danger { color: var(--paradise-danger); }
+.info { color: var(--paradise-info); }

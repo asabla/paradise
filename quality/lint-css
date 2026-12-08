@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+git ls-files -z -- '*.css' |
+  xargs -0 quality/node_modules/.bin/stylelint --config quality/.stylelintrc.json

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paradise brand review</title>
+  <link rel="stylesheet" href="../tokens.css">
+  <link rel="stylesheet" href="review.css">
+</head>
+<body>
+  <main>
+    <h1>Paradise brand review</h1>
+    <fieldset>
+      <legend>Theme</legend>
+      <label><input type="radio" name="theme" value="system" checked> System</label>
+      <label><input type="radio" name="theme" value="light"> Light</label>
+      <label><input type="radio" name="theme" value="dark"> Dark</label>
+    </fieldset>
+    <h2>Garden gate</h2>
+    <div class="sizes">
+      <figure><img width="16" height="16" src="mark.svg" alt="Paradise garden gate"><figcaption>16 px</figcaption></figure>
+      <figure><img width="24" height="24" src="mark.svg" alt="Paradise garden gate"><figcaption>24 px</figcaption></figure>
+      <figure><img width="48" height="48" src="mark.svg" alt="Paradise garden gate"><figcaption>48 px</figcaption></figure>
+    </div>
+    <h2>Status text</h2>
+    <ul>
+      <li class="positive">Ready</li>
+      <li class="warning">Degraded</li>
+      <li class="danger">Failed</li>
+      <li class="info">Pending</li>
+    </ul>
+  </main>
+  <script>
+    const preference = matchMedia('(prefers-color-scheme: dark)');
+    function updateTheme() {
+      const selection = document.querySelector('[name="theme"]:checked').value;
+      document.documentElement.dataset.theme = selection;
+      const dark = selection === 'dark' || (selection === 'system' && preference.matches);
+      for (const mark of document.querySelectorAll('figure img')) {
+        mark.src = dark ? 'mark-dark.svg' : 'mark.svg';
+      }
+    }
+    preference.addEventListener('change', updateTheme);
+    document.querySelector('fieldset').addEventListener('change', updateTheme);
+    updateTheme();
+  </script>
+</body>
+</html>
