@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Paradise garden gate">
+  <title>Paradise</title>
+  <path fill="#174F37" fill-rule="evenodd" d="M8 56V28a24 24 0 0 1 48 0v28H8Zm5-5h38V28a19 19 0 0 0-38 0v23Z"/>
+  <circle fill="#D9AA52" cx="32" cy="22" r="6"/>
+  <path fill="#174F37" d="M16 31c9 1 15 7 15 15-8-2-15-6-15-15ZM48 31c-9 1-15 7-15 15 8-2 15-6 15-15ZM13 51c7-6 13-8 18-6 4 2-4 4-8 11H13Zm38 0c-7-6-13-8-18-6 6 3 7 6 4 11h14Z"/>
+</svg>

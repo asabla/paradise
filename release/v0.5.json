@@ -1,0 +1,614 @@
+{
+  "release": "v0.5",
+  "tracker": 2,
+  "issues": [
+    {
+      "issue": 14,
+      "parent": 7,
+      "title": "Create framework starter templates and local debugging loop",
+      "dependsOn": [
+        30,
+        35,
+        36,
+        37,
+        39,
+        40,
+        41
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 15,
+      "parent": 5,
+      "title": "Automate strict checks from day one",
+      "dependsOn": [],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 16,
+      "parent": 5,
+      "title": "Record architecture decisions and contract compatibility",
+      "dependsOn": [
+        17
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 17,
+      "parent": 5,
+      "title": "Classify durable components and review modes",
+      "dependsOn": [],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 18,
+      "parent": 7,
+      "title": "Deliver the paradise CLI developer workflow",
+      "dependsOn": [
+        23,
+        27,
+        29
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 19,
+      "parent": 5,
+      "title": "Build a realistic integration and failure test harness",
+      "dependsOn": [
+        15,
+        20
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 20,
+      "parent": 7,
+      "title": "Provide reproducible local environment bootstrap",
+      "dependsOn": [
+        15
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 21,
+      "parent": 7,
+      "title": "Write developer and operator quickstarts",
+      "dependsOn": [
+        14,
+        18,
+        57,
+        65
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 22,
+      "parent": 6,
+      "title": "Establish identity and project-scoped authorization",
+      "dependsOn": [
+        17,
+        16
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 23,
+      "parent": 4,
+      "title": "Finalize versioned Agent API and CRDs",
+      "dependsOn": [
+        15,
+        16,
+        17
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 24,
+      "parent": 4,
+      "title": "Implement controller reconciliation and ownership",
+      "dependsOn": [
+        19,
+        23
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 25,
+      "parent": 4,
+      "title": "Implement release versions, rollout and rollback",
+      "dependsOn": [
+        24,
+        29,
+        45
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 26,
+      "parent": 4,
+      "title": "Implement lifecycle operations and resource quotas",
+      "dependsOn": [
+        22,
+        24
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 27,
+      "parent": 4,
+      "title": "Expose authenticated platform API and agent catalog",
+      "dependsOn": [
+        22,
+        23,
+        24
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 28,
+      "parent": 3,
+      "title": "Implement common OCI packaging and runtime profiles",
+      "dependsOn": [
+        29,
+        34
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 29,
+      "parent": 3,
+      "title": "Define stable runtime and capability contract",
+      "dependsOn": [
+        22,
+        23
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 30,
+      "parent": 3,
+      "title": "Implement Eve runtime adapter",
+      "dependsOn": [
+        28,
+        44,
+        45,
+        48
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 31,
+      "parent": 6,
+      "title": "Enforce tenant workload and data boundaries",
+      "dependsOn": [
+        19,
+        22,
+        23
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 32,
+      "parent": 6,
+      "title": "Audit sensitive actions and retention policies",
+      "dependsOn": [
+        22,
+        27
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 33,
+      "parent": 6,
+      "title": "Implement credential lifecycle and approved connectivity",
+      "dependsOn": [
+        22,
+        31
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 34,
+      "parent": 6,
+      "title": "Implement admission and artifact trust policies",
+      "dependsOn": [
+        22,
+        31
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 35,
+      "parent": 3,
+      "title": "Implement Pydantic AI and Vercel AI SDK adapters",
+      "dependsOn": [
+        28,
+        45,
+        48
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 36,
+      "parent": 3,
+      "title": "Implement Claude Agent SDK runtime adapter",
+      "dependsOn": [
+        28,
+        45,
+        46,
+        48
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 37,
+      "parent": 3,
+      "title": "Implement LangGraph and Deep Agents adapters",
+      "dependsOn": [
+        28,
+        45,
+        46,
+        48
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 38,
+      "parent": 12,
+      "title": "Install OpenShell Kubernetes infrastructure",
+      "dependsOn": [
+        20,
+        31
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 39,
+      "parent": 3,
+      "title": "Support CrewAI, LlamaIndex and custom OCI workloads",
+      "dependsOn": [
+        28,
+        45,
+        48
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 40,
+      "parent": 3,
+      "title": "Implement OpenAI Agents SDK adapter",
+      "dependsOn": [
+        28,
+        45,
+        48
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 41,
+      "parent": 3,
+      "title": "Implement Google ADK and Microsoft Agent Framework adapters",
+      "dependsOn": [
+        28,
+        45,
+        48
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 42,
+      "parent": 11,
+      "title": "Implement agent interoperability and client protocols",
+      "dependsOn": [
+        27,
+        29,
+        43
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 43,
+      "parent": 11,
+      "title": "Implement approved tool and integration catalog",
+      "dependsOn": [
+        29,
+        33
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 44,
+      "parent": 12,
+      "title": "Implement Eve OpenShell provider and runtime execution integration",
+      "dependsOn": [
+        29,
+        46,
+        47
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 45,
+      "parent": 11,
+      "title": "Provision durable workflow and session storage",
+      "dependsOn": [
+        19,
+        20,
+        22
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 46,
+      "parent": 12,
+      "title": "Implement authorized sandbox lifecycle service",
+      "dependsOn": [
+        22,
+        31,
+        38
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 47,
+      "parent": 12,
+      "title": "Support persistent workspace and session recovery",
+      "dependsOn": [
+        46
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 48,
+      "parent": 11,
+      "title": "Deliver in-cluster inference and model gateway",
+      "dependsOn": [
+        20,
+        22,
+        33
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 49,
+      "parent": 10,
+      "title": "Define versioned datasets and evaluator contracts",
+      "dependsOn": [
+        17,
+        29
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 50,
+      "parent": 9,
+      "title": "Instrument all supported adapters and inference",
+      "dependsOn": [
+        30,
+        35,
+        36,
+        37,
+        39,
+        40,
+        41,
+        51,
+        52,
+        53
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 51,
+      "parent": 9,
+      "title": "Enforce observability privacy, access and retention",
+      "dependsOn": [
+        31,
+        52,
+        53
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 52,
+      "parent": 9,
+      "title": "Define trace schema and trustworthy correlation",
+      "dependsOn": [
+        22,
+        29
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 53,
+      "parent": 9,
+      "title": "Install centralized telemetry and dashboards",
+      "dependsOn": [
+        20
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 54,
+      "parent": 10,
+      "title": "Implement isolated offline evaluation execution",
+      "dependsOn": [
+        28,
+        31,
+        48,
+        49
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 55,
+      "parent": 10,
+      "title": "Implement release gates and baseline comparisons",
+      "dependsOn": [
+        25,
+        49,
+        52,
+        54
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 56,
+      "parent": 10,
+      "title": "Implement continuous evaluation and human feedback",
+      "dependsOn": [
+        49,
+        51,
+        53,
+        54
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 57,
+      "parent": 13,
+      "title": "Ship installable Helm chart and GitOps examples",
+      "dependsOn": [
+        24,
+        38,
+        48,
+        53
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 58,
+      "parent": 8,
+      "title": "Establish Paradise brand, tokens and design principles",
+      "dependsOn": [],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 59,
+      "parent": 8,
+      "title": "Build accessible app shell and reusable components",
+      "dependsOn": [
+        58
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 60,
+      "parent": 8,
+      "title": "Build organization settings and operational workflows",
+      "dependsOn": [
+        22,
+        32,
+        33,
+        59
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 61,
+      "parent": 8,
+      "title": "Build agent detail, run explorer and evaluation views",
+      "dependsOn": [
+        27,
+        50,
+        52,
+        55,
+        59
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 62,
+      "parent": 8,
+      "title": "Build agent creation, deployment and release workflows",
+      "dependsOn": [
+        25,
+        27,
+        29,
+        59
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 63,
+      "parent": 13,
+      "title": "Implement backups, restore and disaster recovery",
+      "dependsOn": [
+        31,
+        45,
+        57
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 64,
+      "parent": 13,
+      "title": "Publish v0.5 release candidate artifacts and acceptance report",
+      "dependsOn": [
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        61,
+        62,
+        63,
+        65
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "issue": 65,
+      "parent": 13,
+      "title": "Verify upgrades, compatibility and operational runbooks",
+      "dependsOn": [
+        25,
+        57,
+        63
+      ],
+      "releaseBlocking": true
+    }
+  ]
+}
