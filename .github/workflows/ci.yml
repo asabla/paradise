@@ -20,3 +20,8 @@ jobs:
           cache: npm
           cache-dependency-path: quality/package-lock.json
       - run: ./scripts/check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: brand-review
+          path: quality/test-results/**/brand-*.png
+          if-no-files-found: error
