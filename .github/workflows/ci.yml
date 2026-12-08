@@ -1,20 +1,22 @@
-name: Go CI
+name: Paradise checks
 on:
   push:
+    branches: [main]
   pull_request:
 permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version-file: go.mod
-          cache: false
-      - run: go test ./...
-      - run: go vet ./...
-      - run: go build ./cmd/paradise
-      - run: go run ./cmd/paradise validate examples/document-assistant.json
-      - run: go run ./cmd/paradise render --namespace tenant-demo examples/document-assistant.json > rendered.json
+          go-version-file: .go-version
+          cache-dependency-path: quality/go/go.sum
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: quality/package-lock.json
+      - run: ./scripts/check

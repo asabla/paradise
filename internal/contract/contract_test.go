@@ -37,14 +37,14 @@ func TestProfiles(t *testing.T) {
 
 func TestRejectInvalid(t *testing.T) {
 	cases := map[string]func(*Manifest){
-		"mutable image": func(m *Manifest) { m.Spec.Image = "registry.example.invalid/app:latest" },
-		"CPU below minimum": func(m *Manifest) { m.Spec.Resources.CPUMillicores = 0 },
-		"CPU above maximum": func(m *Manifest) { m.Spec.Resources.CPUMillicores = 4001 },
-		"memory below minimum": func(m *Manifest) { m.Spec.Resources.MemoryMiB = 127 },
+		"mutable image":          func(m *Manifest) { m.Spec.Image = "registry.example.invalid/app:latest" },
+		"CPU below minimum":      func(m *Manifest) { m.Spec.Resources.CPUMillicores = 0 },
+		"CPU above maximum":      func(m *Manifest) { m.Spec.Resources.CPUMillicores = 4001 },
+		"memory below minimum":   func(m *Manifest) { m.Spec.Resources.MemoryMiB = 127 },
 		"replicas above maximum": func(m *Manifest) { m.Spec.Replicas = 6 },
-		"unknown framework": func(m *Manifest) { m.Spec.Framework = "unknown" },
-		"invalid port": func(m *Manifest) { m.Spec.Port = 80 },
-		"invalid name": func(m *Manifest) { m.Metadata.Name = "bad/name" },
+		"unknown framework":      func(m *Manifest) { m.Spec.Framework = "unknown" },
+		"invalid port":           func(m *Manifest) { m.Spec.Port = 80 },
+		"invalid name":           func(m *Manifest) { m.Metadata.Name = "bad/name" },
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {

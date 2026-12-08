@@ -10,9 +10,9 @@ import (
 type Object map[string]any
 
 type List struct {
-	APIVersion string `json:"apiVersion"`
-	Kind string `json:"kind"`
-	Items []Object `json:"items"`
+	APIVersion string   `json:"apiVersion"`
+	Kind       string   `json:"kind"`
+	Items      []Object `json:"items"`
 }
 
 // Render returns resources without applying them to a cluster.
@@ -31,8 +31,8 @@ func Render(m Manifest, namespace string) (List, error) {
 	probe := Object{"httpGet": Object{"path": "/healthz", "port": "http"}, "periodSeconds": 10}
 	container := Object{
 		"name": "runtime", "image": s.Image,
-		"ports": []Object{{"name": "http", "containerPort": s.Port}},
-		"env": []Object{{"name": "PORT", "value": strconv.Itoa(s.Port)}},
+		"ports":     []Object{{"name": "http", "containerPort": s.Port}},
+		"env":       []Object{{"name": "PORT", "value": strconv.Itoa(s.Port)}},
 		"resources": Object{"requests": resources, "limits": resources},
 		"securityContext": Object{
 			"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,
@@ -48,7 +48,7 @@ func Render(m Manifest, namespace string) (List, error) {
 			"seccompProfile": Object{"type": "RuntimeDefault"},
 		},
 		"containers": []Object{container},
-		"volumes": []Object{{"name": "tmp", "emptyDir": Object{"sizeLimit": "128Mi"}}},
+		"volumes":    []Object{{"name": "tmp", "emptyDir": Object{"sizeLimit": "128Mi"}}},
 	}
 	return List{APIVersion: "v1", Kind: "List", Items: []Object{
 		{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta, "automountServiceAccountToken": false},
