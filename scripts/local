@@ -17,6 +17,9 @@ else
   endpoint=$DOCKER_HOST
 fi
 [[ $endpoint == unix://* ]] || fail 'select a local Docker Unix socket'
+# k3d and the Docker CLI must resolve the same daemon even with a named context.
+export DOCKER_HOST="$endpoint"
+unset DOCKER_CONTEXT
 docker info >/dev/null 2>&1 || fail 'start your local Docker daemon'
 [[ $(k3d version | head -1) == 'k3d version v5.9.0' ]] || fail 'install k3d v5.9.0'
 [[ $(kubectl version --client -o json | jq -r .clientVersion.gitVersion) == v1.37.3 ]] || fail 'install kubectl v1.37.3'
