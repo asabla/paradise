@@ -94,7 +94,7 @@ if [[ $action == up ]]; then
   repo="127.0.0.1:$port/reference-agent"
   docker build -qt "$repo:local" -f - "$build" <<'DOCKERFILE'
 FROM scratch
-COPY reference-agent /reference-agent
+COPY --chmod=0555 reference-agent /reference-agent
 USER 10001:10001
 ENTRYPOINT ["/reference-agent"]
 DOCKERFILE
