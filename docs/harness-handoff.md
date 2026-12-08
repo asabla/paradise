@@ -1,13 +1,17 @@
 # v0.5 implementation handoff
 
-Release tracker: #2. The issue list is the scope, not a suggestion to invent extra features. `release/v0.5.json` is a validated, cycle-free proposed dependency graph for the 52 implementation issues. The tracker and workstream checklists are linked in GitHub. Until native milestone and sub-issue metadata can be set, use the issue numbers and this graph; do not treat the markdown links as native relationships.
+Release tracker: #2. The issue list is the scope, not a suggestion to invent extra features. `release/v0.5.json` is a validated, cycle-free dependency graph for the 52 implementation issues. The tracker and workstream checklists are linked in GitHub. Until native milestone and sub-issue metadata can be set, use the issue numbers and this graph; do not treat the markdown links as native relationships.
+
+## Accepted direction
+
+The agreed working baseline is Go for the platform, Kubernetes-native self-hosting, framework-neutral runtime contracts, OpenShell for isolated execution, centralized observability and evaluations, and the Paradise Eden-inspired design language. These are implementation commitments for v0.5, subject to normal review if evidence requires a change. The user accepted this direction for the time being; it does not establish unspecified security policy, recovery objectives, performance targets, or commercial provider authorization.
 
 ## Start conditions
 
 - Review and merge the Go foundation and these standards. Do not base implementation on the initial empty main branch.
 - Resolve human-owned invariants on the critical paths: tenant/role matrix, identity source, workload isolation boundary and approved network destinations, data retention and recovery objectives, release gate oracle, and artifact approval policy. Do not guess values for organization policy.
 - Establish the supported local/test cluster and toolchain, including Go, container image builder, framework dependency managers, Helm and Kubernetes, and document exact supported versions. No production credentials or production cluster are needed for development.
-- Approve the design direction; the logo and tokens are a proposed foundation, not proof the UI is polished.
+- Use the accepted design direction and tokens as the baseline. Validate the rendered logo, components and actual user journeys before accepting the design workstream.
 
 ## Work protocol
 
