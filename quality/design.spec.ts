@@ -1,9 +1,14 @@
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
+const { color } = JSON.parse(readFileSync('../design/tokens.json', 'utf8')) as {
+  color: Record<'light' | 'dark', Record<string, string>>;
+};
+
 for (const theme of ['light', 'dark'] as const) {
-  test(`brand review follows system and explicit theme in ${theme} mode`, async ({ page }) => {
+  test(`brand review follows system and explicit theme in ${theme} mode`, async ({ page }, testInfo) => {
     const assets: Record<string, string> = {
       '/': 'brand/review.html',
       '/tokens.css': 'tokens.css',
@@ -21,6 +26,14 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto('http://paradise.test/');
     await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
     await expect(page.locator('html')).toHaveCSS('--paradise-motion-standard', '0ms');
+    const palette = await page.locator('html').evaluate((element, names) => {
+      const styles = getComputedStyle(element);
+      return Object.fromEntries(names.map(name => {
+        const token = name.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
+        return [name, styles.getPropertyValue('--paradise-' + token).trim()];
+      }));
+    }, Object.keys(color[theme]));
+    expect(palette).toEqual(color[theme]);
     const marks = page.getByRole('img', { name: 'Paradise garden gate' });
     await expect(marks).toHaveCount(3);
     const sizes = [16, 24, 48];
@@ -33,6 +46,8 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(marks.first()).toHaveAttribute('src', theme === 'dark' ? 'mark-dark.svg' : 'mark.svg');
     const result = await new AxeBuilder({ page }).analyze();
     expect(result.violations).toEqual([]);
+
+    await page.screenshot({ path: testInfo.outputPath(`brand-${theme}.png`), fullPage: true });
 
     const override = theme === 'dark' ? 'light' : 'dark';
     await page.getByRole('radio', { name: override === 'dark' ? 'Dark' : 'Light', exact: true }).check();
