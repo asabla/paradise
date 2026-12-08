@@ -1,6 +1,11 @@
 # v0.5 implementation handoff
 
-Release tracker: #2. The issue list is the scope, not a suggestion to invent extra features. `release/v0.5.json` is a validated, cycle-free dependency graph for the 52 implementation issues. The tracker and workstream checklists are linked in GitHub. Until native milestone and sub-issue metadata can be set, use the issue numbers and this graph; do not treat the markdown links as native relationships.
+The [v0.5 milestone](https://github.com/asabla/paradise/milestone/1)
+contains the [release tracker](https://github.com/asabla/paradise/issues/2),
+11 workstreams and 52 implementation issues. GitHub sub-issues connect each
+implementation issue to its workstream and each workstream to the tracker.
+`release/v0.5.json` records the dependency order and release blockers.
+Use the acceptance criteria on each issue when updating its status.
 
 ## Accepted direction
 
