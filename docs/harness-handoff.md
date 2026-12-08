@@ -5,7 +5,8 @@ contains the [release tracker](https://github.com/asabla/paradise/issues/2),
 11 workstreams and 52 implementation issues. GitHub sub-issues connect each
 implementation issue to its workstream and each workstream to the tracker.
 `release/v0.5.json` records the dependency order and release blockers.
-Use the acceptance criteria on each issue when updating its status.
+The issue list defines the release scope. Use the acceptance criteria on each
+issue when updating its status.
 
 ## Accepted direction
 
