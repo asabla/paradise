@@ -2,7 +2,7 @@
   "name": "paradise-design-checks",
   "private": true,
   "scripts": {
-    "check": "stylelint --config .stylelintrc.json '../design/**/*.css' && tsc --noEmit && playwright test"
+    "check": "./lint-css && tsc --noEmit && playwright test"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
