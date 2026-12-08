@@ -42,6 +42,13 @@ jobs:
           ./scripts/local up
           test "$(kubectl -n paradise-local get deploy document-assistant -o jsonpath='{.metadata.uid}')" = "$uid"
           ./scripts/local status
+          owner=$(cat .paradise-local/id)
+          if [[ ${owner: -1} == 0 ]]; then suffix=1; else suffix=0; fi
+          printf '%s%s\n' "${owner::-1}" "$suffix" > .paradise-local/id
+          if ./scripts/local down 2>"$RUNNER_TEMP/foreign-owner"; then exit 1; fi
+          grep -F 'belongs to a different checkout' "$RUNNER_TEMP/foreign-owner"
+          printf '%s\n' "$owner" > .paradise-local/id
+          kubectl get --raw=/readyz
           kubectl -n paradise-local port-forward deploy/document-assistant 18080:8080 > "$RUNNER_TEMP/fixture.log" 2>&1 &
           curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:18080/healthz
           kubectl -n paradise-local port-forward deploy/identity 19080:8080 > "$RUNNER_TEMP/identity.log" 2>&1 &

@@ -100,7 +100,7 @@ ENTRYPOINT ["/reference-agent"]
 DOCKERFILE
   docker push "$repo:local"
   digest=$(docker inspect "$repo:local" | jq -er --arg repo "$repo@" '.[0].RepoDigests[] | select(startswith($repo)) | split("@")[1]')
-  jq --arg image "$registry:5000/reference-agent@$digest" '.spec.image=$image' examples/document-assistant.json > "$build/agent.json"
+  jq --arg image "$registry:5000/reference-agent@$digest" '.spec.framework="custom" | .spec.image=$image' examples/document-assistant.json > "$build/agent.json"
   go run ./cmd/paradise render --namespace "$ns" "$build/agent.json" | "${k[@]}" apply -f -
 fi
 "${k[@]}" get --raw=/readyz
