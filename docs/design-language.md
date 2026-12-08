@@ -35,3 +35,8 @@ Desktop: compact project navigation, main content area, optional details panel o
 Verify light/dark, responsive layouts, keyboard and assistive technology, reduced motion, focus, status distinctions, and empty/loading/error/partial states. Human visual and task-flow review is required before #58 and portal issues are accepted. UI components must consume semantic tokens. The foundation is intentionally not a proprietary UI clone.
 
 References: [Apple Design Principles](https://developer.apple.com/design/human-interface-guidelines/design-principles/), [Layout](https://developer.apple.com/design/human-interface-guidelines/layout), [Typography](https://developer.apple.com/design/human-interface-guidelines/typography), [Writing](https://developer.apple.com/design/human-interface-guidelines/writing), [WCAG 2.2](https://www.w3.org/TR/WCAG22/).
+
+Open [the brand review sheet](../design/brand/review.html) from a checkout in a
+browser. Inspect the 16, 24 and 48 px marks on both themes. Use the radio group
+with a keyboard, switch the OS appearance with System selected, and repeat
+with reduced motion. The `quality` browser suite uses this same sheet.
