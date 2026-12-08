@@ -1,0 +1,9 @@
+{
+  "realm": "paradise-local",
+  "enabled": true,
+  "users": [{
+    "username": "developer",
+    "enabled": true,
+    "credentials": [{"type": "password", "value": "${PARADISE_LOCAL_PASSWORD}", "temporary": false}]
+  }]
+}

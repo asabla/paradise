@@ -1,0 +1,34 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identity
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: identity}
+  template:
+    metadata:
+      labels: {app: identity}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
+          args: [start-dev, --import-realm]
+          env:
+            - name: PARADISE_LOCAL_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: demo-login, key: password}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe:
+            httpGet:
+              path: /realms/paradise-local/.well-known/openid-configuration
+              port: http
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {cpu: "2", memory: 768Mi}
+          volumeMounts:
+            - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+      volumes:
+        - name: realm
+          configMap: {name: local-realm}

@@ -51,3 +51,5 @@ Run `go run ./cmd/paradise-portal` and open `http://127.0.0.1:3000`.
 Browse and filter the CLI's actual framework profiles or read the local
 deployment contract. The portal serves these public reference views from
 embedded assets. Operational views depend on the platform API.
+
+[Disposable Kubernetes development environment](docs/local-development.md)

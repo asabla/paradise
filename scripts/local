@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+state="$PWD/.paradise-local"
+export KUBECONFIG="$state/kubeconfig"
+image='rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956'
+
+fail() { echo "paradise local: $*" >&2; exit 1; }
+case "${1:-}" in up|status|down) action=$1 ;; *) fail 'usage: ./scripts/local up|status|down' ;; esac
+for tool in docker k3d kubectl jq flock; do
+  command -v "$tool" >/dev/null || fail "install $tool (see docs/local-development.md)"
+done
+docker info >/dev/null 2>&1 || fail 'start your local Docker daemon'
+[[ $(k3d version | head -1) == 'k3d version v5.9.0' ]] || fail 'install k3d v5.9.0'
+[[ $(kubectl version --client -o json | jq -r .clientVersion.gitVersion) == v1.37.3 ]] || fail 'install kubectl v1.37.3'
+if [[ $action == up ]]; then
+  command -v go >/dev/null && [[ $(go env GOVERSION) == "go$(cat .go-version)" ]] || fail "install Go $(cat .go-version)"
+fi
+
+mkdir -p "$state"
+exec 9>"$state/lock"
+flock -n 9 || fail 'another operation is running in this checkout'
+if [[ ! -s $state/id ]]; then
+  [[ $action == up ]] || { echo 'No local cluster recorded.'; exit 0; }
+  cat /proc/sys/kernel/random/uuid > "$state/id.tmp"
+  mv "$state/id.tmp" "$state/id"
+fi
+owner=$(cat "$state/id")
+[[ $owner =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || fail 'invalid local cluster identifier'
+cluster="paradise-${owner:0:8}"
+server="k3d-$cluster-server-0"
+registry="$cluster-registry"
+
+# Docker lookup failures must not be interpreted as proof of ownership.
+containers=$(docker ps -a --format '{{.Names}}')
+if grep -Fxq "$server" <<<"$containers"; then
+  actual=$(docker inspect -f '{{index .Config.Labels "dev.paradise.checkout"}}' "$server")
+  [[ $actual == "$owner" ]] || fail "cluster $cluster belongs to a different checkout"
+  exists=true
+else
+  exists=false
+fi
+
+if [[ $action == down ]]; then
+  if $exists; then k3d cluster delete "$cluster"; fi
+  # The registry is a k3d-managed cluster member. Refuse to forget leftovers.
+  remaining=$(docker ps -a --filter "label=k3d.cluster=$cluster" --format '{{.Names}}')
+  [[ -z $remaining ]] || fail "cluster members remain: $remaining"
+  leftovers=$(docker ps -a --format '{{.Names}}')
+  if grep -Fxq "$registry" <<<"$leftovers"; then fail "registry $registry still exists"; fi
+  rm -f "$state/id" "$state/kubeconfig" "$state/password" "$state/sample-image"
+  echo 'Local cluster removed.'
+  exit 0
+fi
+
+if ! $exists; then
+  [[ $action == up ]] || fail 'cluster is absent; run ./scripts/local up'
+  if grep -Fxq "$registry" <<<"$containers"; then fail "registry name $registry is in use"; fi
+  k3d cluster create "$cluster" --image "$image" --api-port 127.0.0.1:0 --no-lb \
+    --registry-create "$registry:127.0.0.1:0" --runtime-label "dev.paradise.checkout=$owner@server:0" \
+    --kubeconfig-update-default=false --kubeconfig-switch-context=false --timeout 5m
+fi
+k3d kubeconfig get "$cluster" > "$state/kubeconfig.tmp"
+mv "$state/kubeconfig.tmp" "$KUBECONFIG"
+k=(kubectl --context "k3d-$cluster")
+ns=paradise-local
+if [[ $action == up ]]; then
+  "${k[@]}" create namespace "$ns" --dry-run=client -o yaml | "${k[@]}" apply -f -
+  if [[ ! -s $state/password ]]; then
+    cat /proc/sys/kernel/random/uuid > "$state/password.tmp"
+    tr -d '\n' < "$state/password.tmp" > "$state/password"
+    rm "$state/password.tmp"
+  fi
+  "${k[@]}" -n "$ns" create secret generic demo-login --from-file=password="$state/password" --dry-run=client -o yaml |
+    "${k[@]}" -n "$ns" apply --server-side -f -
+  "${k[@]}" -n "$ns" create configmap local-realm --from-file=realm.json=dev/realm.json --dry-run=client -o yaml |
+    "${k[@]}" -n "$ns" apply -f -
+  "${k[@]}" -n "$ns" apply -f dev/identity.yaml
+
+  build=$(mktemp -d)
+  trap 'rm -rf "$build"' EXIT
+  CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -o "$build/reference-agent" ./examples/reference-agent
+  port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).HostPort}}' "$registry")
+  repo="127.0.0.1:$port/reference-agent"
+  docker build -qt "$repo:local" -f - "$build" <<'DOCKERFILE'
+FROM scratch
+COPY reference-agent /reference-agent
+USER 10001:10001
+ENTRYPOINT ["/reference-agent"]
+DOCKERFILE
+  docker push "$repo:local"
+  digest=$(docker inspect "$repo:local" | jq -er --arg repo "$repo@" '.[0].RepoDigests[] | select(startswith($repo)) | split("@")[1]')
+  jq --arg image "$registry:5000/reference-agent@$digest" '.spec.image=$image' examples/document-assistant.json > "$build/agent.json"
+  go run ./cmd/paradise render --namespace "$ns" "$build/agent.json" | "${k[@]}" apply -f -
+  printf '%s\n' "$repo:local" > "$state/sample-image"
+fi
+"${k[@]}" get --raw=/readyz
+"${k[@]}" -n kube-system rollout status deployment/coredns --timeout=3m
+for deployment in identity document-assistant; do
+  "${k[@]}" -n "$ns" rollout status "deployment/$deployment" --timeout=5m
+done
+printf 'Kubeconfig: %s\n' "$KUBECONFIG"
