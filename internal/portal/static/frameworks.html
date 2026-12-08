@@ -1,0 +1,22 @@
+{{define "content"}}
+<p class="intro">Use these profile names in the <code>spec.framework</code> field of a deployment manifest.</p>
+<noscript><p>Use <code>paradise frameworks</code> to read the catalog without JavaScript.</p></noscript>
+<section id="catalog" aria-label="Framework catalog">
+  <div class="filters">
+    <label>Search profiles<input id="search" type="search" autocomplete="off"></label>
+    <label>Category<select id="category"><option value="">All categories</option></select></label>
+  </div>
+  <p id="feedback" role="status">Loading profiles…</p>
+  <button id="retry" hidden>Retry</button>
+  <table hidden>
+    <caption class="sr-only">Recognized framework profiles</caption>
+    <thead><tr><th scope="col">Profile</th><th scope="col">Category</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</section>
+<dialog id="detail" aria-labelledby="detail-title">
+  <h2 id="detail-title"></h2>
+  <dl><dt>Category</dt><dd id="detail-category"></dd><dt>Manifest field</dt><dd><code>spec.framework</code></dd></dl>
+  <form method="dialog"><button autofocus>Close</button></form>
+</dialog>
+{{end}}
