@@ -1,1 +1,34 @@
-# paradise
+# Paradise
+
+Paradise is a Kubernetes-native platform for developing, deploying, evaluating and operating AI agents on infrastructure you control.
+
+## Development status
+
+This first milestone implements a local deployment contract and manifest renderer in Go. It is not an installed platform, Kubernetes operator, or integrated agent runtime. Framework names are recognized profiles, not implemented adapters. No cluster changes occur when you use the CLI.
+
+## Get started
+
+Requires Go 1.24 or newer. The platform foundation uses only the Go standard library.
+
+```sh
+go test ./...
+go vet ./...
+go run ./cmd/paradise frameworks
+go run ./cmd/paradise validate examples/document-assistant.json
+go run ./cmd/paradise render --namespace tenant-demo examples/document-assistant.json > rendered.json
+```
+
+Build the CLI with `go build -o bin/paradise ./cmd/paradise`.
+
+The example uses a placeholder image reference. The rendered Kubernetes List contains a ServiceAccount, NetworkPolicy, Deployment and internal Service. Review the output; it is not an operational agent deployment as supplied.
+
+The reference HTTP runtime in `examples/reference-agent/` provides a health endpoint. Run it locally with `go run ./examples/reference-agent`, or package its Dockerfile in your own trusted build environment. It is only a health-check fixture, not an AI agent.
+
+Paradise uses an explicitly selected namespace, digest-pinned images, bounded resources, non-root containers, read-only root filesystems, and network-deny defaults. The operator must provision namespaces, admission policies and authorized connectivity before using the rendered resources. The network policy requires a CNI that enforces NetworkPolicy; other applicable policies can grant access. These defaults do not constitute complete tenant isolation.
+
+## Architecture
+
+- [Architecture and implementation roadmap](docs/architecture.md)
+- [Deployment contract](docs/deployment-contract.md)
+
+The existing MIT license applies.

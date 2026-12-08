@@ -1,0 +1,65 @@
+package contract
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+)
+
+// Object is a JSON-compatible Kubernetes resource.
+type Object map[string]any
+
+type List struct {
+	APIVersion string `json:"apiVersion"`
+	Kind string `json:"kind"`
+	Items []Object `json:"items"`
+}
+
+// Render returns resources without applying them to a cluster.
+func Render(m Manifest, namespace string) (List, error) {
+	if err := m.Validate(); err != nil {
+		return List{}, err
+	}
+	if !dnsName.MatchString(namespace) {
+		return List{}, errors.New("namespace must be a lowercase DNS label, 1–40 characters")
+	}
+	name := m.Metadata.Name
+	s := m.Spec
+	labels := Object{"app.kubernetes.io/name": name, "app.kubernetes.io/managed-by": "paradise"}
+	meta := Object{"name": name, "namespace": namespace, "labels": labels}
+	resources := Object{"cpu": fmt.Sprintf("%dm", s.Resources.CPUMillicores), "memory": fmt.Sprintf("%dMi", s.Resources.MemoryMiB)}
+	probe := Object{"httpGet": Object{"path": "/healthz", "port": "http"}, "periodSeconds": 10}
+	container := Object{
+		"name": "runtime", "image": s.Image,
+		"ports": []Object{{"name": "http", "containerPort": s.Port}},
+		"env": []Object{{"name": "PORT", "value": strconv.Itoa(s.Port)}},
+		"resources": Object{"requests": resources, "limits": resources},
+		"securityContext": Object{
+			"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,
+			"capabilities": Object{"drop": []string{"ALL"}},
+		},
+		"readinessProbe": probe, "livenessProbe": probe,
+		"volumeMounts": []Object{{"name": "tmp", "mountPath": "/tmp"}},
+	}
+	pod := Object{
+		"automountServiceAccountToken": false, "serviceAccountName": name,
+		"securityContext": Object{
+			"runAsNonRoot": true, "runAsUser": 10001, "runAsGroup": 10001,
+			"seccompProfile": Object{"type": "RuntimeDefault"},
+		},
+		"containers": []Object{container},
+		"volumes": []Object{{"name": "tmp", "emptyDir": Object{"sizeLimit": "128Mi"}}},
+	}
+	return List{APIVersion: "v1", Kind: "List", Items: []Object{
+		{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta, "automountServiceAccountToken": false},
+		{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": meta,
+			"spec": Object{"podSelector": Object{"matchLabels": labels},
+				"policyTypes": []string{"Ingress", "Egress"}, "ingress": []Object{}, "egress": []Object{}}},
+		{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": meta,
+			"spec": Object{"replicas": s.Replicas, "selector": Object{"matchLabels": labels},
+				"template": Object{"metadata": Object{"labels": labels}, "spec": pod}}},
+		{"apiVersion": "v1", "kind": "Service", "metadata": meta,
+			"spec": Object{"type": "ClusterIP", "selector": labels,
+				"ports": []Object{{"name": "http", "port": s.Port, "targetPort": "http"}}}},
+	}}, nil
+}
