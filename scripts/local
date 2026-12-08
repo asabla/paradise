@@ -58,7 +58,7 @@ if [[ $action == down ]]; then
   [[ -z $remaining ]] || fail "cluster members remain: $remaining"
   leftovers=$(docker ps -a --format '{{.Names}}')
   if grep -Fxq "$registry" <<<"$leftovers"; then fail "registry $registry still exists"; fi
-  rm -f "$state/id" "$state/kubeconfig" "$state/password"
+  rm -f "$state/id" "$state/kubeconfig" "$state/password" "$state/cluster.yaml"
   echo 'Local cluster removed.'
   exit 0
 fi
@@ -66,8 +66,21 @@ fi
 if ! $exists; then
   [[ $action == up ]] || fail 'cluster is absent; run ./scripts/local up'
   if grep -Fxq "$registry" <<<"$containers"; then fail "registry name $registry is in use"; fi
-  k3d cluster create "$cluster" --image "$image" --api-port 127.0.0.1:0 --no-lb \
-    --registry-create "$registry:127.0.0.1:0" --runtime-label "dev.paradise.checkout=$owner@server:0" \
+  cat > "$state/cluster.yaml" <<CONFIG
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: $cluster
+image: $image
+registries:
+  create:
+    name: $registry
+    host: "127.0.0.1"
+    hostPort: "0"
+    image: docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+CONFIG
+  k3d cluster create --config "$state/cluster.yaml" --api-port 127.0.0.1:0 --no-lb \
+    --runtime-label "dev.paradise.checkout=$owner@server:0" \
     --kubeconfig-update-default=false --kubeconfig-switch-context=false --timeout 5m
 fi
 k3d kubeconfig get "$cluster" > "$state/kubeconfig.tmp"
