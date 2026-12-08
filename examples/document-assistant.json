@@ -1,0 +1,12 @@
+{
+  "apiVersion": "agents.paradise.dev/v1alpha1",
+  "kind": "Agent",
+  "metadata": { "name": "document-assistant" },
+  "spec": {
+    "framework": "eve",
+    "image": "registry.example.invalid/agents/document-assistant@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "replicas": 1,
+    "resources": { "cpuMillicores": 500, "memoryMiB": 512 },
+    "port": 8080
+  }
+}
