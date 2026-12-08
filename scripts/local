@@ -11,6 +11,12 @@ case "${1:-}" in up|status|down) action=$1 ;; *) fail 'usage: ./scripts/local up
 for tool in docker k3d kubectl jq flock; do
   command -v "$tool" >/dev/null || fail "install $tool (see docs/local-development.md)"
 done
+if [[ -n ${DOCKER_CONTEXT:-} || -z ${DOCKER_HOST:-} ]]; then
+  endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
+else
+  endpoint=$DOCKER_HOST
+fi
+[[ $endpoint == unix://* ]] || fail 'select a local Docker Unix socket'
 docker info >/dev/null 2>&1 || fail 'start your local Docker daemon'
 [[ $(k3d version | head -1) == 'k3d version v5.9.0' ]] || fail 'install k3d v5.9.0'
 [[ $(kubectl version --client -o json | jq -r .clientVersion.gitVersion) == v1.37.3 ]] || fail 'install kubectl v1.37.3'
@@ -49,7 +55,7 @@ if [[ $action == down ]]; then
   [[ -z $remaining ]] || fail "cluster members remain: $remaining"
   leftovers=$(docker ps -a --format '{{.Names}}')
   if grep -Fxq "$registry" <<<"$leftovers"; then fail "registry $registry still exists"; fi
-  rm -f "$state/id" "$state/kubeconfig" "$state/password" "$state/sample-image"
+  rm -f "$state/id" "$state/kubeconfig" "$state/password"
   echo 'Local cluster removed.'
   exit 0
 fi
@@ -62,6 +68,9 @@ if ! $exists; then
     --kubeconfig-update-default=false --kubeconfig-switch-context=false --timeout 5m
 fi
 k3d kubeconfig get "$cluster" > "$state/kubeconfig.tmp"
+# k3d records the requested port 0. Docker knows the allocated host port.
+api_port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "6443/tcp") 0).HostPort}}' "$server")
+kubectl --kubeconfig "$state/kubeconfig.tmp" config set-cluster "k3d-$cluster" --server="https://127.0.0.1:$api_port" >/dev/null
 mv "$state/kubeconfig.tmp" "$KUBECONFIG"
 k=(kubectl --context "k3d-$cluster")
 ns=paradise-local
@@ -93,7 +102,6 @@ DOCKERFILE
   digest=$(docker inspect "$repo:local" | jq -er --arg repo "$repo@" '.[0].RepoDigests[] | select(startswith($repo)) | split("@")[1]')
   jq --arg image "$registry:5000/reference-agent@$digest" '.spec.image=$image' examples/document-assistant.json > "$build/agent.json"
   go run ./cmd/paradise render --namespace "$ns" "$build/agent.json" | "${k[@]}" apply -f -
-  printf '%s\n' "$repo:local" > "$state/sample-image"
 fi
 "${k[@]}" get --raw=/readyz
 "${k[@]}" -n kube-system rollout status deployment/coredns --timeout=3m
