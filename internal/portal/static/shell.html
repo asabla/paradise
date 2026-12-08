@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · Paradise</title>
+  <link rel="stylesheet" href="/design/tokens.css">
+  <link rel="stylesheet" href="/static/shell.css">
+  <script defer src="/static/shell.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <a class="brand" href="/frameworks">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="/design/brand/mark-dark.svg"><img src="/design/brand/mark.svg" alt="" width="32" height="32"></picture>
+      Paradise
+    </a>
+    <button class="menu" id="menu" aria-controls="primary" aria-expanded="false" hidden>Menu</button>
+  </header>
+  <div class="layout">
+    <nav id="primary" aria-label="Primary">
+      <a href="/frameworks" {{if eq .Section "frameworks"}}aria-current="page"{{end}}>Framework profiles</a>
+      <a href="/contract" {{if eq .Section "contract"}}aria-current="page"{{end}}>Deployment contract</a>
+    </nav>
+    <main id="main" tabindex="-1">
+      <h1>{{.Title}}</h1>
+      {{template "content" .}}
+    </main>
+  </div>
+</body>
+</html>

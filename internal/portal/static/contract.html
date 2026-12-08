@@ -1,0 +1,9 @@
+{{define "content"}}
+<p class="intro">Validate an Agent manifest and render its Kubernetes resources locally with the Paradise CLI.</p>
+<dl class="contract"><dt>API version</dt><dd><code>{{.Version}}</code></dd><dt>Kind</dt><dd><code>Agent</code></dd></dl>
+<h2>Validate a manifest</h2>
+<pre><code>paradise validate examples/document-assistant.json</code></pre>
+<h2>Render resources</h2>
+<pre><code>paradise render --namespace tenant-demo examples/document-assistant.json</code></pre>
+<a href="https://github.com/asabla/paradise/blob/main/docs/deployment-contract.md">Read the deployment contract</a>
+{{end}}
