@@ -1,0 +1,14 @@
+{
+  "name": "paradise-design-checks",
+  "private": true,
+  "scripts": {
+    "check": "stylelint --config .stylelintrc.json '../design/**/*.css' && tsc --noEmit && playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.2",
+    "@types/node": "24.12.0",
+    "stylelint": "18.2.0",
+    "typescript": "5.9.3"
+  }
+}

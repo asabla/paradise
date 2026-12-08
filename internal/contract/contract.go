@@ -18,7 +18,7 @@ var profiles = map[string]string{
 }
 
 var (
-	dnsName = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$`)
+	dnsName  = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$`)
 	imageRef = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]+)?/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}$`)
 )
 
@@ -31,10 +31,10 @@ func Frameworks() map[string]string {
 }
 
 type Manifest struct {
-	APIVersion string `json:"apiVersion"`
-	Kind string `json:"kind"`
-	Metadata Metadata `json:"metadata"`
-	Spec Spec `json:"spec"`
+	APIVersion string   `json:"apiVersion"`
+	Kind       string   `json:"kind"`
+	Metadata   Metadata `json:"metadata"`
+	Spec       Spec     `json:"spec"`
 }
 
 type Metadata struct {
@@ -42,16 +42,16 @@ type Metadata struct {
 }
 
 type Spec struct {
-	Framework string `json:"framework"`
-	Image string `json:"image"`
-	Replicas int `json:"replicas"`
+	Framework string    `json:"framework"`
+	Image     string    `json:"image"`
+	Replicas  int       `json:"replicas"`
 	Resources Resources `json:"resources"`
-	Port int `json:"port"`
+	Port      int       `json:"port"`
 }
 
 type Resources struct {
 	CPUMillicores int `json:"cpuMillicores"`
-	MemoryMiB int `json:"memoryMiB"`
+	MemoryMiB     int `json:"memoryMiB"`
 }
 
 // Parse reads exactly one JSON manifest and rejects unknown fields.
@@ -83,7 +83,10 @@ func (m Manifest) Validate() error {
 	if !imageRef.MatchString(s.Image) {
 		return errors.New("image must include a registry/repository and SHA-256 digest")
 	}
-	for _, field := range []struct{ name string; value, min, max int }{
+	for _, field := range []struct {
+		name            string
+		value, min, max int
+	}{
 		{"replicas", s.Replicas, 1, 5},
 		{"cpuMillicores", s.Resources.CPUMillicores, 100, 4000},
 		{"memoryMiB", s.Resources.MemoryMiB, 128, 8192},

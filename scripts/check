@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+go_version=$(cat .go-version)
+node_version=$(cat .node-version)
+[[ $(go env GOVERSION) == "go$go_version" ]] || { echo "Install Go $go_version" >&2; exit 1; }
+[[ $(node --version) == "v$node_version" ]] || { echo "Install Node.js $node_version" >&2; exit 1; }
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# Check tracked sources without rewriting a contributor's checkout.
+git ls-files -z -- '*.go' | xargs -0 gofmt -l > "$tmp/format"
+if [[ -s "$tmp/format" ]]; then
+  cat "$tmp/format" >&2
+  echo 'Run gofmt on these files.' >&2
+  exit 1
+fi
+
+go mod tidy -diff
+go mod verify
+go -C quality/go mod tidy -diff
+go -C quality/go mod verify
+GOBIN="$tmp" go -C quality/go install tool
+go vet ./...
+"$tmp/staticcheck" ./...
+go test -race -coverprofile="$tmp/coverage" ./...
+go tool cover -func="$tmp/coverage"
+go build -o "$tmp/paradise" ./cmd/paradise
+"$tmp/go-licenses" check --disallowed_types=unknown ./...
+"$tmp/paradise" validate examples/document-assistant.json
+"$tmp/paradise" render --namespace tenant-demo examples/document-assistant.json > "$tmp/list.json"
+schema='https://raw.githubusercontent.com/yannh/kubernetes-json-schema/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/{{.NormalizedKubernetesVersion}}-standalone-strict/{{.ResourceKind}}{{.KindSuffix}}.json'
+"$tmp/kubeconform" -strict -summary -kubernetes-version 1.37.3 -schema-location "$schema" "$tmp/list.json"
+
+cd quality
+npm ci --ignore-scripts --no-audit
+npx --no-install playwright install chromium
+npm run check

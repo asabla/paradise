@@ -26,6 +26,18 @@ The reference HTTP runtime in `examples/reference-agent/` provides a health endp
 
 Paradise uses an explicitly selected namespace, digest-pinned images, bounded resources, non-root containers, read-only root filesystems, and network-deny defaults. The operator must provision namespaces, admission policies and authorized connectivity before using the rendered resources. The network policy requires a CNI that enforces NetworkPolicy; other applicable policies can grant access. These defaults do not constitute complete tenant isolation.
 
+## Contributor checks
+
+Install the Go and Node.js versions in `.go-version` and `.node-version`, Git,
+Bash, a C compiler for the race detector, and the Chromium system libraries
+listed by Playwright. From the repository root run `./scripts/check`. CI uses
+the same command on Ubuntu 24.04. The first run downloads pinned check tools,
+browser binaries and Kubernetes schemas. Coverage is printed by function.
+
+Go check tools have their own module under `quality/go`. Browser tests exercise
+the production design assets in Chromium with axe. Application manifest checks
+validate both the input contract and the rendered Kubernetes objects.
+
 ## Architecture
 
 - [Architecture and implementation roadmap](docs/architecture.md)
