@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-cd "$(dirname "$0")/.."
+cd "${BASH_SOURCE[0]%/*}/.."
 state="$PWD/.paradise-local"
 export KUBECONFIG="$state/kubeconfig"
 image='rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956'
