@@ -2,6 +2,8 @@
 
 ## Direction
 
+Accepted as the working visual direction for v0.5; implementation still requires visual and accessibility review.
+
 Paradise is a calm, capable environment for developers. The Eden-inspired garden gate frames leaves, a sunrise and an open path: growth, care and a place to begin. Use the canonical vector mark for the product; the generated concept is a visual reference, not an additional logo. No figures, religious iconography or Apple marks. Keep clear space of at least one sun diameter; do not stretch, recolor arbitrarily, add shadows, or place over busy backgrounds. Use the dark variant on dark surfaces. For 16px, check the simplified silhouette and use a monochrome mark if necessary.
 
 ## Principles
