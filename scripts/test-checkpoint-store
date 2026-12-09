@@ -14,7 +14,7 @@ trap cleanup EXIT
 printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$tmp/env"
 ports=()
 case ${1:-} in
-  --trace-ingress) ports=(-p 127.0.0.1::5432) ;;
+  --trace-ingress|--runtime-sessions) ports=(-p 127.0.0.1::5432) ;;
   '') ;;
   *) exit 2 ;;
 esac
@@ -34,6 +34,7 @@ for project in alpha beta; do
   sql postgres postgres -c "CREATE DATABASE ${project}_state OWNER ${project}_owner"
   sql "${project}_owner" "${project}_state" -v project_name="$project" -v project_database="${project}_state" -v writer_role="${project}_writer" < config/state/v1.sql
 done
+if [[ ${1:-} == --runtime-sessions ]]; then source integration/state/runtime-sessions; exit; fi
 source integration/routing/verify
 install_routing_fixture
 source integration/routing/trace-records
