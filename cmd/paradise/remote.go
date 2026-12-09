@@ -104,7 +104,7 @@ func remote(args []string, out io.Writer) error {
 				method = http.MethodPost
 			} else {
 				if len(params) != 2 || !validID(params[1]) {
-					return errors.New("Agent name and canonical run UUID required")
+					return errors.New("provide an Agent name and canonical run UUID")
 				}
 				route += "/" + params[1]
 				if cmd == "cancel" {
