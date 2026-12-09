@@ -1,11 +1,19 @@
 # Build an ordinary single-image workload using the same Go host as the custom reference.
 build_framework(){
   local framework=$1
-  case "$framework" in crewai|llamaindex) ;; *) return 2 ;; esac
+  case "$framework" in crewai|llamaindex|pydantic|vercel) ;; *) return 2 ;; esac
   mkdir "$tmp/build"
   cp -R examples/framework-workers/. "$tmp/build/"
   cp "$tmp/paradise-reference-runtime" "$tmp/build/paradise-runtime"
-  docker build --build-arg "FRAMEWORK=$framework" -t "$repo:fixture" "$tmp/build"
+  if [[ $framework == vercel ]]; then
+    docker build -f "$tmp/build/vercel/Dockerfile" -t "$repo:fixture" "$tmp/build"
+    return
+  fi
+  local args=()
+  if [[ $framework == pydantic ]]; then
+    args+=(--build-arg PYTHON_BASE=python:3.15-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc)
+  fi
+  docker build "${args[@]}" --build-arg "FRAMEWORK=$framework" -t "$repo:fixture" "$tmp/build"
 }
 configure_framework(){
   jq '.spec.volumes += [{name:"framework-tmp",emptyDir:{sizeLimit:"128Mi"}}] |
