@@ -6,7 +6,7 @@ Use a dedicated namespace labeled `agents.paradise.dev/evaluation=offline` with 
 
 Install an evaluation-only `paradise-eval-fixture` Secret containing the Keycloak realm import, local project policy and disposable test password. The realm and audience are `paradise-eval`, the project is `offline`, and the account is `fixture`. The candidate mounts only the policy entry. The observer mounts only the test password and dataset bundle. Each Pod's local database generates independent issuer keys. The integration fixture shows the complete setup.
 
-Set `bundle.json` in an immutable Secret named `eval-` followed by the first 40 hexadecimal digits of the bundle SHA-256. The observer rechecks the full bundle digest and candidate reference. Use synthetic offline datasets. The controller needs namespaced Job creation, read and update, Pod and policy list, quota list and read access to the named Namespace. Site-controlled artifact policy, public verification keys and a trusted observer image are supplied to the controller.
+Set `bundle.json` in an immutable Secret named `eval-` followed by the first 40 hexadecimal digits of the bundle SHA-256. The observer rechecks the full bundle digest and candidate reference. Use synthetic offline datasets. The controller needs namespaced Job creation, read and update, Pod and policy list, quota list and read access to the named Namespace. Site-controlled artifact policy, public verification keys and a trusted observer image whose entry point is `paradise-eval-case` are supplied to the controller.
 
 ```sh
 paradise-eval-job --context "$CONTEXT" --namespace "$EVAL_NAMESPACE" --bundle bundle.json \

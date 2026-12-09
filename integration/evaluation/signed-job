@@ -23,19 +23,12 @@ exercise_offline_jobs() (
   sign "$proof"
   "$source_dir/integration/admission/import-layout" "$image" "$evaldir/layout"
   cd "$source_dir"
-  local_registry="paradise-$(cut -c1-8 .paradise-local/id)-registry"
-  local_port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).HostPort}}' "$local_registry")
-  observer_repo="127.0.0.1:$local_port/eval-observer"
-  mkdir "$evaldir/observer"
-  cp "$evaldir/paradise-eval-case" "$evaldir/observer/"
-  docker build -q -t "$observer_repo:fixture" -f - "$evaldir/observer" <<'DOCKER'
-FROM scratch
-COPY --chmod=0555 paradise-eval-case /paradise-eval-case
-USER 10001:10001
-DOCKER
-  docker push "$observer_repo:fixture" >/dev/null
-  observer_digest=$(docker inspect "$observer_repo:fixture" | jq -er --arg repo "$observer_repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
-  observer="$local_registry:5000/eval-observer@$observer_digest"
+  # Stage the trusted observer on the same isolated cluster as the candidate.
+  printf '%s\n' '{"protocolVersion":"paradise.runtime/v1","profiles":[]}' > "$evaldir/no-agent-profiles"
+  observer_digest=$("$tmp/package" --binary "$evaldir/paradise-eval-case" --capabilities "$evaldir/no-agent-profiles" --output "$evaldir/observer-layout")
+  observer="$repo@$observer_digest"
+  oras cp --from-oci-layout "$evaldir/observer-layout:worker" "$repo:eval-observer" >/dev/null
+  "$source_dir/integration/admission/import-layout" "$observer" "$evaldir/observer-layout"
   ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
 apiVersion: v1
 kind: Namespace
