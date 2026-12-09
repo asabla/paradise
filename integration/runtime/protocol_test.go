@@ -194,12 +194,25 @@ func TestRuntime(t *testing.T) {
 	if observed.State != "completed" || observed.Result["value"] != "hello" {
 		t.Fatal("service output")
 	}
-	for _, tc := range []struct{ path, outcome string }{{path, "succeeded"}, {jobPath, "cancelled"}} {
+	var rejected status
+	s.call("bob", "POST", runs, fixture.Job, 202, &rejected)
+	failedPath := runs + "/" + rejected.ID
+	s.stream(failedPath, 0, 2)
+	s.call("bob", "GET", failedPath, nil, 200, &rejected)
+	if rejected.Approval == "" {
+		t.Fatal("missing approval for rejected run")
+	}
+	s.call("alice", "POST", failedPath+"/approvals/"+rejected.Approval, map[string]bool{"allow": false}, 204, nil)
+	remainder := s.stream(failedPath, 2, 0)
+	if len(remainder) == 0 || remainder[len(remainder)-1].Type != "failed" {
+		t.Fatal("rejected run did not emit its terminal failure")
+	}
+	for _, tc := range []struct{ path, outcome string }{{path, "succeeded"}, {jobPath, "cancelled"}, {failedPath, "failed"}} {
 		var o telemetry.Observation
 		s.call("bob", "GET", tc.path+"/observation", nil, 200, &o)
 		start, e1 := strconv.ParseInt(o.Start, 10, 64)
 		end, e2 := strconv.ParseInt(o.End, 10, 64)
-		if e1 != nil || e2 != nil || start <= 0 || end < start || o.Operation != "invoke_agent" || o.Outcome != tc.outcome || o.Claims["paradise.project.name"] != "alpha" {
+		if e1 != nil || e2 != nil || start <= 0 || end < start || o.Operation != "invoke_agent" || o.Outcome != tc.outcome || o.Claims["paradise.project.name"] != "alpha" || o.Claims["paradise.run.id"] != strings.TrimPrefix(tc.path, runs+"/") {
 			t.Fatal("incorrect authoritative operation interval")
 		}
 	}
