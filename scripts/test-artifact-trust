@@ -3,9 +3,13 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
+source_dir=$PWD
+source integration/admission/fixture
+admission_pid=''
 container=''
 cleanup() {
   result=$?
+  if [[ -n $admission_pid ]]; then kill "$admission_pid" 2>/dev/null || true; wait "$admission_pid" 2>/dev/null || true; fi
   if [[ -n $container ]]; then docker rm -fv "$container" >/dev/null || result=1; fi
   rm -rf "$tmp"
   exit "$result"
@@ -27,6 +31,7 @@ repo="$registry/paradise/reference"
 builder=https://builder.example.invalid/fixture
 # Publish a runnable OCI image from the same probe used in cluster conformance.
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$tmp/layer/agent" ./examples/reference-agent
+go build -trimpath -o "$tmp/admission" ./cmd/paradise-admission
 cd "$tmp"
 tar --sort=name --mtime=@0 --owner=0 --group=0 -cf layer.tar -C layer agent
 diff_id="sha256:$(sha256sum layer.tar | cut -d' ' -f1)"
@@ -59,6 +64,9 @@ reject() {
     exit 1
   fi
 }
+start_admission
+check_admission "$image" false "image signature"
+check_admission "$repo:fixture" false "immutable"
 reject verify_signature "$image"
 sign "$image"
 verify_signature "$image"
@@ -89,8 +97,10 @@ verify_statement() {
 }
 valid=$(publish_statement "${digest#sha256:}" "$builder")
 reject verify_statement "$valid"
+check_admission "$image" false "signed provenance"
 sign "$valid"
 verify_statement "$valid"
+check_admission "$image" true ""
 wrong_subject=$(publish_statement "$(printf fixture | sha256sum | cut -d' ' -f1)" "$builder")
 sign "$wrong_subject"
 reject verify_statement "$wrong_subject"
@@ -104,6 +114,14 @@ foreign="$registry/other/reference"
 foreign_digest=$(push_image "$foreign:fixture")
 sign "$foreign@$foreign_digest"
 reject verify_signature "$foreign@$foreign_digest"
+check_admission "$foreign@$foreign_digest" false "not approved"
+jq '.rules[0].builder="other-builder"' rules.json > new-rules.json
+mv new-rules.json rules.json
+check_admission "$image" false "signed provenance"
+jq --arg b "$builder" '.rules[0].builder=$b' rules.json > new-rules.json
+mv new-rules.json rules.json
 XDG_CONFIG_HOME="$verifier" notation cert delete --yes --type ca --store fixture "$identity.crt" >/dev/null
 reject verify_signature "$image"
+check_admission "$image" false "image signature"
+check_webhook_outage
 echo 'Verified the signed OCI fixture, provenance binding, repository scope and trust removal.'
