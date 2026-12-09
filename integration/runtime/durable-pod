@@ -1,0 +1,52 @@
+# The model-facing application receives only its model token and worker socket.
+configure_durable_session(){
+  local ip password digest
+  ./integration/sandbox/postgres-tls "$ns" "$tmp" session
+  ./integration/sandbox/start-postgres "$ns" "$tmp"
+  password=$(openssl rand -hex 32)
+  printf "CREATE ROLE alpha_writer LOGIN PASSWORD '%s';\nCREATE DATABASE alpha_state;\n" "$password" |
+    "${k[@]}" exec -i postgres-fixture-0 -- psql -X -qU postgres -v ON_ERROR_STOP=1
+  "${k[@]}" exec -i postgres-fixture-0 -- psql -X -qU postgres -d alpha_state -v ON_ERROR_STOP=1 \
+    -v project_database=alpha_state -v project_name=alpha -v writer_role=alpha_writer <config/state/v1.sql
+  printf 'postgres://alpha_writer:%s@postgres-fixture:5432/alpha_state?sslmode=verify-full&sslrootcert=/checkpoint-ca/ca.crt' "$password" >"$tmp/session-connection"
+  "${k[@]}" create secret generic session-writer --from-file=connection="$tmp/session-connection"
+  ip=$("${k[@]}" get pod postgres-fixture-0 -o jsonpath='{.status.podIP}')
+  "${k[@]}" create -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: runtime-checkpoints}
+spec:
+  podSelector: {matchLabels: {fixture: sdk-runtime}}
+  policyTypes: [Egress]
+  egress:
+  - to: [{podSelector: {matchLabels: {app: postgres-fixture}}}]
+    ports: [{protocol: TCP, port: 5432}]
+YAML
+  mkdir "$tmp/trusted-host"
+  cp "$tmp/paradise-reference-runtime" "$tmp/trusted-host/"
+  docker build -q -f integration/runtime/Dockerfile -t "$repo:trusted-host" "$tmp/trusted-host"
+  docker push "$repo:trusted-host" >/dev/null
+  digest=$(docker inspect "$repo:trusted-host" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
+  local command='["python","/app/worker.py"]'
+  if [[ $framework == openai-typescript ]]; then command='["node","/app/node-host.ts","--worker-only"]'; fi
+  jq --arg image "$registry:5000/reference-runtime@$digest" --arg db "$ip" --argjson command "$command" '
+    .metadata.labels.fixture="sdk-runtime" |
+    .spec.securityContext.fsGroup=10001 |
+    .spec.hostAliases=[{ip:$db,hostnames:["postgres-fixture"]}] |
+    .spec.volumes += [{name:"checkpoint",secret:{secretName:"session-writer"}},{name:"checkpoint-ca",configMap:{name:"database-ca"}},
+        {name:"worker-socket",emptyDir:{sizeLimit:"1Mi"}}] |
+    {name:"worker-socket",mountPath:"/tmp/paradise-framework"} as $socket |
+    .spec.containers[0] as $app |
+    .spec.containers += [$app | .name="worker" | .command=$command | del(.args) |
+        .readinessProbe={exec:{command:["sh","-ec","test -S /tmp/paradise-framework/worker.sock"]},periodSeconds:2} |
+        .volumeMounts=([.volumeMounts[]|select(.name=="framework-tmp" or .name=="sdk-token")]+[$socket])] |
+    .spec.containers[0] |= (.image=$image | del(.env) |
+      .args+=["--framework-socket","/tmp/paradise-framework/worker.sock","--session-database-file","/checkpoint/connection",
+        "--session-project","alpha","--session-release-uid","2297266f-1766-4b85-ba95-66323afc9410"] |
+      .volumeMounts=([.volumeMounts[]|select(.name=="policy")]+[$socket,{name:"checkpoint",mountPath:"/checkpoint",readOnly:true},
+        {name:"checkpoint-ca",mountPath:"/checkpoint-ca",readOnly:true}]))' "$tmp/pod" >"$tmp/durable-pod"
+  mv "$tmp/durable-pod" "$tmp/pod"
+  jq '(.profiles[]|select(.name=="session")) |= (.persistence="checkpoint"|.restartRecovery=true)' "$capabilities" >"$tmp/durable-capabilities"
+  capabilities="$tmp/durable-capabilities"
+  model_worker=worker
+}

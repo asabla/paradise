@@ -63,9 +63,11 @@ const server = createServer(serve);
 server.listen(path);
 await once(server, 'listening');
 await chmod(path, 0o660);
-const host = spawn('/app/runtime', [...process.argv.slice(2), '--framework-socket', path], { stdio: 'inherit' });
-for (const name of ['SIGINT', 'SIGTERM'] as const) {
-  process.on(name, () => host.kill(name));
+if (process.argv[2] !== '--worker-only') {
+  const host = spawn('/app/runtime', [...process.argv.slice(2), '--framework-socket', path], { stdio: 'inherit' });
+  for (const name of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(name, () => host.kill(name));
+  }
+  host.once('exit', code => process.exit(code ?? 1));
+  host.once('error', () => process.exit(1));
 }
-host.once('exit', code => process.exit(code ?? 1));
-host.once('error', () => process.exit(1));
