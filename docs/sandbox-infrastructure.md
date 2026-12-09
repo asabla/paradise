@@ -66,6 +66,11 @@ CNI enforcing NetworkPolicy, an infrastructure namespace and a PostgreSQL
 database owned by the gateway login. Supply the connection URI through the
 `uri` key of the namespace's `openshell-postgres` Secret. Configure verified
 TLS for the database connection and restrict ingress to the gateway. The
+validated fixture uses `sslmode=verify-full&sslrootcert=/run/database-ca/ca.crt`
+in the URI. The site values mount only the public database CA into the
+gateway. PostgreSQL requires TLS for TCP logins. Its certificate must cover
+the exact hostname in the URI. The native gateway suite inspects PostgreSQL's
+live sessions and checks rejection of plaintext and a mismatched hostname. The
 upstream chart provisions gateway TLS material. A site using cert-manager
 must install its controller and CRDs before enabling it in the site values.
 

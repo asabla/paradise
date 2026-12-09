@@ -32,17 +32,22 @@ metadata: {generateName: openshell-infrastructure-}
 YAML
 )
 k=(kubectl -n "$ns")
+./integration/sandbox/postgres-tls "$ns" "$tmp"
 openssl rand -hex 32 > "$tmp/password"
 "${k[@]}" create secret generic postgres-login --from-file=password="$tmp/password"
 "${k[@]}" create --dry-run=client -f dev/state/postgres-restore.yaml -o json |
  jq -s '{apiVersion:"v1",kind:"List",items:map(if .kind=="StatefulSet" then
-    .spec.replicas=1 | .spec.template.spec.containers[0].args=["postgres","-c","listen_addresses=*"]
+    .spec.replicas=1 |
+    .spec.template.spec.volumes += [{name:"database-tls",secret:{secretName:"database-tls",defaultMode:288}}] |
+    .spec.template.spec.containers[0] |= (.volumeMounts += [{name:"database-tls",mountPath:"/run/database-tls",readOnly:true}] |
+      .args=["postgres","-c","listen_addresses=*","-c","ssl=on","-c","ssl_cert_file=/run/database-tls/server.crt",
+        "-c","ssl_key_file=/run/database-tls/server.key","-c","hba_file=/run/database-tls/pg_hba.conf"])
     else . end)}' | "${k[@]}" create -f -
 "${k[@]}" rollout status statefulset/postgres-fixture --timeout=4m
 pass=$(openssl rand -hex 32)
 printf "CREATE ROLE gateway LOGIN PASSWORD '%s'; CREATE DATABASE gateway OWNER gateway;\n" "$pass" |
  "${k[@]}" exec -i postgres-fixture-0 -- psql -X -qU postgres -v ON_ERROR_STOP=1
-printf 'postgresql://gateway:%s@postgres-fixture:5432/gateway' "$pass" > "$tmp/uri"
+printf 'postgresql://gateway:%s@postgres-fixture:5432/gateway?sslmode=verify-full&sslrootcert=/run/database-ca/ca.crt' "$pass" > "$tmp/uri"
 "${k[@]}" create secret generic openshell-postgres --from-file=uri="$tmp/uri"
 "${k[@]}" create -f - <<'YAML'
 apiVersion: networking.k8s.io/v1
@@ -74,6 +79,14 @@ installed=true
 test "$("${k[@]}" get svc openshell -o jsonpath='{.spec.type}')" = ClusterIP
 "${k[@]}" get deploy openshell -o json | jq -e --arg image "$gateway" '.spec.template.spec.containers|any(.image==$image)' >/dev/null
 "${k[@]}" exec postgres-fixture-0 -- psql -XAtqU postgres -d gateway -c "SELECT tableowner FROM pg_tables WHERE tablename='objects'" | grep -Fx gateway >/dev/null
+# Inspect the actual gateway connections at PostgreSQL.
+"${k[@]}" exec postgres-fixture-0 -- psql -XAtqU postgres -d gateway -c \
+  "SELECT count(*)>0 AND bool_and(s.ssl) FROM pg_stat_activity a JOIN pg_stat_ssl s USING(pid) WHERE a.usename='gateway'" | grep -Fx t >/dev/null
+if "${k[@]}" exec postgres-fixture-0 -- env PGSSLMODE=disable psql -Xw -h 127.0.0.1 -U gateway -d gateway -c 'SELECT 1' >"$tmp/refused" 2>&1; then exit 1; fi
+grep -F 'pg_hba.conf rejects connection' "$tmp/refused" >/dev/null
+if "${k[@]}" exec postgres-fixture-0 -- env PGSSLMODE=verify-full PGSSLROOTCERT=/run/database-tls/ca.crt PGHOSTADDR=127.0.0.1 \
+  psql -Xw -h other.invalid -U gateway -d gateway -c 'SELECT 1' >"$tmp/refused" 2>&1; then exit 1; fi
+grep -F 'does not match host name' "$tmp/refused" >/dev/null
 "${k[@]}" get secret openshell-client-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > "$tmp/ca.crt"
 "${k[@]}" get secret openshell-client-tls -o jsonpath='{.data.tls\.crt}' | base64 -d > "$tmp/client.crt"
 "${k[@]}" get secret openshell-client-tls -o jsonpath='{.data.tls\.key}' | base64 -d > "$tmp/client.key"
