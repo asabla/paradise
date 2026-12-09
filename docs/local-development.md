@@ -78,3 +78,5 @@ health requests between a rendered workload and a fixture in another temporary
 namespace. It checks ingress and egress with the workload's default policy,
 with a port-specific rule for that peer, and after revocation. These requests
 use Pod IPs so DNS availability cannot account for a denied connection.
+
+[Create and debug framework starter projects](developer-starters.md).

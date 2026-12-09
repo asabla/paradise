@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/workflows/framework-workers.yml'
       - 'examples/framework-workers/**'
+      - 'examples/starters.go'
+      - 'cmd/paradise/init.go'
       - 'cmd/paradise-reference-runtime/**'
       - 'internal/runtimehost/**'
       - 'internal/identity/**'

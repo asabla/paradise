@@ -24,6 +24,8 @@ var (
 	imageRef = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]+)?/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}$`)
 )
 
+func ValidName(name string) bool { return dnsName.MatchString(name) }
+
 func ValidImage(image string) bool { return imageRef.MatchString(image) }
 
 func Frameworks() map[string]string {
@@ -68,7 +70,7 @@ func (m Manifest) Validate() error {
 	if m.APIVersion != APIVersion || m.Kind != "Agent" {
 		return errors.New("unsupported apiVersion or kind")
 	}
-	if !dnsName.MatchString(m.Metadata.Name) {
+	if !ValidName(m.Metadata.Name) {
 		return errors.New("name must be a lowercase DNS label, 1–40 characters")
 	}
 	s := m.Spec
