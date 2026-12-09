@@ -20,7 +20,7 @@ func TestInitPreservesProjects(t *testing.T) {
 			if err := run(args, io.Discard); err != nil {
 				t.Fatal(err)
 			}
-			if name == "claude-agent-sdk" {
+			if name == "claude-agent-sdk" || name == "eve" {
 				data, err := os.ReadFile(filepath.Join(dest, "deployment.yaml"))
 				if err != nil {
 					t.Fatal(err)
@@ -30,8 +30,11 @@ func TestInitPreservesProjects(t *testing.T) {
 					t.Fatal(err)
 				}
 				containers := deployment.Spec.Template.Spec.Containers
-				if deployment.Name != "forecast" || len(containers) != 2 ||
-					containers[0].Image != "" || containers[1].Image != args[6] {
+				valid := len(containers) == 1 && containers[0].Image == args[6]
+				if name == "claude-agent-sdk" {
+					valid = len(containers) == 2 && containers[0].Image == "" && containers[1].Image == args[6]
+				}
+				if deployment.Name != "forecast" || !valid {
 					t.Fatalf("invalid worker deployment: %+v", containers)
 				}
 			} else {

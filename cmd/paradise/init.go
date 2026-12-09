@@ -23,6 +23,7 @@ var starterProfiles = map[string]string{
 	"crewai":            "custom",
 	"custom":            "custom",
 	"deep-agents":       "deep-agents",
+	"eve":               "eve",
 	"google-adk":        "google-adk",
 	"langgraph":         "langgraph",
 	"llamaindex":        "custom",
@@ -62,6 +63,8 @@ func initAgent(args []string, out io.Writer) error {
 	}
 	src := "framework-workers"
 	switch *framework {
+	case "eve":
+		add(path.Join(src, "eve"), "Dockerfile", "start.mjs", "package.json", "package-lock.json", "agent/agent.ts", "agent/sandbox.ts", "agent/instructions.md", "agent/channels/eve.ts", "agent/lib/model.mjs", "agent/lib/openshell.mjs", "agent/tools/document_digest.ts")
 	case "claude-agent-sdk":
 		add(path.Join(src, "claude"), "Dockerfile", "application.mjs", "worker.mjs", "package.json", "package-lock.json")
 	case "custom":
@@ -115,11 +118,18 @@ func initAgent(args []string, out io.Writer) error {
 	}()
 	write := func(name string, content []byte) error {
 		p := filepath.Join(dest, filepath.FromSlash(name))
-		if dir := filepath.Dir(p); dir != filepath.Clean(dest) {
+		dir := dest
+		for _, segment := range strings.Split(path.Dir(name), "/") {
+			if segment == "." {
+				continue
+			}
+			dir = filepath.Join(dir, segment)
 			if err := os.Mkdir(dir, 0755); err == nil {
 				created = append(created, dir)
 			} else if !errors.Is(err, os.ErrExist) {
 				return err
+			} else if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+				return fmt.Errorf("invalid starter directory %s", dir)
 			}
 		}
 		file, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
@@ -146,9 +156,13 @@ func initAgent(args []string, out io.Writer) error {
 	}
 	manifestName := "agent.json"
 	data = append(data, '\n')
-	if *framework == "claude-agent-sdk" {
+	if *framework == "claude-agent-sdk" || *framework == "eve" {
 		manifestName = "deployment.yaml"
-		template, err := examples.Starters.ReadFile("framework-workers/claude/workload.yaml.tmpl")
+		templateDir := *framework
+		if templateDir == "claude-agent-sdk" {
+			templateDir = "claude"
+		}
+		template, err := examples.Starters.ReadFile(path.Join(src, templateDir, "workload.yaml.tmpl"))
 		if err != nil {
 			return err
 		}
