@@ -17,7 +17,7 @@ Change the application name returned by the health endpoint, test it and start i
 
 ```sh
 sed -i 's/"runtime": "reference"/"runtime": "forecast"/' "$work/forecast/main.go"
-(cd "$work/forecast" && GOPROXY=off go test ./... && GOPROXY=off go build -o "$work/forecast-app" .)
+(cd "$work/forecast" && GOPROXY=off go test ./... && GOPROXY=off go build -buildvcs=false -o "$work/forecast-app" .)
 PORT=18991 "$work/forecast-app" >"$work/forecast.log" 2>&1 &
 forecast_pid=$!
 curl --retry 8 --retry-connrefused -fsS http://127.0.0.1:18991/healthz | jq -e '.runtime=="forecast" and .status=="ok"'
