@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+./scripts/local status >/dev/null
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+tmp=$(mktemp -d)
+ns=''
+cleanup() {
+  result=$?
+  rm -rf "$tmp"
+  if [[ -n $ns ]]; then
+    if ((result != 0)); then kubectl -n "$ns" get pod,pvc -o wide || true; fi
+    kubectl delete namespace "$ns" --timeout=2m || result=1
+  fi
+  exit "$result"
+}
+trap cleanup EXIT
+ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata:
+  generateName: paradise-postgres-restore-
+YAML
+)
+k=(kubectl -n "$ns")
+head -c 32 /dev/urandom | base64 > "$tmp/password"
+"${k[@]}" create secret generic postgres-login --from-file=password="$tmp/password"
+"${k[@]}" create -f dev/state/postgres-restore.yaml
+"${k[@]}" rollout status statefulset/postgres-fixture --timeout=5m
+source_pod=postgres-fixture-0
+target_pod=postgres-fixture-1
+sql() {
+  local pod=$1
+  shift
+  "${k[@]}" exec -i "$pod" -- psql -X -v ON_ERROR_STOP=1 -qAt -U postgres "$@"
+}
+for pod in "$source_pod" "$target_pod"; do
+  sql "$pod" -d postgres <<'SQL'
+CREATE ROLE fixture_owner;
+CREATE DATABASE fixture OWNER fixture_owner;
+SQL
+done
+# Independent PostgreSQL installations must have different system identifiers.
+system_id='SELECT system_identifier FROM pg_control_system()'
+source_id=$(sql "$source_pod" -d postgres -c "$system_id")
+target_id=$(sql "$target_pod" -d postgres -c "$system_id")
+[[ -n $source_id && -n $target_id && $source_id != "$target_id" ]]
+sql "$source_pod" -d fixture <<'SQL'
+SET ROLE fixture_owner;
+CREATE TABLE checkpoints (
+  session_id text NOT NULL,
+  revision integer NOT NULL,
+  data bytea NOT NULL,
+  PRIMARY KEY (session_id, revision)
+);
+INSERT INTO checkpoints VALUES
+  ('alpha', 1, decode('0061ff','hex')),
+  ('alpha', 2, decode('ff0062','hex'));
+SQL
+rows="SELECT session_id,revision,encode(data,'hex') FROM checkpoints ORDER BY session_id,revision"
+expected=$'alpha|1|0061ff\nalpha|2|ff0062'
+[[ $(sql "$source_pod" -d fixture -c "$rows") == "$expected" ]]
+"${k[@]}" exec "$source_pod" -- pg_dump --format=custom -U postgres fixture > "$tmp/fixture.dump"
+
+old_uid=$("${k[@]}" get pod "$source_pod" -o jsonpath='{.metadata.uid}')
+"${k[@]}" delete pod "$source_pod" --timeout=2m
+"${k[@]}" rollout status statefulset/postgres-fixture --timeout=3m
+new_uid=$("${k[@]}" get pod "$source_pod" -o jsonpath='{.metadata.uid}')
+[[ $new_uid != "$old_uid" && $(sql "$source_pod" -d postgres -c "$system_id") == "$source_id" ]]
+[[ $(sql "$source_pod" -d fixture -c "$rows") == "$expected" ]]
+
+# A change after backup distinguishes the restore point from current source state.
+sql "$source_pod" -d fixture -c "UPDATE checkpoints SET data=decode('03','hex') WHERE revision=2"
+[[ $(sql "$target_pod" -d fixture -c "SELECT to_regclass('public.checkpoints') IS NULL") == t ]]
+"${k[@]}" exec -i "$target_pod" -- pg_restore -U postgres --single-transaction -d fixture < "$tmp/fixture.dump"
+[[ $(sql "$target_pod" -d fixture -c "$rows") == "$expected" ]]
+[[ $(sql "$target_pod" -d fixture -c "SELECT tableowner FROM pg_tables WHERE schemaname='public' AND tablename='checkpoints'") == fixture_owner ]]
