@@ -57,3 +57,28 @@ recover from missed events.
 
 Run `./scripts/test-controller` after `./scripts/local up` for the real-cluster
 suite. It creates a private test namespace and uses the checkout's local registry.
+
+## Project Agent quota
+
+Set the maximum number of Agent definitions in a project's provisioned
+namespace with Kubernetes ResourceQuota. Choose the limit for that project
+and apply it using an administrator identity.
+
+```sh
+kubectl --namespace "${PROJECT_NAMESPACE:?}" create quota paradise-agents \
+  --hard="count/agents.agents.paradise.dev=${MAX_AGENTS:?}" \
+  --dry-run=client -o yaml | kubectl --namespace "$PROJECT_NAMESPACE" apply -f -
+kubectl --namespace "$PROJECT_NAMESPACE" describe quota paradise-agents
+```
+
+Check the hard and used counts before opening the namespace for submissions.
+The API server enforces the limit across clients. A denied create returns
+HTTP 403 and leaves no Agent for the controller to reconcile. Deleting an
+Agent releases a slot once quota accounting observes the deletion.
+A quota on the number of Agent definitions counts each definition once,
+regardless of its replica count. Pod, CPU, memory and Job limits are separate
+Kubernetes quota resources.
+
+The real-cluster suite in `./scripts/test-agent-api` submits two Agents
+concurrently with one slot available, verifies the names stored in the
+namespace and retries the denied request after releasing the slot.
