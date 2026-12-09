@@ -106,4 +106,4 @@ paradise-sandbox-worker --project alpha --project-policy /etc/paradise/projects.
   --gateway internal --workspace alpha-work --image "$APPROVED_IMAGE_DIGEST" --max-lifetime 1h
 ```
 
-The worker locates the native sandbox by request UID, records its native ID and serializes changes through a namespaced Lease. A restarted worker resumes reconciliation. A recorded sandbox that disappears reports `Missing` and requires an operator decision. Retirement leaves the request as an immutable tombstone. The lifetime is measured from request creation, including time spent stopped.
+The worker locates the native sandbox by request UID, records its native ID and serializes changes through a namespaced Lease. A restarted worker resumes reconciliation. A recorded sandbox that disappears reports `Missing` and requires an operator decision. Retirement stops compute, retains the native workspace and PVC, and leaves an immutable request tombstone. Only the infrastructure operator controls subsequent data disposal. The lifetime is measured from request creation, including time spent stopped.
