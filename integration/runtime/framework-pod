@@ -16,17 +16,8 @@ build_framework(){
     done < <(find "$tmp/build" -type f -print0)
   fi
   cp "$tmp/paradise-reference-runtime" "$tmp/build/paradise-runtime"
-  if [[ $framework == vercel || $framework == openai-typescript ]]; then
-    docker build --build-arg "FRAMEWORK=$framework" -f "$tmp/build/Dockerfile" -t "$repo:fixture" "$tmp/build"
-    return
-  fi
-  local args=()
-  if [[ $framework == langgraph || $framework == deep-agents || $framework == google-adk || $framework == microsoft-python ]]; then
-    args+=(--build-arg PYTHON_BASE=python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e)
-  elif [[ $framework == pydantic || $framework == openai-python ]]; then
-    args+=(--build-arg PYTHON_BASE=python:3.15-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc)
-  fi
-  docker build "${args[@]}" --build-arg "FRAMEWORK=$framework" -t "$repo:fixture" "$tmp/build"
+  go run ./cmd/paradise build --framework "$framework" --tag "$repo:fixture" "$tmp/build" > "$tmp/build-receipt"
+  jq -e --arg tag "$repo:fixture" --arg id "$(docker inspect --format '{{.Id}}' "$repo:fixture")"     '.tag==$tag and .imageID==$id' "$tmp/build-receipt" >/dev/null
 }
 configure_framework(){
   jq '.spec.volumes += [{name:"framework-tmp",emptyDir:{sizeLimit:"128Mi"}}] |
