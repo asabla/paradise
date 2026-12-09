@@ -22,6 +22,11 @@ go mod verify
 go -C quality/go mod tidy -diff
 go -C quality/go mod verify
 GOBIN="$tmp" go -C quality/go install tool
+mkdir -p "$tmp/generated" "$tmp/crd"
+"$tmp/controller-gen" object paths=./api/v1alpha1 output:object:dir="$tmp/generated"
+"$tmp/controller-gen" crd paths=./api/v1alpha1 output:crd:dir="$tmp/crd"
+diff -u api/v1alpha1/zz_generated.deepcopy.go "$tmp/generated/zz_generated.deepcopy.go"
+diff -ru config/crd "$tmp/crd"
 go vet ./...
 "$tmp/staticcheck" ./...
 go test -race -coverprofile="$tmp/coverage" ./...
