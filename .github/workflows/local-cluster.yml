@@ -5,6 +5,9 @@ on:
       - '.github/workflows/local-cluster.yml'
       - '.go-version'
       - 'cmd/paradise/**'
+      - 'api/**'
+      - 'config/crd/**'
+      - 'scripts/test-agent-api'
       - 'dev/**'
       - 'examples/**'
       - 'internal/contract/**'
@@ -58,6 +61,8 @@ jobs:
             --data-urlencode username=developer --data-urlencode password@.paradise-local/password \
             http://127.0.0.1:19080/realms/paradise-local/protocol/openid-connect/token |
             jq -e '.access_token | type == "string" and length > 0'
+      - name: Validate the Agent API against Kubernetes
+        run: ./scripts/test-agent-api
       - name: Show Kubernetes events on failure
         if: failure()
         run: |
