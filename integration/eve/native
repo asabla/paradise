@@ -62,7 +62,12 @@ extra_forward=()
 cleanup(){
   status=$?
   if [[ -n $forward ]]; then kill "$forward" 2>/dev/null || true; fi
-  if ((status));then "${k[@]}" describe pod runtime | tail -50; "${k[@]}" logs runtime -c runtime --tail=35 || true; fi
+  if ((status)); then
+    "${k[@]}" get pod runtime -o json | jq '[.status.containerStatuses[]|{name,ready,restartCount,reason:(.lastState.terminated.reason // .state.waiting.reason),exitCode:.lastState.terminated.exitCode}]' || true
+    for worker in runtime next; do
+      "${k[@]}" logs runtime -c "$worker" --tail=35 2>/dev/null | sed -E 's@postgres(ql)?://[^[:space:]]+@[database]@g' || true
+    done
+  fi
   exit "$status"
 }
 trap cleanup EXIT
