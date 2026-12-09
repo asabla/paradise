@@ -98,7 +98,7 @@ func run() error {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		result, err := s.Measure(ctx, id.String())
+		result, err := s.Measure(ctx, id.String(), r.Header.Get("X-Paradise-Session"), r.Header.Get("X-Workspace-UID"))
 		switch {
 		case errors.Is(err, project.ErrDenied):
 			w.WriteHeader(403)

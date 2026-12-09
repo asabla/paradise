@@ -35,6 +35,10 @@ test "$(call_tool alice beta)" = 403
 test "$(call_tool alice alpha)" = 200
 jq -e --arg digest "$digest" '.digest==$digest and (.trace.traceId|length)==32' "$tmp/tool-response" >/dev/null
 mv "$tmp/tool-response" "$tmp/document-result"
+for header in 'X-Paradise-Session' 'X-Workspace-UID'; do
+ test "$(curl -sS --cacert "$tmp/ca.crt" --config "$tmp/alice.curl" -X POST -o /dev/null -w '%{http_code}' -H "$header: 00000000-0000-4000-8000-000000000001" "https://127.0.0.1:19355/v1/projects/alpha/runs/$run/tools/document-digest")" = 404
+done
+source integration/sandbox/eve-provider
 jq '.projects.alpha.assignments=[]' "$tmp/tools-policy" > "$tmp/tool-revoked"
 mv "$tmp/tool-revoked" "$tmp/tools-policy"
 test "$(call_tool alice alpha)" = 403

@@ -1,0 +1,10 @@
+{
+  "name": "paradise-eve-worker",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "3.0.103",
+    "@workflow/world-postgres": "5.6.1",
+    "eve": "1.10.0"
+  }
+}

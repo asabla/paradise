@@ -128,8 +128,10 @@ test "$(post runtime alice "$root")" = 200
 trace=$(jq -er .traceId "$tmp/result"); parent=$(jq -er .spanId "$tmp/result")
 captured=$(observation execute_tool | jq -c '.capture={category:"neutral",authorization:"Bearer fixture-content-omit",prompt:"fixture-content-omit"}')
 expected_categories=1
+expected_observations=2
 if [[ -n ${PARADISE_DOCUMENT_NAMESPACE:-} ]]; then
  expected_categories=0
+ expected_observations=4
  jq -e --arg t "$trace" --arg p "$parent" '.trace.traceId==$t and (.trace.spanId|length)==16 and .trace.spanId!=$p' "$tmp/document-result" >/dev/null
 else
  test "$(post sandbox alice "$captured")" = 200
@@ -138,7 +140,6 @@ else
 fi
 curl -fsS --config "$tmp/alice.curl" "$runtime_url/$run" | jq -e '.state=="completed" and .result.value=="fixture-content-omit"' >/dev/null
 test "$(read_trace alice alpha)" = 200
-expected_observations=2
 if [[ -n ${PARADISE_INFERENCE_BINARY:-} ]]; then
  expected_observations=$((expected_observations+1))
  grep -iq "^X-Paradise-Trace-ID: $trace$" "$tmp/model-record"
