@@ -73,7 +73,7 @@ children() {
     jq -er --arg owner "$owner" 'if all(.items[];any(.metadata.ownerReferences[]?;.uid==$owner and .controller)) then [.items[].metadata.uid]|join("/") else error("wrong owner") end'
 }
 account=$(uid "sa/$agent")
-test "$("${k[@]}" get "agent/$agent" -o jsonpath='{.status.runtimeAccountUID}')" = "$account"
+"${k[@]}" wait "agent/$agent" --for="jsonpath={.status.runtimeAccountUID}=$account" --timeout=60s
 "${k[@]}" get "netpol/$agent" "deploy/$agent" "svc/$agent" -o json |
  jq -e --arg account "$account" 'all(.items[]; any(.metadata.ownerReferences[]; .uid==$account and .kind=="ServiceAccount" and (.controller != true)))' >/dev/null
 original=$(children)
