@@ -3,7 +3,6 @@ source integration/sandbox/registry
 build="$tmp/deep-session-build"
 mkdir "$build"
 cp examples/framework-workers/deep-agents/{application.py,whole_session.py,requirements.txt} "$build/"
-cp dev/sandbox/deep-agents-start.py "$build/start.py"
 repo="127.0.0.1:$port/deep-session"
 docker build -t "$repo:local" -f dev/sandbox/deep-agents.Dockerfile "$build"
 docker push "$repo:local" >/dev/null

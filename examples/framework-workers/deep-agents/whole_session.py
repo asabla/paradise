@@ -10,7 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from application import run
+from .application import run
 
 
 def bounded_file(path, maximum):
