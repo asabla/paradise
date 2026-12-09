@@ -17,7 +17,7 @@ the [v0.5 milestone](https://github.com/asabla/paradise/milestone/1).
 
 ## Get started
 
-Requires Go 1.26 or newer. The local renderer uses the standard library. The Kubernetes API types use apimachinery.
+Follow the [developer and operator quickstarts](docs/quickstarts.md) to edit and run a starter offline or install the control plane in a disposable cluster. Use the Go version in `.go-version` when building the CLI and the Kubernetes components.
 
 ```sh
 go test ./...

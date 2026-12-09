@@ -7,6 +7,8 @@ on:
       - 'cmd/paradise-api/**'
       - 'cmd/paradise-controller/**'
       - 'scripts/test-helm-install'
+      - 'scripts/test-quickstarts'
+      - 'docs/quickstarts.md'
       - 'integration/upgrade/**'
       - 'integration/sandbox/postgres-tls'
       - 'integration/sandbox/start-postgres'
@@ -33,7 +35,5 @@ jobs:
           echo '6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  helm.tgz' | sha256sum -c
           tar -xzf helm.tgz linux-amd64/helm
           echo "$RUNNER_TEMP/linux-amd64" >> "$GITHUB_PATH"
-      - run: ./scripts/local up
-      - run: ./scripts/test-helm-install
-      - if: always()
-        run: ./scripts/local down
+      - run: ./scripts/test-quickstarts Developer
+      - run: ./scripts/test-quickstarts Operator
