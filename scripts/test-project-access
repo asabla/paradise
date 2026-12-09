@@ -99,5 +99,20 @@ jq -n --arg a "$alpha" --arg b "$beta" --slurpfile alice "$tmp/alice.identity" \
  ($alice[0]+{role:"viewer"}), ($bob[0]+{role:"developer"}), ($worker[0]+{role:"operator"})]},
  beta:{namespace:$b, assignments:[($alice[0]+{role:"operator"})]}}}' > "$tmp/policy.new"
 mv "$tmp/policy.new" "$tmp/policy.json"
+# The continuation must keep the original snapshot when a writer inserts a
+# name between the two pages. A fresh list must observe that committed write.
+jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/alice.token" > "$tmp/alice.curl"
+catalog=http://127.0.0.1:13222/v1/projects/alpha/agents
+curl -fsS --config "$tmp/alice.curl" --get --data-urlencode limit=1 "$catalog" > "$tmp/page"
+jq -e '.items | map(.name) == ["shared"]' "$tmp/page" >/dev/null
+cursor=$(jq -er '.next | select(length > 0)' "$tmp/page")
+jq '.metadata.name="snapshot-insert"' internal/contract/testdata/v1alpha1/document-assistant.json |
+ kubectl -n "$alpha" create -f -
+curl -fsS --config "$tmp/alice.curl" --get --data-urlencode limit=1 --data-urlencode "cursor=$cursor" "$catalog" |
+ jq -e '(.items | map(.name)) == ["stale"] and (has("next") | not)' >/dev/null
+curl -fsS --config "$tmp/alice.curl" "$catalog" |
+ jq -e '(.items | map(.name) | sort) == ["shared","snapshot-insert","stale"]' >/dev/null
+kubectl -n "$alpha" delete agent/snapshot-insert --timeout=60s
+
 PARADISE_PROJECT_TEST_DIR="$tmp" PARADISE_PROJECT_TEST_ISSUER="$issuer" \
  go test -tags=integration -count=1 -v -timeout=90s ./integration/project
