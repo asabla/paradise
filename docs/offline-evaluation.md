@@ -18,3 +18,15 @@ paradise-eval-job --context "$CONTEXT" --namespace "$EVAL_NAMESPACE" --job "$JOB
 ```
 
 The scheduler verifies the candidate's signature and signed provenance before creating a Job. Retries run in fresh Pods. Results include observed Pod UIDs, image IDs, per-case outcomes and source digests. The reporting path accepts receipts only from the observer in Pods owned by the exact Job UID. It rejects conflicting successful retries. Cancellation suspends the Job and preserves its history. Deadlines, missing receipts and evaluator errors cannot produce passing evidence. Each case receipt is limited to 3 KiB. Larger outputs yield an evaluator error. Archive the report before deleting its Job or Pods.
+
+## Compare a candidate with a baseline
+
+Use two independently completed Jobs in the operator-owned evaluation namespace. Keep the baseline bundle SHA-256, trusted observer image, critical case IDs, minimum pass rate, regression tolerance and review requirement in an administrator-owned JSON policy. Rates use integer basis points. A first release needs a separately executed baseline, which can use the same pinned candidate during initial qualification.
+
+```json
+{"apiVersion":"gates.paradise.dev/v1","baselineBundle":"sha256:<exact-baseline-bundle>","observer":"registry.example/paradise/observer@sha256:<digest>","criticalCases":["match"],"minPassBPS":10000,"maxRegressionBPS":0,"requireReview":true}
+```
+
+With the same context and namespace used for evaluation, run `paradise-eval-job` with `--job`, `--uid`, `--bundle`, `--baseline-job`, `--baseline-uid`, `--baseline-bundle`, `--gate-policy`, `--artifact-policy` and `--trust-dir`, followed by `gate`. The command recollects both Jobs directly from Kubernetes, verifies both OCI provenance records and emits the content-free case results, evidence digests and decision. It exits successfully only for an eligible decision.
+
+Unknown or errored cases, missing execution evidence, incompatible revisions, failing critical cases and a pass rate below the hard minimum block promotion. A baseline regression beyond tolerance requires a separately audited override. A configured review requires approval even when the candidate meets its metrics. Site-specific thresholds are explicit in the policy file.

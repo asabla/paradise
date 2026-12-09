@@ -1,0 +1,22 @@
+# Sourced by the signed Job fixture before its final isolation check.
+exercise_gate() (
+  jq '.dataset.cases |= map(select(.id!="approval"))' "$evaldir/bundle.json" > "$evaldir/scored.json"
+  scored_hash=$(sha256sum "$evaldir/scored.json" | cut -d' ' -f1)
+  "${k[@]}" create secret generic "eval-${scored_hash:0:40}" --from-file=bundle.json="$evaldir/scored.json" --dry-run=client -o json |
+    jq '.immutable=true' | "${k[@]}" create -f -
+  jq -n --arg hash "sha256:$scored_hash" --arg observer "$observer" \
+    '{apiVersion:"gates.paradise.dev/v1",baselineBundle:$hash,observer:$observer,criticalCases:["match"],minPassBPS:5000,maxRegressionBPS:0,requireReview:false}' > "$evaldir/gate-policy"
+  for side in baseline candidate; do
+    "${submit[@]}" --bundle "$evaldir/scored.json" --parallelism 2 submit > "$evaldir/$side-job"
+  done
+  read -r bname buid < <(jq -r '[.job,.uid]|@tsv' "$evaldir/baseline-job")
+  read -r cname cuid < <(jq -r '[.job,.uid]|@tsv' "$evaldir/candidate-job")
+  "${k[@]}" wait --for=condition=Complete "job/$bname" "job/$cname" --timeout=8m
+  gate=("${job[@]}" --bundle "$evaldir/scored.json" --baseline-bundle "$evaldir/scored.json" --gate-policy "$evaldir/gate-policy"
+    --job "$cname" --uid "$cuid" --baseline-job "$bname" --baseline-uid "$buid" --artifact-policy "$tmp/rules.json" --trust-dir "$verifier/notation")
+  "${gate[@]}" gate > "$evaldir/gate"
+  jq -e '.verdict.state=="eligible" and .verdict.candidatePassed==1 and .verdict.cases==2 and .candidate.jobUID!=.baseline.jobUID' "$evaldir/gate"
+  jq '.criticalCases=["mismatch"]' "$evaldir/gate-policy" > "$evaldir/hard"
+  if "${gate[@]}" --gate-policy "$evaldir/hard" gate > "$evaldir/rejected-gate"; then return 1; fi
+  jq -e '.verdict.reason=="critical_case_failed" and .verdict.state=="blocked"' "$evaldir/rejected-gate"
+)
