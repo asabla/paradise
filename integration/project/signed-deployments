@@ -33,10 +33,12 @@ verify_submissions() (
   kubectl config view --flatten --minify --raw -o json | jq --rawfile t "$tmp/submit-kube-token" \
     '.users=[{name:"submit",user:{token:($t|rtrimstr("\n"))}}]|.contexts[0].context.user="submit"' > "$tmp/submit-kubeconfig"
   jq -n --arg ns "$ns" '{projects:{alpha:{namespace:$ns,assignments:[]}}}' > "$tmp/submit-policy"
+  source integration/project/rollback
+  prepare_rollback
   go build -o "$tmp/submit-api" ./cmd/paradise-api
   openssl rand -out "$tmp/portal-review-key" 32
   "$tmp/submit-api" --portal --portal-origin http://127.0.0.1:13731 --portal-review-key-file "$tmp/portal-review-key" --listen 127.0.0.1:13731 --issuer "$issuer" --audience paradise-api --project-policy "$tmp/submit-policy" \
-    --deployment-project alpha --deployment-trust-policy "$tmp/rules.json" --deployment-trust-dir "$trust" --audit-dsn-file "$tmp/deploy-audit" \
+    --rollback-database-file "$tmp/undo.dsn" --deployment-project alpha --deployment-trust-policy "$tmp/rules.json" --deployment-trust-dir "$trust" --audit-dsn-file "$tmp/deploy-audit" \
     --kubeconfig "$tmp/submit-kubeconfig" > "$tmp/submit-api.log" 2>&1 &
   server=$!
   local base=http://127.0.0.1:13731/v1
@@ -80,6 +82,7 @@ verify_submissions() (
   (cd quality && PARADISE_PUBLISH_FIXTURE="$tmp" PARADISE_PUBLISH_IMAGE="$image2" npx --no-install playwright test publish-live.spec.ts)
   "${k[@]}" wait --for=condition=Ready agent/portal-example --timeout=3m
   test "$("${k[@]}" get deploy/portal-example -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$image2"
+  exercise_rollback
   sql postgres deployment_audit -c 'REVOKE INSERT (issuer,subject,project,operation,agent,target_uid,resource_version,request_id,result) ON paradise_audit.lifecycle_events FROM submit_audit'
   test "$(call -H 'If-None-Match: *' "$endpoint")" = 503
   test "$("${k[@]}" get agent/submitted -o jsonpath='{.metadata.uid}')" = "$submitted_uid"

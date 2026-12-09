@@ -27,7 +27,7 @@ func remote(args []string, out io.Writer) error {
 	file := f.String("config", os.Getenv("PARADISE_CONFIG"), "developer context file")
 	name := f.String("context", os.Getenv("PARADISE_CONTEXT"), "context name")
 	project := f.String("project", "", "override the context project")
-	var input, profile, session, cursor, uid, version string
+	var input, profile, session, cursor, uid, version, rollbackFile string
 	var dry bool
 	var limit int
 	var after uint64
@@ -36,6 +36,8 @@ func remote(args []string, out io.Writer) error {
 		f.BoolVar(&dry, "dry-run", false, "verify and run admission without applying")
 		f.StringVar(&uid, "uid", "", "observed Agent UID for update")
 		f.StringVar(&version, "resource-version", "", "observed resource version for update")
+	case "rollback":
+		f.StringVar(&rollbackFile, "apply", "", "reviewed rollback request JSON")
 	case "agents":
 		f.IntVar(&limit, "limit", 0, "page size")
 		f.StringVar(&cursor, "cursor", "", "cursor from a previous page")
@@ -104,6 +106,18 @@ func remote(args []string, out io.Writer) error {
 		}
 		agent := params[0]
 		switch cmd {
+		case "rollback":
+			if len(params) != 1 {
+				return errors.New("usage: paradise rollback [--apply REVIEWED_JSON] AGENT")
+			}
+			route += "/" + agent + "/rollback"
+			if rollbackFile != "" {
+				body, err = devclient.ReadFile(rollbackFile, 4096)
+				if err != nil || !json.Valid(body) {
+					return errors.New("invalid rollback request file")
+				}
+				method = http.MethodPost
+			}
 		case "status", "releases", "revisions":
 			if len(params) != 1 {
 				return errors.New("one Agent name required")
