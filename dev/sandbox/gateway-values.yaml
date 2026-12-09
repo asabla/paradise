@@ -1,0 +1,20 @@
+workload:
+  kind: deployment
+service:
+  type: ClusterIP
+server:
+  externalDbSecret: openshell-postgres
+  disableTls: false
+  auth:
+    allowUnauthenticatedUsers: false
+  tls:
+    enableMtls: true
+  drivers:
+    kubernetes:
+      allowDriverConfig: false
+      resourceAdmission:
+        enabled: true
+      workspaceMode: operator
+      operatorNamespaceLabel: agents.paradise.dev/openshell-workspace=true
+networkPolicy:
+  enabled: true
