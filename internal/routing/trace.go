@@ -6,6 +6,7 @@ import (
 
 	telemetry "github.com/asabla/paradise/api/telemetry/v1"
 	"github.com/asabla/paradise/internal/identity"
+	"github.com/asabla/paradise/internal/projectdb"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -19,7 +20,7 @@ func (s *Store) RecordRun(ctx context.Context, agent, session, pod, instance, ru
 
 // TraceBinding uses a separate login with only access to the owner-scoped lookup.
 func TraceBinding(ctx context.Context, file, project, run string, caller identity.Principal) (telemetry.Binding, error) {
-	c, err := connect(ctx, file)
+	c, err := projectdb.Connect(ctx, file)
 	if err != nil {
 		return telemetry.Binding{}, err
 	}

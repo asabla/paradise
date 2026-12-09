@@ -2,6 +2,8 @@ name: Checkpoint store
 on:
   pull_request:
     paths:
+      - 'internal/projectdb/**'
+      - 'internal/runtimehost/**'
       - 'config/telemetry/**'
       - 'cmd/paradise-trace-ingress/**'
       - 'internal/traceingress/**'
@@ -31,4 +33,5 @@ jobs:
         with:
           go-version-file: .go-version
       - run: ./scripts/test-checkpoint-store --trace-ingress
+      - run: ./scripts/test-checkpoint-store --runtime-sessions
       - run: ./scripts/test-artifact-store

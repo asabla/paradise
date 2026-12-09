@@ -44,7 +44,8 @@ type scope struct {
 	principal identity.Principal
 }
 type record struct {
-	originKey string
+	originKey  string
+	finalizing bool
 	Status
 	lastCompleted json.RawMessage
 	owner         scope
@@ -71,6 +72,7 @@ type Engine struct {
 	capacity         int
 	history          int
 	execute          Executor
+	sessions         *sessionDatabase
 }
 
 // Executor receives only application input, the previous completed session
@@ -97,7 +99,28 @@ func (e *Engine) event(r *record, kind string, v json.RawMessage) {
 	close(r.changed)
 	r.changed = make(chan struct{})
 }
-func (e *Engine) submit(owner scope, in Invocation) (Status, error) {
+func (e *Engine) submit(ctx context.Context, owner scope, in Invocation) (Status, error) {
+	var lease *sessionLease
+	var previous json.RawMessage
+	fresh := in.Session == ""
+	if in.Profile == "session" {
+		if fresh {
+			in.Session = uuid.NewString()
+		}
+		if e.sessions != nil {
+			var err error
+			lease, previous, err = e.sessions.begin(ctx, owner, in.Session, fresh)
+			if err != nil {
+				return Status{}, err
+			}
+		}
+	}
+	started := false
+	defer func() {
+		if lease != nil && !started {
+			lease.close()
+		}
+	}()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	p := e.projects[owner.project]
@@ -105,8 +128,7 @@ func (e *Engine) submit(owner scope, in Invocation) (Status, error) {
 		p = &projectRuns{runs: map[string]*record{}, sessions: map[string]string{}}
 		e.projects[owner.project] = p
 	}
-	var previous json.RawMessage
-	if in.Session != "" {
+	if in.Session != "" && !fresh && lease == nil {
 		prior := p.runs[p.sessions[in.Session]]
 		if prior == nil || prior.owner != owner {
 			return Status{}, errMissing
@@ -135,9 +157,6 @@ func (e *Engine) submit(owner scope, in Invocation) (Status, error) {
 		delete(p.runs, id)
 		p.order = append(p.order[:victim], p.order[victim+1:]...)
 	}
-	if in.Profile == "session" && in.Session == "" {
-		in.Session = uuid.NewString()
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &record{originKey: runproof.Random(), Status: Status{ID: uuid.NewString(), Profile: in.Profile, Session: in.Session, State: "running"}, lastCompleted: previous, owner: owner, changed: make(chan struct{}), cancel: cancel}
 	p.runs[r.ID] = r
@@ -146,16 +165,27 @@ func (e *Engine) submit(owner scope, in Invocation) (Status, error) {
 		p.sessions[in.Session] = r.ID
 	}
 	e.event(r, "started", nil)
-	go e.executeRun(ctx, r, in.Input, previous)
+	started = true
+	go e.executeRun(ctx, r, in.Input, previous, lease)
 	return r.Status, nil
 }
-func (e *Engine) executeRun(ctx context.Context, r *record, input, previous json.RawMessage) {
+func (e *Engine) executeRun(ctx context.Context, r *record, input, previous json.RawMessage, lease *sessionLease) {
+	if lease != nil {
+		defer lease.close()
+	}
 	defer r.cancel()
 	output, err := e.execute(ctx, input, previous, &Control{e, r})
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if r.terminal() {
 		return
+	}
+	if err == nil && lease != nil && json.Valid(output) {
+		r.finalizing = true
+		e.mu.Unlock()
+		err = lease.save(ctx, r.ID, output)
+		e.mu.Lock()
+		r.finalizing = false
 	}
 	if err != nil || !json.Valid(output) {
 		r.State = "failed"
@@ -250,7 +280,7 @@ func (e *Engine) cancelRun(caller scope, id string) error {
 	if r.State == "cancelled" {
 		return nil
 	}
-	if r.terminal() {
+	if r.terminal() || r.finalizing {
 		return errTransition
 	}
 	r.State = "cancelled"

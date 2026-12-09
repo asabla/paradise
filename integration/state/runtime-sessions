@@ -1,0 +1,8 @@
+# Exercise the Go host against the project-bound writer, including a fresh host and concurrent turns.
+(
+  password=$(openssl rand -hex 32)
+  printf "ALTER ROLE alpha_writer PASSWORD '%s';\n" "$password" | sql postgres postgres
+  port=$(docker port "$container" 5432/tcp | cut -d: -f2)
+  printf 'postgresql://alpha_writer:%s@127.0.0.1:%s/alpha_state?sslmode=disable' "$password" "$port" > "$tmp/runtime-session-dsn"
+  PARADISE_SESSION_TEST_DSN="$tmp/runtime-session-dsn" go test -tags=integration -race -count=1 -run '^TestPostgresSessionContinuation$' ./internal/runtimehost
+)

@@ -65,6 +65,10 @@ func main() {
 	auditProject := flag.String("approval-project", "", "single project for the audited runtime host")
 	auditDSN := flag.String("approval-audit-dsn-file", "", "project-bound approval writer connection file")
 	fixtureApprovals := flag.Bool("fixture-approvals", false, "allow process-local approvals in an isolated conformance fixture")
+
+	sessionDB := flag.String("session-database-file", "", "optional project checkpoint writer connection file")
+	sessionProject := flag.String("session-project", "", "checkpoint project")
+	sessionRelease := flag.String("session-release-uid", "", "immutable release for session continuation")
 	flag.Parse()
 	var approvals *audit.ApprovalStore
 	if *auditDSN != "" || *auditProject != "" {
@@ -94,6 +98,14 @@ func main() {
 	e, err := runtimehost.New(*capacity, *history, execute)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if *sessionDB != "" || *sessionProject != "" || *sessionRelease != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err = e.ConfigureSessions(ctx, *sessionDB, *sessionProject, *sessionRelease)
+		cancel()
+		if err != nil {
+			log.Fatal(err)
+		}
 	}
 	v, err := identity.Discover(context.Background(), *issuer, *audience)
 	if err != nil {

@@ -28,7 +28,7 @@ func TestSessionSurvivesCancellationAndEviction(t *testing.T) {
 	owner := scope{"alpha", identity.Principal{Issuer: "fixture", Subject: "caller"}}
 	submit := func(owner scope, session, input string) Status {
 		t.Helper()
-		s, err := engine.submit(owner, Invocation{Profile: "session", Session: session, Input: json.RawMessage(input)})
+		s, err := engine.submit(t.Context(), owner, Invocation{Profile: "session", Session: session, Input: json.RawMessage(input)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,7 +63,7 @@ func TestSessionSurvivesCancellationAndEviction(t *testing.T) {
 	if _, err := engine.status(owner, first.ID); !errors.Is(err, errMissing) {
 		t.Fatalf("expected eviction, got %v", err)
 	}
-	if _, err := engine.submit(owner, Invocation{Profile: "job"}); !errors.Is(err, errFull) {
+	if _, err := engine.submit(t.Context(), owner, Invocation{Profile: "job"}); !errors.Is(err, errFull) {
 		t.Fatalf("active run evicted: %v", err)
 	}
 	secondOwner := scope{"beta", owner.principal}

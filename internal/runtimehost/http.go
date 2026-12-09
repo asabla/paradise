@@ -34,7 +34,12 @@ func Handler(e *Engine, verifier *identity.Verifier, policy *project.Policy, app
 	public.HandleFunc("GET "+runtimev1.DiscoveryPath, func(w http.ResponseWriter, _ *http.Request) {
 		d := runtimev1.Description{ProtocolVersion: runtimev1.ProtocolVersion}
 		for _, name := range []string{"service", "job", "session"} {
-			d.Profiles = append(d.Profiles, runtimev1.Profile{Name: name, Persistence: "process", Streaming: true, Cancellation: true, Approvals: !e.disableApprovals})
+			profile := runtimev1.Profile{Name: name, Persistence: "process", Streaming: true, Cancellation: true, Approvals: !e.disableApprovals}
+			if e.sessions != nil && name == "session" {
+				profile.Persistence = "checkpoint"
+				profile.RestartRecovery = true
+			}
+			d.Profiles = append(d.Profiles, profile)
 		}
 		respond(w, http.StatusOK, d)
 	})
@@ -119,7 +124,7 @@ func (h host) submit(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "invalid_request")
 		return
 	}
-	s, err := h.engine.submit(caller, in)
+	s, err := h.engine.submit(r.Context(), caller, in)
 	if err != nil {
 		runError(w, err)
 		return
