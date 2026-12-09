@@ -83,12 +83,19 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			}
 		}
 	}
-	ready := controlledBy(&deployment, *owner) && deployment.DeletionTimestamp.IsZero() &&
-		deployment.Spec.Replicas != nil && *deployment.Spec.Replicas == int32(agent.Spec.Replicas) &&
+	replicas := int32(agent.Spec.ServiceReplicas())
+	settled := controlledBy(&deployment, *owner) && deployment.DeletionTimestamp.IsZero() &&
+		deployment.Spec.Replicas != nil && *deployment.Spec.Replicas == replicas &&
 		deployment.Status.ObservedGeneration == deployment.Generation &&
-		deployment.Status.Replicas == int32(agent.Spec.Replicas) && deployment.Status.UpdatedReplicas == deployment.Status.Replicas &&
+		deployment.Status.Replicas == replicas && deployment.Status.UpdatedReplicas == deployment.Status.Replicas &&
 		deployment.Status.AvailableReplicas == deployment.Status.Replicas && deployment.Status.ReadyReplicas == deployment.Status.Replicas
-	if !ready {
+	if agent.Spec.Suspended {
+		if settled && (deployment.Status.TerminatingReplicas == nil || *deployment.Status.TerminatingReplicas == 0) {
+			return ctrl.Result{RequeueAfter: time.Minute}, r.status(ctx, &agent, false, "Suspended", "Service scaled to zero")
+		}
+		return ctrl.Result{RequeueAfter: 2 * time.Second}, r.status(ctx, &agent, false, "Suspending", "Waiting for service scale-down")
+	}
+	if !settled {
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, r.status(ctx, &agent, false, "Progressing", "Waiting for the current workload generation to become ready")
 	}
 	return ctrl.Result{RequeueAfter: time.Minute}, r.status(ctx, &agent, true, "Available", "All requested replicas passed the health probe")
