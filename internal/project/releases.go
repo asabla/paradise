@@ -27,7 +27,7 @@ type releasePage struct {
 	Next  string         `json:"next,omitempty"`
 }
 
-func (s Agents) releases(ctx context.Context, project, name, rawQuery string) (releasePage, error) {
+func (s Agents) Releases(ctx context.Context, project, name, rawQuery string) (releasePage, error) {
 	ns, err := s.Policy.Authorize(ctx, project, ReadDefinition)
 	if err != nil {
 		return releasePage{}, err

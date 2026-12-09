@@ -32,7 +32,7 @@ func controlledBy(child, parent metav1.Object, kind, apiVersion string) bool {
 	ref := metav1.GetControllerOf(child)
 	return ref != nil && ref.UID == parent.GetUID() && ref.Name == parent.GetName() && ref.Kind == kind && ref.APIVersion == apiVersion
 }
-func (s Agents) revisions(ctx context.Context, project, name, rawQuery string) (revisionPage, error) {
+func (s Agents) Revisions(ctx context.Context, project, name, rawQuery string) (revisionPage, error) {
 	ns, err := s.Policy.Authorize(ctx, project, ReadStatus)
 	if err != nil {
 		return revisionPage{}, err

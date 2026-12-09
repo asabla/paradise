@@ -42,7 +42,7 @@ func entry(a *agents.Agent) catalogEntry {
 	return e
 }
 
-func (s Agents) catalog(ctx context.Context, project, rawQuery string) (catalogPage, error) {
+func (s Agents) Catalog(ctx context.Context, project, rawQuery string) (catalogPage, error) {
 	// Both fields exposed by the catalog are covered by the same approved read roles.
 	ns, err := s.Policy.Authorize(ctx, project, ReadDefinition)
 	if err != nil {
@@ -97,4 +97,17 @@ func pageOptions(namespace, scope, rawQuery string) (client.ListOptions, error) 
 		opts.Continue = string(raw[len(scope):])
 	}
 	return opts, nil
+}
+
+// IsInvalidPage reports a malformed or out-of-scope continuation.
+func IsInvalidPage(err error) bool { return errors.Is(err, errInvalidPage) }
+
+func (e catalogEntry) Readiness() string {
+	if e.Ready == nil {
+		return "Awaiting status"
+	}
+	if *e.Ready {
+		return "Ready"
+	}
+	return "Not ready"
 }

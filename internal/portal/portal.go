@@ -15,9 +15,12 @@ import (
 //go:embed static
 var assets embed.FS
 
-func page(section, title string) http.HandlerFunc {
+func page(section, title string, projects bool) http.HandlerFunc {
 	shell := template.Must(template.ParseFS(assets, "static/shell.html", "static/"+section+".html"))
-	data := struct{ Section, Title, Version string }{section, title, contract.APIVersion}
+	data := struct {
+		Section, Title, Version string
+		Projects                bool
+	}{section, title, contract.APIVersion, projects}
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if err := shell.Execute(w, data); err != nil {
@@ -27,11 +30,13 @@ func page(section, title string) http.HandlerFunc {
 }
 
 // Handler exposes reference data available in the local CLI.
-func Handler() http.Handler {
+func Handler() http.Handler { return reference(false) }
+
+func reference(projects bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /{$}", http.RedirectHandler("/frameworks", http.StatusFound))
-	mux.HandleFunc("GET /frameworks", page("frameworks", "Framework profiles"))
-	mux.HandleFunc("GET /contract", page("contract", "Deployment contract"))
+	mux.HandleFunc("GET /frameworks", page("frameworks", "Framework profiles", projects))
+	mux.HandleFunc("GET /contract", page("contract", "Deployment contract", projects))
 	mux.HandleFunc("GET /catalog/frameworks.json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(contract.Frameworks())

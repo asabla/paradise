@@ -12,6 +12,7 @@ import (
 	agents "github.com/asabla/paradise/api/v1alpha1"
 	"github.com/asabla/paradise/internal/audit"
 	"github.com/asabla/paradise/internal/identity"
+	"github.com/asabla/paradise/internal/portal"
 	"github.com/asabla/paradise/internal/project"
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -24,6 +25,7 @@ func main() {
 	issuer := flag.String("issuer", "", "trusted Keycloak realm issuer")
 	audience := flag.String("audience", "", "required access-token audience")
 	listen := flag.String("listen", "127.0.0.1:3100", "HTTP listen address")
+	enablePortal := flag.Bool("portal", false, "serve the project portal with the project API")
 	policyFile := flag.String("project-policy", "", "administrator-controlled project assignments file")
 	kubeconfig := flag.String("kubeconfig", "", "explicit kubeconfig for project reads (default: in-cluster credentials)")
 	enableRetirement := flag.Bool("enable-retirement", false, "enable audited, project-scoped Agent retirement")
@@ -57,12 +59,18 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.Handle("/v1/identity", verifier.Handler())
+	if *enablePortal && *policyFile == "" {
+		log.Fatal("--portal requires --project-policy")
+	}
 	if *policyFile != "" {
-		handler, err := projectHandler(*issuer, *policyFile, *kubeconfig, store, *enableRetirement, *workspaces)
+		handler, reads, err := projectHandler(*issuer, *policyFile, *kubeconfig, store, *enableRetirement, *workspaces)
 		if err != nil {
 			log.Fatal(err)
 		}
 		mux.Handle("/v1/projects/", verifier.Authenticated(handler))
+		if *enablePortal {
+			mux.Handle("/", portal.WithProjects(reads, verifier))
+		}
 	}
 	server := http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}
 	if *cert != "" {
@@ -72,10 +80,10 @@ func main() {
 	log.Fatal(server.ListenAndServe())
 }
 
-func projectHandler(issuer, path, kubeconfig string, store *audit.Store, retire, workspaces bool) (http.Handler, error) {
+func projectHandler(issuer, path, kubeconfig string, store *audit.Store, retire, workspaces bool) (http.Handler, project.Agents, error) {
 	policy, err := project.OpenPolicy(path, issuer)
 	if err != nil {
-		return nil, fmt.Errorf("load project policy: %w", err)
+		return nil, project.Agents{}, fmt.Errorf("load project policy: %w", err)
 	}
 	var config *rest.Config
 	if kubeconfig == "" {
@@ -84,22 +92,23 @@ func projectHandler(issuer, path, kubeconfig string, store *audit.Store, retire,
 		config, err = clientcmd.BuildConfigFromFlags("", kubeconfig)
 	}
 	if err != nil {
-		return nil, err
+		return nil, project.Agents{}, err
 	}
 	scheme := runtime.NewScheme()
 	if err := agents.AddToScheme(scheme); err != nil {
-		return nil, err
+		return nil, project.Agents{}, err
 	}
 	if err := appsv1.AddToScheme(scheme); err != nil {
-		return nil, err
+		return nil, project.Agents{}, err
 	}
 	reader, err := client.New(config, client.Options{Scheme: scheme})
 	if err != nil {
-		return nil, err
+		return nil, project.Agents{}, err
 	}
-	reads := (project.Agents{Policy: policy, Reader: reader}).Handler()
+	service := project.Agents{Policy: policy, Reader: reader}
+	reads := service.Handler()
 	if store == nil {
-		return reads, nil
+		return reads, service, nil
 	}
 	mux := http.NewServeMux()
 	if retire {
@@ -109,5 +118,5 @@ func projectHandler(issuer, path, kubeconfig string, store *audit.Store, retire,
 		(project.Workspaces{Policy: policy, Client: reader, Audit: store}).Register(mux)
 	}
 	mux.Handle("/", reads)
-	return mux, nil
+	return mux, service, nil
 }

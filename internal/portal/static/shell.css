@@ -64,3 +64,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--paradise-sp
   h1 { font-size: var(--paradise-text-title); }
   .filters { display: grid; grid-template-columns: minmax(0, 1fr); }
 }
+main details { padding-block: var(--paradise-space-md); border-bottom: 1px solid var(--paradise-border); }
+main summary { cursor: pointer; font-weight: var(--paradise-weight-medium); }
+main dd { overflow-wrap: anywhere; }

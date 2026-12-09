@@ -1,0 +1,5 @@
+# Browse project agents
+
+Start `paradise-api` with its usual verified issuer, audience, project policy and Kubernetes credentials, and add `--portal`. Open `/projects` on the API origin and enter the project name. Put this listener behind the site's signed-in HTTPS gateway. Configure the gateway to pass the current user's Keycloak access token for the API audience in the Authorization header, and to discard client-supplied identity headers. The portal uses the same project grants and Kubernetes reads as the JSON API. The standalone reference portal remains available through `paradise-portal`.
+
+The agent list shows readiness for the observed generation. Filter names within the current page or follow the next page of the Kubernetes snapshot. Open an agent to browse its release records or workload revisions. Expand a record to inspect its immutable identity and image. Release records document an artifact associated with an agent. Deployment revision numbers describe a workload's rollout history.

@@ -19,6 +19,7 @@
   </header>
   <div class="layout">
     <nav id="primary" aria-label="Primary">
+      {{if .Projects}}<a href="/projects" {{if eq .Section "projects"}}aria-current="page"{{end}}>Project agents</a>{{end}}
       <a href="/frameworks" {{if eq .Section "frameworks"}}aria-current="page"{{end}}>Framework profiles</a>
       <a href="/contract" {{if eq .Section "contract"}}aria-current="page"{{end}}>Deployment contract</a>
     </nav>

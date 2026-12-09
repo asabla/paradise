@@ -33,6 +33,8 @@ on:
       - 'scripts/test-controller'
       - 'scripts/test-agent-api'
       - 'integration/releases/**'
+      - 'internal/portal/**'
+      - 'quality/project-live.spec.ts'
       - 'cmd/paradise-api/**'
       - 'internal/identity/**'
       - 'internal/project/**'
@@ -129,7 +131,17 @@ jobs:
             "$issuer/protocol/openid-connect/token" |
             jq -er '.access_token | "header = \"Authorization: Bearer \(.)\""' |
             curl -fsS --config - "$endpoint" | jq -e --arg issuer "$issuer" '.issuer==$issuer and (.subject|length)>0'
-      - name: Verify project grants with Keycloak users and a service account
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - name: Install project portal browser
+        working-directory: quality
+        run: |
+          npm ci --ignore-scripts --no-audit
+          npx --no-install playwright install chromium
+      - name: Verify project grants and portal with Keycloak users and a service account
+        env:
+          PARADISE_PORTAL_BROWSER: '1'
         run: ./scripts/test-project-access
       - name: Verify project provisioning, storage quotas and network boundaries
         run: ./scripts/test-project-isolation
