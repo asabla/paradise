@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/workflows/checkpoint-store.yml'
       - 'config/state/**'
+      - 'config/routing/**'
+      - 'integration/routing/**'
       - 'scripts/test-checkpoint-store'
       - 'scripts/test-artifact-store'
       - 'integration/state/**'

@@ -1,0 +1,52 @@
+# Sourced by the two-project PostgreSQL fixture.
+route_agent=569829d6-9721-49ad-81e6-2363c7f54e23
+release1=c9ebee37-42ad-40d1-a03e-f4a388bbafb1
+release2=4cb0b652-adeb-4858-a795-ba66814eedc0
+worker1=2f428543-99e3-48ca-b539-7cf8e760d128
+worker2=50dacebb-b63a-4cf6-8159-f8592fe4bee9
+session1=018ee899-37a2-41da-8a2c-f6b2ea977471
+session2=ed7e92b4-e599-4892-bf51-f9af02574c91
+session3=3d63b271-36ea-4a63-a603-46e257324ad2
+
+routing_call() {
+  sql "alpha_$1" alpha_state -c "SELECT * FROM paradise_routing.$2"
+}
+expect_routing_error() {
+  local error=$1
+  shift
+  if "$@" > "$tmp/routing-denial" 2>&1; then
+    echo "expected routing failure" >&2
+    return 1
+  fi
+  grep -F "$error" "$tmp/routing-denial" >/dev/null
+}
+install_routing_fixture() {
+  for role in operator router; do sql postgres postgres -c "CREATE ROLE alpha_${role} LOGIN"; done
+  sql alpha_owner alpha_state -v project_name=alpha -v project_database=alpha_state -v writer_role=alpha_writer \
+    -v operator_role=alpha_operator -v router_role=alpha_router < config/routing/v1.sql
+  expect_routing_error 'permission denied for schema' routing_call writer "bind_session('$route_agent','$session1')"
+  expect_routing_error 'permission denied for function' routing_call router "promote('$route_agent','$release1','$worker1',0)"
+  expect_routing_error 'permission denied for database' sql alpha_router beta_state -c 'SELECT 1'
+  routing_call operator "stage('$route_agent','$release1','$worker1')"
+  routing_call operator "stage('$route_agent','$release2','$worker2')"
+  expect_routing_error 'no release is available' routing_call router "bind_session('$route_agent','$session1')"
+  expect_routing_error 'already bound' routing_call operator "stage('$route_agent','$release1','$worker2')"
+  test "$(routing_call operator "promote('$route_agent','$release1','$worker1',0)")" = 1
+  test "$(routing_call router "bind_session('$route_agent','$session1')")" = "$release1|$worker1"
+  expect_routing_error 'routing revision changed' routing_call operator "promote('$route_agent','$release2','$worker2',0)"
+  expect_routing_error 'worker is unavailable' routing_call operator "promote('$route_agent','$release2','$worker1',1)"
+  test "$(routing_call operator "promote('$route_agent','$release2','$worker2',1)")" = 2
+  test "$(routing_call router "bind_session('$route_agent','$session2')")" = "$release2|$worker2"
+}
+verify_restarted_routes() {
+  test "$(routing_call router "bind_session('$route_agent','$session1')")" = "$release1|$worker1"
+  test "$(routing_call operator "promote('$route_agent','$release1','$worker1',2)")" = 3
+  test "$(routing_call router "bind_session('$route_agent','$session3')")" = "$release1|$worker1"
+  test "$(routing_call router "bind_session('$route_agent','$session2')")" = "$release2|$worker2"
+  expect_routing_error 'active sessions' routing_call operator "retire('$route_agent','$release2','$worker2')"
+  expect_routing_error 'does not match' routing_call router "finish_session('$route_agent','$session2','$release1')"
+  routing_call router "finish_session('$route_agent','$session2','$release2')"
+  routing_call operator "retire('$route_agent','$release2','$worker2')"
+  expect_routing_error 'session has ended' routing_call router "bind_session('$route_agent','$session2')"
+  expect_routing_error 'worker is unavailable' routing_call operator "promote('$route_agent','$release2','$worker2',3)"
+}

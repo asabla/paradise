@@ -28,6 +28,8 @@ for project in alpha beta; do
   sql postgres postgres -c "CREATE DATABASE ${project}_state OWNER ${project}_owner"
   sql "${project}_owner" "${project}_state" -v project_name="$project" -v project_database="${project}_state" -v writer_role="${project}_writer" < config/state/v1.sql
 done
+source integration/routing/verify
+install_routing_fixture
 # Reinstalling into a live database must fail without changing its schema.
 if sql alpha_owner alpha_state -v project_name=wrong -v project_database=alpha_state -v writer_role=alpha_writer < config/state/v1.sql > "$tmp/migration" 2>&1; then exit 1; fi
 grep -F 'expected the named empty project database' "$tmp/migration" >/dev/null
@@ -72,6 +74,7 @@ for ((i=0;i<60;i++)); do
   sleep 1
 done
 test "$(sql alpha_writer alpha_state -c "$query")" = "$expected"
+verify_restarted_routes
 sql postgres postgres -c 'CREATE DATABASE alpha_restore OWNER alpha_owner'
 # Install database-level CONNECT grants independently in the fresh restore.
 sql alpha_owner alpha_restore -c 'REVOKE ALL ON DATABASE alpha_restore FROM PUBLIC; GRANT CONNECT ON DATABASE alpha_restore TO alpha_writer'
