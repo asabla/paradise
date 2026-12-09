@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -64,7 +65,16 @@ func initAgent(args []string, out io.Writer) error {
 	src := "framework-workers"
 	switch *framework {
 	case "eve":
-		add(path.Join(src, "eve"), "Dockerfile", "start.mjs", "package.json", "package-lock.json", "agent/agent.ts", "agent/sandbox.ts", "agent/instructions.md", "agent/channels/eve.ts", "agent/lib/model.mjs", "agent/lib/openshell.mjs", "agent/tools/document_digest.ts")
+		dir := path.Join(src, "eve")
+		add(dir, "Dockerfile", "start.mjs", "package.json", "package-lock.json")
+		if err := fs.WalkDir(examples.Starters, path.Join(dir, "agent"), func(source string, entry fs.DirEntry, err error) error {
+			if err == nil && !entry.IsDir() {
+				files[strings.TrimPrefix(source, dir+"/")] = source
+			}
+			return err
+		}); err != nil {
+			return err
+		}
 	case "claude-agent-sdk":
 		add(path.Join(src, "claude"), "Dockerfile", "application.mjs", "worker.mjs", "package.json", "package-lock.json")
 	case "custom":
