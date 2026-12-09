@@ -118,3 +118,6 @@ test "$(kubectl -n "$workspace" get pvc -o json | jq -er '.items|select(length==
 export PARADISE_DOCUMENT_NAMESPACE="$project_ns" PARADISE_DOCUMENT_WORKSPACE="$workspace"
 export PARADISE_DOCUMENT_OPENSHELL="$tmp/openshell" PARADISE_DOCUMENT_KUBECONFIG="$tmp/worker-kubeconfig"
 scripts/test-checkpoint-store --trace-ingress
+if [[ ${PARADISE_TEST_WHOLE_SESSION:-0} == 1 ]]; then
+  source integration/sandbox/whole-session
+fi

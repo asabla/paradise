@@ -1,0 +1,37 @@
+# Run a complete native agent inside its own UID-bound OpenShell workspace.
+source integration/sandbox/registry
+build="$tmp/deep-session-build"
+mkdir "$build"
+cp examples/framework-workers/deep-agents/{application.py,whole_session.py,requirements.txt} "$build/"
+cp dev/sandbox/deep-agents-start.py "$build/start.py"
+repo="127.0.0.1:$port/deep-session"
+docker build -t "$repo:local" -f dev/sandbox/deep-agents.Dockerfile "$build"
+docker push "$repo:local" >/dev/null
+digest=$(docker inspect "$repo:local" | jq -er --arg prefix "$repo@" '.[0].RepoDigests[]|select(startswith($prefix))|split("@")[1]')
+kill "$worker"
+wait "$worker"
+fixture="$registry:5000/deep-session@$digest"
+start
+whole_uid=$(request deep-session 6d69882c-c27e-4636-9f24-694a9abbbc1d)
+phase deep-session Running
+whole_name=$("${cli[@]}" list --selector "paradise-request=$whole_uid" -o json | jq -er '.sandboxes|select(length==1)|.[0].name')
+whole_turn(){
+  local input=$1 prev=$2 number=$3 pod expected result
+  pod=$(kubectl -n "$workspace" get pods -l openshell.ai/boundary-role=workload -o json | jq -er '.items|select(length==1)|.[0].metadata.name')
+  printf '%s' "$input" | kubectl -n "$workspace" exec -i "$pod" -c agent -- /bin/sh -c 'cat > /sandbox/document.txt'
+  expected="sha256:$(printf '%s' "$input" | sha256sum | cut -d' ' -f1)"
+  result=$("${cli[@]}" exec --no-tty --no-login-shell --timeout 60 "$whole_name" -- /usr/local/bin/paradise-document)
+  test "$result" = "$expected"
+  kubectl -n "$workspace" exec "$pod" -c agent -- cat /sandbox/.paradise-deep-session/checkpoint.json |
+    jq -e --arg digest "$expected" --arg previous "$prev" --argjson turn "$number" '.version==1 and .turn==$turn and .digest==$digest and (.previous // "")==$previous' >/dev/null
+}
+whole_turn 'first document' '' 1
+whole_turn 'first document' '' 1
+desired deep-session Stopped
+phase deep-session Stopped
+kubectl -n "$workspace" get pods -l openshell.ai/boundary-role=workload -o json | jq -e '.items==[]' >/dev/null
+desired deep-session Running
+phase deep-session Running
+whole_turn 'second document' "sha256:$(printf '%s' 'first document' | sha256sum | cut -d' ' -f1)" 2
+desired deep-session Retired
+phase deep-session Retired

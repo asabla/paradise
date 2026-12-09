@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/sandbox.yml'
       - 'dev/sandbox/**'
+      - 'examples/framework-workers/deep-agents/**'
       - 'scripts/test-agent-sandbox'
       - 'scripts/install-agent-sandbox'
       - 'scripts/test-openshell-gateway'
@@ -42,5 +43,7 @@ jobs:
       - run: ./scripts/local up
       - run: ./scripts/test-agent-sandbox
       - run: ./scripts/test-openshell-gateway
+        env:
+          PARADISE_TEST_WHOLE_SESSION: "1"
       - if: always()
         run: ./scripts/local down
