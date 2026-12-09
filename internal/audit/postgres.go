@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/asabla/paradise/internal/identity"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -45,6 +46,7 @@ func Open(ctx context.Context, dsnFile string) (*Store, error) {
 			return nil, errors.New("remote audit fallback databases require verified TLS")
 		}
 	}
+	cfg.AfterConnect = verifyWriter
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, errors.New("cannot open lifecycle audit database")
@@ -55,6 +57,9 @@ func Open(ctx context.Context, dsnFile string) (*Store, error) {
 	var seconds int64
 	if err := pool.QueryRow(ctx, "SELECT seconds FROM paradise_audit.retention WHERE singleton").Scan(&seconds); err != nil || seconds < 1 {
 		pool.Close()
+		if errors.Is(err, errAuditPrivileges) {
+			return nil, errAuditPrivileges
+		}
 		return nil, errors.New("audit schema or explicit retention setting unavailable")
 	}
 	if _, err := s.Prune(ctx); err != nil {
@@ -62,6 +67,46 @@ func Open(ctx context.Context, dsnFile string) (*Store, error) {
 		return nil, errors.New("audit retention maintenance unavailable")
 	}
 	return s, nil
+}
+
+var errAuditPrivileges = errors.New("lifecycle audit connection requires the restricted append-only writer")
+
+// Check effective privileges and roles the login can assume before admitting a
+// connection to the pool. In particular, Open must not prune as a migration owner.
+func verifyWriter(ctx context.Context, conn *pgx.Conn) error {
+	const query = `
+WITH owners AS (
+    SELECT datdba AS oid FROM pg_database WHERE datname=current_database()
+    UNION SELECT nspowner FROM pg_namespace WHERE nspname='paradise_audit'
+    UNION SELECT relowner FROM pg_class WHERE relnamespace='paradise_audit'::regnamespace
+    UNION SELECT proowner FROM pg_proc WHERE oid='paradise_audit.prune_expired()'::regprocedure
+), usable AS (
+    SELECT * FROM pg_roles WHERE rolname=current_user
+        OR pg_has_role(session_user, oid, 'SET') OR pg_has_role(session_user, oid, 'USAGE')
+)
+SELECT NOT EXISTS (
+    SELECT FROM usable r
+    WHERE r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.oid IN (SELECT oid FROM owners)
+       OR has_schema_privilege(r.oid,'paradise_audit','CREATE')
+       OR has_any_column_privilege(r.oid,'paradise_audit.lifecycle_events','SELECT,UPDATE')
+       OR has_column_privilege(r.oid,'paradise_audit.lifecycle_events','event_id','INSERT')
+       OR has_column_privilege(r.oid,'paradise_audit.lifecycle_events','recorded_at','INSERT')
+       OR has_table_privilege(r.oid,'paradise_audit.lifecycle_events','DELETE,TRUNCATE,TRIGGER')
+       OR has_any_column_privilege(r.oid,'paradise_audit.retention','INSERT,UPDATE')
+       OR has_table_privilege(r.oid,'paradise_audit.retention','DELETE,TRUNCATE,TRIGGER')
+) AND NOT EXISTS (
+    SELECT FROM unnest(ARRAY['issuer','subject','project','operation','agent','target_uid',
+                             'resource_version','request_id','result']) AS required(col)
+    WHERE NOT has_column_privilege(current_user,'paradise_audit.lifecycle_events',col,'INSERT')
+)`
+	var eligible bool
+	if err := conn.QueryRow(ctx, query).Scan(&eligible); err != nil {
+		return errors.New("could not verify lifecycle audit writer privileges")
+	}
+	if !eligible {
+		return errAuditPrivileges
+	}
+	return nil
 }
 
 func secureHost(host string, cfg *tls.Config) bool {

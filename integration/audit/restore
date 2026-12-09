@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Called by scripts/test-lifecycle-audit after its concurrent writes finish.
+set -euo pipefail
+umask 077
+source_container=$1
+tmp=$2
+image=$(docker inspect --format '{{.Config.Image}}' "$source_container")
+printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$tmp/restore-env"
+target=$(docker run -d --env-file "$tmp/restore-env" "$image")
+trap 'docker rm -fv "$target" >/dev/null' EXIT
+for ((i=0;i<60;i++)); do
+  if docker exec "$target" sh -ec 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q'; then break; fi
+  sleep 1
+done
+sql() { docker exec -i "$1" psql -X -AtqU postgres -d postgres -v ON_ERROR_STOP=1 -c "$2"; }
+# Exercise expiry during an outage by archiving an old fixture beside live rows.
+sql "$source_container" "INSERT INTO paradise_audit.lifecycle_events
+ (recorded_at,issuer,subject,project,operation,agent,target_uid,resource_version,request_id,result)
+ VALUES (now()-interval '2 hours','fixture','operator','restore','agent.retire','old','old','1','00000000-0000-4000-8000-000000000001','received')"
+history='COPY (SELECT * FROM paradise_audit.lifecycle_events ORDER BY event_id) TO STDOUT WITH (FORMAT csv)'
+sql "$source_container" "$history" > "$tmp/before.csv"
+docker exec "$source_container" pg_dump -U postgres -d postgres --schema=paradise_audit --format=custom > "$tmp/audit.archive"
+# Roles and their credentials are provisioned by the administrator, outside the database dump.
+sql "$target" "CREATE ROLE audit_writer LOGIN"
+docker exec -i "$target" pg_restore -U postgres -d postgres --single-transaction --exit-on-error < "$tmp/audit.archive"
+sql "$target" "$history" > "$tmp/restored.csv"
+cmp "$tmp/before.csv" "$tmp/restored.csv"
+test "$(sql "$target" 'SELECT seconds FROM paradise_audit.retention')" = 3600
+test "$(sql "$target" 'SET ROLE audit_writer; SELECT paradise_audit.prune_expired()')" = 1
+test "$(sql "$target" "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE project='restore'")" = 0
+test "$(sql "$target" "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE subject='fixture-user'")" = 7
+for statement in 'SELECT * FROM paradise_audit.lifecycle_events' \
+                 'DELETE FROM paradise_audit.lifecycle_events' \
+                 'UPDATE paradise_audit.retention SET seconds=1'; do
+  if sql "$target" "SET ROLE audit_writer; $statement" >"$tmp/access" 2>&1; then
+    echo 'restored audit writer exceeded its privileges' >&2
+    exit 1
+  fi
+  grep -F 'permission denied' "$tmp/access" >/dev/null
+done
+max_id=$(sql "$source_container" 'SELECT max(event_id) FROM paradise_audit.lifecycle_events')
+sql "$target" "SET ROLE audit_writer;
+ INSERT INTO paradise_audit.lifecycle_events
+ (issuer,subject,project,operation,agent,target_uid,resource_version,request_id,result)
+ VALUES ('fixture','operator','restore','agent.retire','new','new','1','00000000-0000-4000-8000-000000000002','denied')"
+test "$(sql "$target" "SELECT event_id > $max_id FROM paradise_audit.lifecycle_events WHERE agent='new'")" = t
+sql "$source_container" "$history" > "$tmp/source.csv"
+cmp "$tmp/before.csv" "$tmp/source.csv"

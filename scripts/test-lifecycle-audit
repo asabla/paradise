@@ -37,13 +37,22 @@ VALUES (now()-interval '2 hours','old','old','old','agent.retire','old','old','1
 SQL
 port=$(docker port "$container" 5432/tcp | cut -d: -f2)
 printf 'postgres://audit_writer:%s@127.0.0.1:%s/postgres?sslmode=disable\n' "$writer_password" "$port" > "$tmp/writer"
-PARADISE_AUDIT_TEST_CONFIG="$tmp/writer" go test -tags=integration -count=1 -race ./internal/audit
+printf 'postgres://postgres:%s@127.0.0.1:%s/postgres?sslmode=disable\n' "$password" "$port" > "$tmp/migration-owner"
+PARADISE_AUDIT_TEST_ADMIN_CONFIG="$tmp/migration-owner" PARADISE_AUDIT_TEST_CONFIG="$tmp/writer" go test -tags=integration -count=1 -race ./internal/audit
 test "$(admin -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE issuer='old'")" = 0
 test "$(admin -c "SELECT count(DISTINCT result) FROM paradise_audit.lifecycle_events
  WHERE issuer='https://issuer.example.invalid' AND subject='fixture-user' AND project='weather' AND agent='forecast'
  AND target_uid='fixture-uid' AND resource_version='203' AND request_id='1531f97e-8ced-4da5-8af1-f45e95fcbde2'")" = 7
 
-if (($#)); then
-  [[ $# == 2 && $1 == --project-retirement ]] || { echo 'expected --project-retirement NAMESPACE' >&2; exit 2; }
-  integration/retirement/project-api "$2" "$tmp/writer" "$container"
-fi
+case "${1:-}" in
+  '') ;;
+  --restore)
+    [[ $# == 1 ]] || exit 2
+    integration/audit/restore "$container" "$tmp"
+    ;;
+  --project-retirement)
+    [[ $# == 2 ]] || exit 2
+    integration/retirement/project-api "$2" "$tmp/writer" "$container"
+    ;;
+  *) echo 'expected --restore or --project-retirement NAMESPACE' >&2; exit 2 ;;
+esac

@@ -17,6 +17,14 @@ request ID and result. PostgreSQL generates the timestamp. Credentials,
 request bodies and Agent content have no audit columns. The writer cannot
 read event rows, change past events, set timestamps or change retention.
 
+Each new API database connection checks the writer's effective permissions and
+the roles its login can assume. The API requires inserts on every audit input
+column. It rejects ownership of the audit database or schema objects, event
+read or rewrite privileges, caller-supplied event IDs or timestamps, and
+authority to change retention. These checks run before startup pruning.
+Use the restricted writer connection file for the API, including after a
+database restore.
+
 The schema owner controls `paradise_audit.retention`. The maintenance
 function removes only events whose database timestamp is outside that window.
 The store prunes on startup and provides a once-per-minute maintenance loop.
@@ -30,3 +38,22 @@ requires an installed schema and explicit retention at startup.
 `./scripts/test-lifecycle-audit` creates a disposable PostgreSQL server
 and verifies migration rollback, concurrent appends, role permissions,
 and expiration with known timestamps.
+
+## Restore the audit database
+
+Take an owner-controlled PostgreSQL archive of the `paradise_audit` schema.
+Protect the archive as audit data. Provision the migration owner and
+unprivileged writer role on a fresh PostgreSQL instance before running
+`pg_restore --single-transaction --exit-on-error`. Preserve the archived
+owners and grants. Reissue writer credentials through the operator's usual
+credential store.
+
+Before switching the API to the restored connection, compare the archived
+event IDs, timestamps, request IDs and results with known records. Check the
+retention setting and run `SELECT paradise_audit.prune_expired()` to account
+for time spent offline. Verify the writer can append a new event and lacks
+permission to read, rewrite or delete history or change retention.
+
+`./scripts/test-lifecycle-audit --restore` exercises this procedure on two
+independent PostgreSQL servers. The fixture compares every archived row and
+checks the next generated event ID on the replacement server.
