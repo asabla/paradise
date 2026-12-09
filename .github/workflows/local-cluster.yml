@@ -50,6 +50,19 @@ on:
 permissions:
   contents: read
 jobs:
+  credential-grants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: .go-version
+      - uses: ./.github/actions/local-tools
+      - run: ./scripts/local up
+      - run: ./scripts/test-controller --credential-grants
+      - if: always()
+        run: if test -s .paradise-local/id; then ./scripts/local down; fi
   bootstrap:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
