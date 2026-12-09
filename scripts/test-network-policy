@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+./scripts/local status >/dev/null
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+tmp=$(mktemp -d)
+namespaces=()
+cleanup() {
+  result=$?
+  for ns in "${namespaces[@]}"; do kubectl delete namespace "$ns" --timeout=2m || result=1; done
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+for prefix in agent peer; do
+  ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<YAML
+apiVersion: v1
+kind: Namespace
+metadata:
+  generateName: network-$prefix-
+YAML
+)
+  namespaces+=("$ns")
+done
+agent=${namespaces[0]}
+peer=${namespaces[1]}
+# Use the shipped CLI's Deployment, service account, selectors and NetworkPolicy.
+# Replace only the test program so it can issue an ordinary HTTP health request.
+kubectl -n "$peer" create -f dev/network/peer.yaml
+kubectl -n "$peer" get pod peer -o json > "$tmp/peer.json"
+image=$(jq -er '.spec.containers[0].image' "$tmp/peer.json")
+jq --arg image "docker.io/library/busybox@${image#*@}" '.metadata.name="probe" | .spec.image=$image' \
+  examples/document-assistant.json > "$tmp/agent.json"
+go run ./cmd/paradise render --namespace "$agent" "$tmp/agent.json" |
+  jq --slurpfile peer "$tmp/peer.json" '
+    (.items[] | select(.kind=="Deployment").spec.template.spec.containers[0]) |=
+      (.command=$peer[0].spec.containers[0].command | .env += [$peer[0].spec.containers[0].env[] | select(.name=="POD_NAMESPACE")])' |
+  kubectl create -f -
+kubectl -n "$peer" wait --for=condition=Ready pod/peer --timeout=2m
+kubectl -n "$agent" rollout status deploy/probe --timeout=2m
+agent_ip=$(kubectl -n "$agent" get pod -l app.kubernetes.io/name=probe -o jsonpath='{.items[0].status.podIP}')
+peer_ip=$(kubectl -n "$peer" get pod peer -o jsonpath='{.status.podIP}')
+observe() {
+  local namespace=$1 workload=$2 address=$3
+  kubectl -n "$namespace" exec "$workload" -- sh -ec '
+    if body=$(wget -q -T 2 -O - "http://$1:8080/healthz"); then
+      printf "%s\n" "$body"
+    else
+      echo unreachable
+    fi' sh "$address"
+}
+expect() {
+  local namespace=$1 workload=$2 ip=$3 want=$4 result
+  for ((attempt=0;attempt<15;attempt++)); do
+    result=$(observe "$namespace" "$workload" "$ip")
+    if [[ $result == "$want" ]]; then return 0; fi
+    sleep 1
+  done
+  echo "Expected $namespace/$workload to observe $want, got $result" >&2
+  return 1
+}
+expect "$peer" pod/peer 127.0.0.1 "$peer"
+expect "$agent" deploy/probe 127.0.0.1 "$agent"
+expect "$peer" pod/peer "$agent_ip" unreachable
+expect "$agent" deploy/probe "$peer_ip" unreachable
+
+# A test-only exception for exactly this peer proves both directions can work
+# with the same Pods, addresses and port. Revoking it restores the baseline.
+kubectl -n "$agent" create -f - <<YAML
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-fixture-peer
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: probe}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: $peer}
+          podSelector:
+            matchLabels: {app: network-test-peer}
+      ports: [{protocol: TCP, port: 8080}]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: $peer}
+          podSelector:
+            matchLabels: {app: network-test-peer}
+      ports: [{protocol: TCP, port: 8080}]
+YAML
+expect "$peer" pod/peer "$agent_ip" "$agent"
+expect "$agent" deploy/probe "$peer_ip" "$peer"
+kubectl -n "$agent" delete netpol/allow-fixture-peer
+expect "$peer" pod/peer "$agent_ip" unreachable
+expect "$agent" deploy/probe "$peer_ip" unreachable
