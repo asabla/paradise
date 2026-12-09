@@ -10,6 +10,8 @@ on:
       - 'internal/routing/**'
       - 'api/telemetry/**'
       - 'integration/telemetry/**'
+      - 'examples/framework-workers/llamaindex/**'
+      - 'examples/framework-workers/worker.py'
       - '.github/workflows/checkpoint-store.yml'
       - 'config/state/**'
       - 'config/routing/**'
@@ -34,6 +36,9 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version-file: .go-version
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12.16'
       - run: ./scripts/test-checkpoint-store --trace-ingress
       - run: ./scripts/test-checkpoint-store --runtime-sessions
       - run: ./scripts/test-artifact-store

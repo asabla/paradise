@@ -58,7 +58,7 @@ async def handle(reader, writer):
 
 
 async def main():
-    socket = Path("/tmp/paradise-framework/worker.sock")
+    socket = Path(os.environ.get("PARADISE_FRAMEWORK_SOCKET", "/tmp/paradise-framework/worker.sock"))
     socket.unlink(missing_ok=True)
     server = await asyncio.start_unix_server(handle, path=socket, limit=256 * 1024)
     os.chmod(socket, 0o660)
