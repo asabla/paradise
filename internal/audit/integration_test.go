@@ -97,6 +97,8 @@ func TestAuditWriterPrivilegesBeforeMaintenance(t *testing.T) {
 	exec("GRANT fixture_history_reader TO audit_writer WITH INHERIT FALSE, SET TRUE")
 	refuse(writerFile)
 	exec("REVOKE fixture_history_reader FROM audit_writer")
+	exec("REVOKE SELECT ON paradise_audit.lifecycle_events FROM fixture_history_reader")
+	exec("DROP ROLE fixture_history_reader")
 	exec("REVOKE INSERT(result) ON paradise_audit.lifecycle_events FROM audit_writer")
 	refuse(writerFile)
 	exec("GRANT INSERT(result) ON paradise_audit.lifecycle_events TO audit_writer")
