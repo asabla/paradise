@@ -1,0 +1,135 @@
+package portal
+
+import (
+	"bytes"
+	"errors"
+	"html/template"
+	"net/http"
+	"strings"
+
+	"github.com/asabla/paradise/internal/identity"
+	"github.com/asabla/paradise/internal/project"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+type projectPage struct {
+	Projects                                                                  bool
+	Section, Title, Project, Agent, Tab, Search, Next, Message, Cursor, Limit string
+	Items                                                                     any
+}
+
+var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html"))
+
+func renderProject(w http.ResponseWriter, status int, data projectPage) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	data.Section, data.Projects = "projects", true
+	var body bytes.Buffer
+	if err := projectTemplate.Execute(&body, data); err != nil {
+		http.Error(w, "Unable to render project data", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(status)
+	_, _ = body.WriteTo(w)
+}
+
+// WithProjects uses the same authorizer and Kubernetes reader as the JSON API.
+func WithProjects(agents project.Agents, verifier *identity.Verifier) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/", reference(true))
+	mux.HandleFunc("GET /projects", func(w http.ResponseWriter, r *http.Request) {
+		page := projectPage{Title: "Project agents"}
+		if r.URL.Query().Has("project") {
+			name := r.URL.Query().Get("project")
+			if len(validation.IsDNS1123Label(name)) != 0 {
+				page.Message = "Enter a valid project name."
+				renderProject(w, 400, page)
+				return
+			}
+			http.Redirect(w, r, "/projects/"+name+"/agents", http.StatusSeeOther)
+			return
+		}
+		renderProject(w, 200, page)
+	})
+	pages := http.NewServeMux()
+	pages.HandleFunc("GET /projects/{project}/agents", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("project")
+		data := projectPage{Title: "Project agents", Project: name, Tab: "agents", Search: r.URL.Query().Get("q"), Cursor: r.URL.Query().Get("cursor"), Limit: r.URL.Query().Get("limit")}
+		result, err := agents.Catalog(r.Context(), name, listQuery(r))
+		if err != nil {
+			projectError(w, data, err)
+			return
+		}
+		rows := result.Items[:0]
+		for _, row := range result.Items {
+			if strings.Contains(row.Name, strings.ToLower(data.Search)) {
+				rows = append(rows, row)
+			}
+		}
+		data.Items, data.Next = rows, nextPage(r, result.Next)
+		renderProject(w, 200, data)
+	})
+	pages.HandleFunc("GET /projects/{project}/agents/{agent}/{tab}", func(w http.ResponseWriter, r *http.Request) {
+		data := projectPage{Project: r.PathValue("project"), Agent: r.PathValue("agent"), Tab: r.PathValue("tab")}
+		data.Title = data.Agent
+		switch data.Tab {
+		case "releases":
+			result, err := agents.Releases(r.Context(), data.Project, data.Agent, listQuery(r))
+			if err != nil {
+				projectError(w, data, err)
+				return
+			}
+			data.Items, data.Next = result.Items, nextPage(r, result.Next)
+		case "revisions":
+			result, err := agents.Revisions(r.Context(), data.Project, data.Agent, listQuery(r))
+			if err != nil {
+				projectError(w, data, err)
+				return
+			}
+			data.Items, data.Next = result.Items, nextPage(r, result.Next)
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		renderProject(w, 200, data)
+	})
+	mux.Handle("/projects/", verifier.Authenticated(pages))
+	return mux
+}
+
+func listQuery(r *http.Request) string {
+	q := r.URL.Query()
+	q.Del("q")
+	return q.Encode()
+}
+func nextPage(r *http.Request, cursor string) string {
+	if cursor == "" {
+		return ""
+	}
+	q := r.URL.Query()
+	q.Set("cursor", cursor)
+	return "?" + q.Encode()
+}
+func projectError(w http.ResponseWriter, p projectPage, err error) {
+	status := http.StatusServiceUnavailable
+	switch {
+	case errors.Is(err, project.ErrDenied):
+		status = http.StatusForbidden
+		p.Message = "Your account does not have access to this project."
+	case apierrors.IsNotFound(err):
+		status = http.StatusNotFound
+		p.Message = "This agent could not be found."
+	case apierrors.IsGone(err) || apierrors.IsResourceExpired(err):
+		status = http.StatusGone
+		p.Message = "This page has expired. Reopen the agent list."
+	case project.IsInvalidPage(err):
+		status = http.StatusBadRequest
+		p.Message = "The page request is invalid. Reopen the agent list."
+	default:
+		p.Message = "Project data is temporarily unavailable."
+	}
+	renderProject(w, status, p)
+}

@@ -88,7 +88,7 @@ kubectl -n "$alpha" patch agent/stale --type=merge -p '{"spec":{"replicas":3}}'
 # Start with zero memberships. Request tokens never enter argv or CI output.
 printf '{"projects":{}}\n' > "$tmp/policy.json"
 go build -o "$tmp/paradise-api" ./cmd/paradise-api
-"$tmp/paradise-api" --listen 127.0.0.1:13222 --issuer "$issuer" --audience paradise-api \
+"$tmp/paradise-api" --portal --listen 127.0.0.1:13222 --issuer "$issuer" --audience paradise-api \
  --project-policy "$tmp/policy.json" --kubeconfig "$tmp/reader-kubeconfig" &
 pids+=($!)
 for user in alice bob worker; do
@@ -135,6 +135,9 @@ kubectl -n "$alpha" delete agent/snapshot-insert --timeout=60s
 
 ./integration/project/revisions "$tmp" "$alpha" "$beta"
 integration/project/releases "$tmp" "$alpha" "$beta"
+if [[ ${PARADISE_PORTAL_BROWSER:-} == 1 ]]; then
+  (cd quality && PARADISE_PORTAL_TEST_DIR="$tmp" npx --no-install playwright test project-live.spec.ts)
+fi
 export PARADISE_PROJECT_TEST_DIR="$tmp" PARADISE_PROJECT_TEST_ISSUER="$issuer"
 ./integration/runtime/verify
 go test -tags=integration -count=1 -v -timeout=90s ./integration/project

@@ -1,0 +1,20 @@
+{{define "content"}}
+{{if not .Project}}
+<form action="/projects" method="get" class="filters"><label>Project name<input required name="project" maxlength="63" autocomplete="off"></label><button>Open project</button></form>
+{{else}}
+<p><a href="/projects">{{.Project}}</a> / <a href="/projects/{{.Project}}/agents">Agents</a>{{if .Agent}} / {{.Agent}}{{end}}</p>
+{{end}}
+{{if .Message}}<p role="alert">{{.Message}}</p>{{else if eq .Tab "agents"}}
+<form method="get" class="filters">{{if .Cursor}}<input type="hidden" name="cursor" value="{{.Cursor}}">{{end}}{{if .Limit}}<input type="hidden" name="limit" value="{{.Limit}}">{{end}}<label>Filter this page by name<input type="search" name="q" value="{{.Search}}"></label><button>Filter</button></form>
+{{if .Items}}<table><caption class="sr-only">Agents in {{.Project}}</caption><thead><tr><th scope="col">Agent</th><th scope="col">Framework</th><th scope="col">Rollout</th></tr></thead><tbody>
+{{range .Items}}<tr><td><a href="/projects/{{$.Project}}/agents/{{.Name}}/releases">{{.Name}}</a></td><td>{{.Framework}}</td><td>{{.Readiness}}</td></tr>{{end}}
+</tbody></table>{{else}}<p>No matching agents on this page.</p>{{end}}
+{{else if .Agent}}
+<p><a href="/projects/{{.Project}}/agents/{{.Agent}}/releases" {{if eq .Tab "releases"}}aria-current="page"{{end}}>Releases</a> · <a href="/projects/{{.Project}}/agents/{{.Agent}}/revisions" {{if eq .Tab "revisions"}}aria-current="page"{{end}}>Workload revisions</a></p>
+{{if eq .Tab "releases"}}<h2>Releases</h2>
+{{range .Items}}<details><summary>{{.Name}} · generation {{.AgentGeneration}}</summary><dl><dt>Release UID</dt><dd><code>{{.UID}}</code></dd><dt>Image</dt><dd><code>{{.Image}}</code></dd><dt>Provenance digest</dt><dd><code>{{.ProvenanceDigest}}</code></dd></dl></details>{{else}}<p>No releases on this page.</p>{{end}}
+{{else}}<h2>Workload revisions</h2>
+{{range .Items}}<details><summary>Revision {{if .Revision}}{{.Revision}}{{else}}unknown{{end}}</summary><dl><dt>Ready replicas</dt><dd>{{if .ReadyReplicas}}{{.ReadyReplicas}}{{else}}Awaiting status{{end}}</dd><dt>Image</dt><dd><code>{{.Image}}</code></dd><dt>ReplicaSet UID</dt><dd><code>{{.UID}}</code></dd></dl></details>{{else}}<p>No workload revisions on this page.</p>{{end}}
+{{end}}{{end}}
+{{if .Next}}<p><a href="{{.Next}}">Next page</a></p>{{end}}
+{{end}}
