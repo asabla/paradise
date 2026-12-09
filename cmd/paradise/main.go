@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 
+	evaluation "github.com/asabla/paradise/api/evaluation/v1"
 	"github.com/asabla/paradise/internal/contract"
 )
 
@@ -20,10 +21,25 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: paradise frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | render-session --namespace NAMESPACE --session UUID --timeout-seconds N MANIFEST | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
+		return errors.New("usage: paradise eval-inputs BUNDLE | frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | render-session --namespace NAMESPACE --session UUID --timeout-seconds N MANIFEST | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
 	}
 	if args[0] == "provision-project" {
 		return provisionProject(args[1:], out)
+	}
+	if args[0] == "eval-inputs" {
+		if len(args) != 2 {
+			return errors.New("usage: paradise eval-inputs BUNDLE")
+		}
+		f, err := os.Open(args[1])
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		receipt, err := evaluation.Inspect(f)
+		if err != nil {
+			return err
+		}
+		return writeJSON(out, receipt)
 	}
 	if args[0] == "frameworks" && len(args) == 1 {
 		return writeJSON(out, contract.Frameworks())
