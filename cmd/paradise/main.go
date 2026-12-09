@@ -28,23 +28,31 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: paradise init --framework FRAMEWORK --name NAME NEW_DIRECTORY | deploy | agents | status | releases | revisions | rollback | invoke | run | events | trace | evaluation | cancel | completion bash | eval-inputs BUNDLE | eval-replay BUNDLE OBSERVATIONS | frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | render-session --namespace NAMESPACE --session UUID --timeout-seconds N MANIFEST | render-credential-grant GRANT | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
+		return errors.New("usage: paradise init --framework FRAMEWORK --name NAME NEW_DIRECTORY | build | deploy | agents | status | releases | revisions | rollback | invoke | run | events | logs | trace | evaluation | cancel | completion bash | eval-inputs BUNDLE | eval-replay BUNDLE OBSERVATIONS | frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | render-session --namespace NAMESPACE --session UUID --timeout-seconds N MANIFEST | render-credential-grant GRANT | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
 	}
 	if args[0] == "completion" && len(args) == 2 && args[1] == "bash" {
-		_, err := fmt.Fprintln(out, "complete -W 'init deploy agents status releases revisions rollback invoke run events trace evaluation cancel completion eval-inputs eval-replay frameworks validate render render-job render-session render-credential-grant provision-project' paradise")
+		_, err := fmt.Fprintln(out, "complete -W 'init build deploy agents status releases revisions rollback invoke run events logs trace evaluation cancel completion eval-inputs eval-replay frameworks validate render render-job render-session render-credential-grant provision-project' paradise")
 		return err
 	}
+	var commandErr error
 	switch args[0] {
 	case "init":
-		return initAgent(args[1:], out)
-	case "deploy", "agents", "status", "releases", "revisions", "rollback", "invoke", "run", "cancel", "events", "trace", "evaluation":
-		err := remote(args, out)
-		var classified *devclient.Error
-		if err != nil && !errors.As(err, &classified) {
-			return &devclient.Error{Code: "invalid_arguments", Message: err.Error(), Exit: 2}
-		}
-		return err
+		commandErr = initAgent(args[1:], out)
+	case "build":
+		commandErr = buildAgent(args[1:], out)
+	case "deploy", "agents", "status", "releases", "revisions", "rollback", "invoke", "run", "cancel", "events", "logs", "trace", "evaluation":
+		commandErr = remote(args, out)
+	default:
+		return local(args, out)
 	}
+	var classified *devclient.Error
+	if commandErr != nil && !errors.As(commandErr, &classified) {
+		return &devclient.Error{Code: "invalid_arguments", Message: commandErr.Error(), Exit: 2}
+	}
+	return commandErr
+}
+
+func local(args []string, out io.Writer) error {
 	if args[0] == "render-credential-grant" && len(args) == 2 {
 		data, err := os.ReadFile(args[1])
 		if err != nil {

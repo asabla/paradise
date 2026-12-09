@@ -25,6 +25,9 @@ var traceCursor = regexp.MustCompile("^[0-9a-f]{16}$")
 
 func remote(args []string, out io.Writer) error {
 	cmd := args[0]
+	if cmd == "logs" {
+		cmd = "events"
+	}
 	f := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	file := f.String("config", os.Getenv("PARADISE_CONFIG"), "developer context file")
