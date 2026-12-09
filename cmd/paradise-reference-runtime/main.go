@@ -59,12 +59,21 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:3101", "HTTP listen address")
 	capacity := flag.Int("runs-per-project", 0, "maximum retained runs per project")
 	history := flag.Int("events-per-run", 0, "maximum retained events per run")
+	socket := flag.String("framework-socket", "", "optional local framework worker Unix socket")
+	lifetime := flag.Duration("framework-timeout", 5*time.Minute, "maximum framework invocation duration including approval")
 	flag.Parse()
 	p, err := project.OpenPolicy(*path, *issuer)
 	if err != nil {
 		log.Fatal(err)
 	}
-	e, err := runtimehost.New(*capacity, *history, echo)
+	var execute runtimehost.Executor = echo
+	if *socket != "" {
+		execute, err = runtimehost.FrameworkExecutor(*socket, *lifetime)
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
+	e, err := runtimehost.New(*capacity, *history, execute)
 	if err != nil {
 		log.Fatal(err)
 	}
