@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "${BASH_SOURCE[0]%/*}/.."
+./scripts/local status >/dev/null
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+[[ -s $KUBECONFIG && -s .paradise-local/id ]] || exit 1
+tmp=$(mktemp -d)
+namespaces=()
+pids=()
+cleanup() {
+  result=$?
+  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+  for ns in "${namespaces[@]}"; do kubectl delete namespace "$ns" --timeout=2m || result=1; done
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+for project in alpha beta; do
+  ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<YAML
+apiVersion: v1
+kind: Namespace
+metadata:
+  generateName: project-access-$project-
+YAML
+)
+  namespaces+=("$ns")
+  kubectl -n "$ns" apply -f config/project-reader/role.yaml
+done
+alpha=${namespaces[0]}
+beta=${namespaces[1]}
+kubectl -n "$alpha" create serviceaccount access-reader
+for ns in "${namespaces[@]}"; do
+  kubectl -n "$ns" create rolebinding access-reader --role=paradise-project-reader --serviceaccount="$alpha:access-reader"
+done
+kubectl -n "$alpha" create token access-reader --duration=15m > "$tmp/reader-token"
+kubectl config view --minify --flatten --raw -o json |
+ jq --rawfile token "$tmp/reader-token" '.users=[{"name":"reader","user":{"token":($token|rtrimstr("\n"))}}]|.contexts[0].context.user="reader"' > "$tmp/reader-kubeconfig"
+
+# Exercise distinct verified users and a client-credentials principal in an isolated realm.
+openssl rand -hex 32 | tr -d '\n' > "$tmp/password"
+openssl rand -hex 32 | tr -d '\n' > "$tmp/client-secret"
+jq --rawfile password "$tmp/password" --rawfile secret "$tmp/client-secret" '
+ .users = [.users[0] as $base | ["alice","bob"][] as $name | $base |
+   .username=$name | .email=($name+"@example.invalid") | .credentials[0].value=$password] |
+ .clients += [(.clients[0] | .clientId="access-worker" | .publicClient=false |
+   .directAccessGrantsEnabled=false | .serviceAccountsEnabled=true | .secret=$secret)]
+' dev/realm.json > "$tmp/realm.json"
+kubectl -n "$alpha" create secret generic access-realm --from-file=realm.json="$tmp/realm.json"
+kubectl create --dry-run=client -f dev/identity.yaml -o json |
+ jq 'del(.spec.template.spec.containers[0].env) |
+   .spec.template.spec.volumes[0]={name:"realm",secret:{secretName:"access-realm"}}' |
+ kubectl -n "$alpha" apply -f -
+kubectl -n "$alpha" rollout status deploy/identity --timeout=5m
+kubectl -n "$alpha" port-forward --address 127.0.0.1 deploy/identity :8080 > "$tmp/forward" 2>&1 &
+pids+=($!)
+for ((i=0;i<100;i++)); do
+  port=$(sed -nE 's/^Forwarding from 127\.0\.0\.1:([0-9]+) -> 8080/\1/p' "$tmp/forward")
+  [[ -n $port ]] && break
+  sleep 0.1
+done
+issuer="http://127.0.0.1:${port:?port forwarding failed}/realms/paradise-local"
+for user in alice bob; do
+  curl -fsS --data-urlencode client_id=paradise-local-cli --data-urlencode grant_type=password \
+    --data-urlencode "username=$user" --data-urlencode password@"$tmp/password" \
+    "$issuer/protocol/openid-connect/token" | jq -erj .access_token > "$tmp/$user.token"
+done
+curl -fsS --data-urlencode client_id=access-worker --data-urlencode grant_type=client_credentials \
+ --data-urlencode client_secret@"$tmp/client-secret" "$issuer/protocol/openid-connect/token" |
+ jq -erj .access_token > "$tmp/worker.token"
+
+kubectl apply -f config/crd/agents.paradise.dev_agents.yaml
+kubectl wait --for=condition=Established --timeout=60s crd/agents.agents.paradise.dev
+for index in 0 1; do
+  ns=${namespaces[$index]}
+  jq --argjson count "$((index+1))" '.metadata.name="shared"|.spec.replicas=$count' \
+   internal/contract/testdata/v1alpha1/document-assistant.json | kubectl -n "$ns" create -f -
+  kubectl -n "$ns" patch agent/shared --subresource=status --type=merge -p '{"status":{"observedGeneration":1}}'
+done
+
+# Start with zero memberships. Request tokens never enter argv or CI output.
+printf '{"projects":{}}\n' > "$tmp/policy.json"
+go build -o "$tmp/paradise-api" ./cmd/paradise-api
+"$tmp/paradise-api" --listen 127.0.0.1:13222 --issuer "$issuer" --audience paradise-api \
+ --project-policy "$tmp/policy.json" --kubeconfig "$tmp/reader-kubeconfig" &
+pids+=($!)
+for user in alice bob worker; do
+ jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/$user.token" |
+  curl -fsS --retry 8 --retry-connrefused --config - http://127.0.0.1:13222/v1/identity > "$tmp/$user.identity"
+done
+jq -n --arg a "$alpha" --arg b "$beta" --slurpfile alice "$tmp/alice.identity" \
+ --slurpfile bob "$tmp/bob.identity" --slurpfile worker "$tmp/worker.identity" '
+ {projects:{alpha:{namespace:$a, assignments:[
+ ($alice[0]+{role:"viewer"}), ($bob[0]+{role:"developer"}), ($worker[0]+{role:"operator"})]},
+ beta:{namespace:$b, assignments:[($alice[0]+{role:"operator"})]}}}' > "$tmp/policy.new"
+mv "$tmp/policy.new" "$tmp/policy.json"
+PARADISE_PROJECT_TEST_DIR="$tmp" PARADISE_PROJECT_TEST_ISSUER="$issuer" \
+ go test -tags=integration -count=1 -v -timeout=90s ./integration/project

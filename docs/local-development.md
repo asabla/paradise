@@ -19,7 +19,7 @@ kubectl -n paradise-local port-forward deploy/identity 9080:8080
 
 Open `http://localhost:9080/realms/paradise-local/account/` and sign in as
 `developer` using the checkout-specific password in `.paradise-local/password`.
-This login belongs to the disposable realm. Platform role mapping is owned by #22.
+This login belongs to the disposable realm. Project assignments are configured separately in [Project access](project-access.md).
 
 `./scripts/local down` removes this checkout's cluster, registry and local
 login files. Local Docker image caches may remain. Cluster state and identity
@@ -59,7 +59,6 @@ audience, or an ID token receives HTTP 401. Configure HTTPS for non-loopback
 issuers. Development realm changes roll the disposable identity Pod on the
 next bootstrap, which starts a fresh development login session.
 
-The API currently has a caller-identity endpoint. Project operations and role
-mapping depend on the owner-approved authorization matrix in #22.
+For project reads, configure [Project access](project-access.md).
 
 [Run the synthetic observability stack](local-observability.md)

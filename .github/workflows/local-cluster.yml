@@ -15,6 +15,10 @@ on:
       - 'scripts/test-agent-api'
       - 'cmd/paradise-api/**'
       - 'internal/identity/**'
+      - 'internal/project/**'
+      - 'config/project-reader/**'
+      - 'integration/project/**'
+      - 'scripts/test-project-access'
       - 'dev/**'
       - 'examples/**'
       - 'internal/contract/**'
@@ -81,6 +85,8 @@ jobs:
             "$issuer/protocol/openid-connect/token" |
             jq -er '.access_token | "header = \"Authorization: Bearer \(.)\""' |
             curl -fsS --config - "$endpoint" | jq -e --arg issuer "$issuer" '.issuer==$issuer and (.subject|length)>0'
+      - name: Verify project grants with Keycloak users and a service account
+        run: ./scripts/test-project-access
       - name: Verify controller ownership, rollout status and recovery
         run: ./scripts/test-controller
       - name: Show Kubernetes events on failure

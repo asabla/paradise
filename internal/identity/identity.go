@@ -84,20 +84,34 @@ func (v *Verifier) authenticate(r *http.Request) (Principal, bool) {
 	return Principal{Issuer: token.Issuer, Subject: token.Subject}, true
 }
 
-// Handler exposes the verified caller's identity. Project operations have
-// separate authorization requirements and are not registered on this mux.
-func (v *Verifier) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/identity", func(w http.ResponseWriter, r *http.Request) {
+type principalKey struct{}
+
+// Caller returns the principal verified by Authenticated for this request.
+func Caller(ctx context.Context) (Principal, bool) {
+	p, ok := ctx.Value(principalKey{}).(Principal)
+	return p, ok
+}
+
+func (v *Verifier) Authenticated(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		principal, ok := v.authenticate(r)
+		p, ok := v.authenticate(r)
 		if !ok {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="paradise"`)
 			http.Error(w, "valid bearer access token required", http.StatusUnauthorized)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(principal)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
 	})
-	return mux
+}
+
+// Handler exposes the verified caller's identity.
+func (v *Verifier) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/identity", func(w http.ResponseWriter, r *http.Request) {
+		p, _ := Caller(r.Context())
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(p)
+	})
+	return v.Authenticated(mux)
 }

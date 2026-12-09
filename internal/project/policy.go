@@ -1,0 +1,138 @@
+// Package project enforces the project and operation boundary for authenticated services.
+package project
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/asabla/paradise/internal/identity"
+	"k8s.io/apimachinery/pkg/util/validation"
+	strictjson "sigs.k8s.io/json"
+)
+
+type Operation string
+
+const (
+	ReadDefinition Operation = "agent.read"
+	ReadStatus     Operation = "agent.status.read"
+	Submit         Operation = "agent.submit"
+	Update         Operation = "agent.update"
+	Run            Operation = "agent.run"
+	Stop           Operation = "agent.stop"
+	Delete         Operation = "agent.delete"
+	Rollback       Operation = "agent.rollback"
+)
+
+type role string
+
+const (
+	viewer    role = "viewer"
+	developer role = "developer"
+	operator  role = "operator"
+)
+
+func (r role) allows(op Operation) bool {
+	switch op {
+	case ReadDefinition, ReadStatus:
+		return r == viewer || r == developer || r == operator
+	case Submit, Update, Run:
+		return r == developer || r == operator
+	case Stop, Delete, Rollback:
+		return r == operator
+	default:
+		return false
+	}
+}
+
+var ErrDenied = errors.New("project operation denied")
+
+type assignment struct {
+	Issuer  string `json:"issuer"`
+	Subject string `json:"subject"`
+	Role    role   `json:"role"`
+}
+type projectConfig struct {
+	Namespace   string       `json:"namespace"`
+	Assignments []assignment `json:"assignments"`
+}
+type document struct {
+	Projects map[string]projectConfig `json:"projects"`
+}
+
+type Policy struct{ path, issuer string }
+
+// OpenPolicy validates the administrator's initial configuration. Authorization
+// reopens it for each decision so an atomic replacement immediately revokes grants.
+func OpenPolicy(path, issuer string) (*Policy, error) {
+	p := &Policy{path, issuer}
+	_, err := p.read()
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (p *Policy) read() (document, error) {
+	var d document
+	f, err := os.Open(p.path)
+	if err != nil {
+		return d, err
+	}
+	defer f.Close()
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return d, err
+	}
+	if len(data) > limit {
+		return d, errors.New("project policy exceeds 1 MiB")
+	}
+	problems, err := strictjson.UnmarshalStrict(data, &d)
+	if err != nil {
+		return d, err
+	}
+	if len(problems) > 0 {
+		return d, errors.Join(problems...)
+	}
+	if d.Projects == nil {
+		return d, errors.New("projects map is required")
+	}
+	used := make(map[string]bool)
+	for name, cfg := range d.Projects {
+		if len(validation.IsDNS1123Label(name)) != 0 || len(validation.IsDNS1123Label(cfg.Namespace)) != 0 || used[cfg.Namespace] {
+			return d, fmt.Errorf("invalid project or non-unique namespace for %q", name)
+		}
+		used[cfg.Namespace] = true
+		subjects := make(map[string]bool)
+		for _, a := range cfg.Assignments {
+			if a.Issuer != p.issuer || a.Subject == "" || subjects[a.Subject] || (a.Role != viewer && a.Role != developer && a.Role != operator) {
+				return d, fmt.Errorf("invalid or duplicate assignment in project %q", name)
+			}
+			subjects[a.Subject] = true
+		}
+	}
+	return d, nil
+}
+
+// Authorize derives the storage namespace from trusted configuration and the
+// verified request context. No caller-supplied tenant headers are consulted.
+func (p *Policy) Authorize(ctx context.Context, project string, op Operation) (string, error) {
+	principal, ok := identity.Caller(ctx)
+	if !ok {
+		return "", ErrDenied
+	}
+	d, err := p.read()
+	if err != nil {
+		return "", err
+	}
+	cfg := d.Projects[project]
+	for _, a := range cfg.Assignments {
+		if a.Issuer == principal.Issuer && a.Subject == principal.Subject && a.Role.allows(op) {
+			return cfg.Namespace, nil
+		}
+	}
+	return "", ErrDenied
+}
