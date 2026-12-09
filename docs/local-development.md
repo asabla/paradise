@@ -25,3 +25,18 @@ This login belongs to the disposable realm. Platform role mapping is owned by #2
 login files. Local Docker image caches may remain. Cluster state and identity
 data are disposable. The platform API, operator and framework adapters have
 their own implementation issues.
+
+## Failure and recovery tests
+
+Run `./scripts/test-recovery` with the bootstrap prerequisites. It copies the
+tracked source files into a temporary directory, creates a fresh cluster with
+its own identity provider and removes it after the run. The suite checks
+concurrent duplicate requests against the API server, restores a known
+ConfigMap checkpoint after mutation and deletion, replaces the workload Pod,
+and observes OIDC discovery before, during and after a provider outage. Fixture
+timestamps are deterministic. Real service waits have explicit deadlines.
+
+The script prints the diagnostics directory. Set `PARADISE_LOG_DIR` to an
+existing directory to select its parent. CI retains failure logs. The scope
+of the restore check is the Kubernetes fixture. Database migrations, object
+storage and production recovery objectives have separate acceptance criteria.
