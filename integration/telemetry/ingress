@@ -1,8 +1,9 @@
 # Sourced in a subshell by the disposable routing database suite.
-identity_container='' collector_container='' trace_pid='' runtime_pid='' reader_pid=''
+identity_container='' collector_container='' trace_pid='' runtime_pid='' reader_pid='' framework_pid=''
 cleanup_trace(){
   if [[ -n $trace_pid ]]; then kill "$trace_pid" 2>/dev/null || true; fi
   if [[ -n $reader_pid ]]; then kill "$reader_pid" 2>/dev/null || true; fi
+  if [[ -n $framework_pid ]]; then kill "$framework_pid" 2>/dev/null || true; fi
   if [[ -n $runtime_pid ]]; then kill "$runtime_pid" 2>/dev/null || true; fi
   for c in "$identity_container" "$collector_container"; do
     if [[ -n $c ]]; then docker rm -fv "$c" >/dev/null; fi
@@ -41,7 +42,7 @@ chmod 644 "$tmp/collector.yaml"
 collector_container=$(docker create --mount "type=bind,source=$tmp/collector.yaml,target=/etc/otelcol/config.yaml,readonly" -p 127.0.0.1::4318 ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector@sha256:5dfb40297a8da893e4e9b6b98d3ddbdd9082f73611170d6381e355e08b235334 --config=/etc/otelcol/config.yaml)
 docker start "$collector_container" >/dev/null
 collector="http://127.0.0.1:$(port_of "$collector_container" 4318)/v1/traces"
-jq -n --arg a "$owner" --arg b "$other" --arg i "$issuer" '{projects:{alpha:{namespace:"alpha",assignments:[$a,$b|{issuer:$i,subject:.,role:"developer"}]}}}' > "$tmp/projects.json"
+jq -n --arg a "$owner" --arg b "$other" --arg i "$issuer" '{projects:{alpha:{namespace:"alpha",assignments:[$a,$b|{issuer:$i,subject:.,role:"developer",runtimeApprover:(.==$a)}]}}}' > "$tmp/projects.json"
 password=$(openssl rand -hex 32)
 printf "ALTER ROLE alpha_ingress PASSWORD '%s';\n" "$password" | sql postgres postgres
 printf 'postgres://alpha_ingress:%s@127.0.0.1:%s/alpha_state?sslmode=disable\n' "$password" "$(port_of "$container" 5432)" > "$tmp/trace-db"
@@ -62,13 +63,22 @@ for source in runtime sandbox; do issue_cert "$source" clientAuth "URI:spiffe://
 issue_cert foreign clientAuth URI:spiffe://paradise.test/projects/beta/telemetry/runtime
 go build -o "$tmp/ingress" ./cmd/paradise-trace-ingress
 go build -o "$tmp/runtime" ./cmd/paradise-reference-runtime
-"$tmp/runtime" --issuer "$issuer" --audience paradise-traces --project-policy "$tmp/projects.json" --listen 127.0.0.1:19350 --fixture-approvals --runs-per-project 16 --events-per-run 16 >/dev/null 2>&1 &
+python3 -m venv "$tmp/workflow-env"
+"$tmp/workflow-env/bin/python" -m pip install --disable-pip-version-check --require-hashes -q -r examples/framework-workers/llamaindex/requirements.txt
+PARADISE_FRAMEWORK_SOCKET="$tmp/framework.sock" OTEL_SDK_DISABLED=true PYTHONDONTWRITEBYTECODE=1 \
+ PYTHONPATH="$PWD/examples/framework-workers/llamaindex" "$tmp/workflow-env/bin/python" examples/framework-workers/worker.py >"$tmp/workflow.log" 2>&1 &
+framework_pid=$!
+for ((i=0;i<100;i++)); do [[ ! -S $tmp/framework.sock ]] || break; sleep .1; done
+test -S "$tmp/framework.sock"
+"$tmp/runtime" --framework-socket "$tmp/framework.sock" --issuer "$issuer" --audience paradise-traces --project-policy "$tmp/projects.json" --listen 127.0.0.1:19350 --fixture-approvals --runs-per-project 16 --events-per-run 16 >/dev/null 2>&1 &
 runtime_pid=$!
 curl -fsS --retry 6 --retry-all-errors --retry-delay 1 http://127.0.0.1:19350/readyz >/dev/null
 runtime_url=http://127.0.0.1:19350/runtime/v1/projects/alpha/runs
-run=$(curl -fsS --config "$tmp/alice.curl" --json '{"profile":"service","input":{"value":"fixture-content-omit","requireApproval":true}}' "$runtime_url" | jq -er .id)
-# The test dispatcher has independently observed the runtime and a pinned project route.
-sql alpha_router alpha_state -v agent="$route_agent" -v session="$session2" -v pod="$worker2" -v run="$run" -v issuer="$issuer" -v owner="$owner" <<'SQL'
+curl -fsS --config "$tmp/alice.curl" --json '{"profile":"session","input":{"value":"fixture-content-omit","requireApproval":true}}' "$runtime_url" > "$tmp/observed-run"
+run=$(jq -er .id "$tmp/observed-run"); observed_session=$(jq -er .session "$tmp/observed-run")
+test "$(routing_call router "bind_session('$route_agent','$observed_session')")" = "$release2|$worker2"
+test "$(routing_call router "pin_instance('$route_agent','$observed_session','$release2','$worker2','container://first')")" = "$worker2|container://first"
+sql alpha_router alpha_state -v agent="$route_agent" -v session="$observed_session" -v pod="$worker2" -v run="$run" -v issuer="$issuer" -v owner="$owner" <<'SQL'
 SELECT paradise_trace.record_run(:'agent',:'session',:'pod','container://first',:'run',:'issuer',:'owner');
 SQL
 "$tmp/ingress" --inspect --listen 127.0.0.1:19351 --project alpha --trust-domain paradise.test --database "$tmp/trace-db" \
@@ -97,13 +107,28 @@ test "$(post runtime bob "$root")" = 404
 test "$(post sandbox alice "$root")" = 400
 test "$(post runtime alice "$(jq -c '.claims={"paradise.project.name":"beta"}' <<< "$root")")" = 400
 test "$(post runtime alice "$(jq -c '.prompt="fixture-content-omit"' <<< "$root")")" = 400
+for ((i=0;i<100;i++)); do
+  curl -fsS --config "$tmp/alice.curl" "$runtime_url/$run" >"$tmp/observed-status"
+  [[ $(jq -r .state "$tmp/observed-status") == paused ]] && break
+  sleep .1
+done
+approval=$(jq -er '.approval|select(length>0)' "$tmp/observed-status")
+test "$(curl -sS --config "$tmp/alice.curl" -o /dev/null -w '%{http_code}' "$runtime_url/$run/observation")" = 409
+curl -fsS --config "$tmp/alice.curl" --json '{"allow":true}' "$runtime_url/$run/approvals/$approval"
+for ((i=0;i<100;i++)); do
+  code=$(curl -sS --config "$tmp/alice.curl" -o "$tmp/real-interval" -w '%{http_code}' "$runtime_url/$run/observation")
+  [[ $code == 200 ]] && break
+  test "$code" = 409
+  sleep .1
+done
+root=$(jq -ce --arg session "$observed_session" 'select(.outcome=="succeeded" and .claims["paradise.session.id"]==$session)' "$tmp/real-interval")
 test "$(post runtime alice "$root")" = 200
 trace=$(jq -er .traceId "$tmp/result"); parent=$(jq -er .spanId "$tmp/result")
 captured=$(observation execute_tool | jq -c '.capture={category:"neutral",authorization:"Bearer fixture-content-omit",prompt:"fixture-content-omit"}')
 test "$(post sandbox alice "$captured")" = 200
 test "$(jq -er .traceId "$tmp/result")" = "$trace"
 test "$(jq -er .spanId "$tmp/result")" != "$parent"
-curl -fsS --config "$tmp/alice.curl" "$runtime_url/$run" | jq -e '.state=="paused"' >/dev/null
+curl -fsS --config "$tmp/alice.curl" "$runtime_url/$run" | jq -e '.state=="completed" and .result.value=="fixture-content-omit"' >/dev/null
 test "$(read_trace alice alpha)" = 200
 jq -e --arg t "$trace" '.traceId==$t and (.observations|length)==2 and ([.observations[].category]|map(select(.=="neutral"))|length)==1' "$tmp/read-result" >/dev/null
 if grep -q 'fixture-content-omit' "$tmp/read-result"; then exit 1; fi
