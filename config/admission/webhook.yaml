@@ -1,0 +1,27 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: paradise-artifact-trust
+webhooks:
+  - name: artifacts.agents.paradise.dev
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    failurePolicy: Fail
+    matchPolicy: Equivalent
+    timeoutSeconds: 25
+    clientConfig:
+      service:
+        name: paradise-admission
+        namespace: paradise-system
+        path: /validate
+        port: 443
+    namespaceSelector:
+      matchExpressions:
+        - key: agents.paradise.dev/project
+          operator: Exists
+    rules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+        scope: Namespaced
