@@ -21,12 +21,13 @@ func TestDocumentedProjectRoutes(t *testing.T) {
 	}
 	mux := Agents{}.Handler().(*http.ServeMux)
 	Retirements{}.Register(mux)
+	Workspaces{}.Register(mux)
 	for _, p := range doc.Paths.Path {
 		if !strings.HasPrefix(p.Name, "/v1/projects/") {
 			continue
 		}
-		path := strings.NewReplacer("{project}", "alpha", "{agent}", "forecast").Replace(p.Name)
-		methods := map[string]bool{http.MethodGet: p.Value.GetGet() != nil, http.MethodPost: p.Value.GetPost() != nil}
+		path := strings.NewReplacer("{project}", "alpha", "{agent}", "forecast", "{session}", "fc498f1d-619a-4b6a-9b97-a472106e0f3f").Replace(p.Name)
+		methods := map[string]bool{http.MethodGet: p.Value.GetGet() != nil, http.MethodPost: p.Value.GetPost() != nil, http.MethodPut: p.Value.GetPut() != nil}
 		for method, documented := range methods {
 			_, pattern := mux.Handler(httptest.NewRequest(method, path, nil))
 			if matched := pattern == method+" "+p.Name; matched != documented {

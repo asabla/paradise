@@ -25,13 +25,13 @@ func TestDatabaseAudit(t *testing.T) {
 	var group sync.WaitGroup
 	for _, result := range []string{"received", "denied", "invalid", "accepted", "complete", "conflict", "unavailable"} {
 		group.Go(func() {
-			if err := s.append(t.Context(), actor, call, result); err != nil {
+			if err := s.appendAction(t.Context(), actor, "agent.retire", call, result); err != nil {
 				t.Error(err)
 			}
 		})
 	}
 	group.Wait()
-	if err := s.append(t.Context(), actor, call, "request body"); err == nil {
+	if err := s.appendAction(t.Context(), actor, "agent.retire", call, "request body"); err == nil {
 		t.Fatal("stored an arbitrary result as audit data")
 	}
 	for _, query := range []string{

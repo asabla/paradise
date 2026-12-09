@@ -142,18 +142,21 @@ func (s *Store) Maintain(ctx context.Context, report func(error)) {
 
 // Record takes identity only from the verified request context.
 func (s *Store) Record(ctx context.Context, target Target, result string) error {
+	return s.RecordAction(ctx, "agent.retire", target, result)
+}
+
+// RecordAction records a fixed platform operation against the verified caller.
+func (s *Store) RecordAction(ctx context.Context, operation string, target Target, result string) error {
 	principal, ok := identity.Caller(ctx)
 	if !ok {
 		return errors.New("verified identity required for lifecycle audit")
 	}
-	return s.append(ctx, principal, target, result)
+	return s.appendAction(ctx, principal, operation, target, result)
 }
-
-func (s *Store) append(ctx context.Context, p identity.Principal, t Target, result string) error {
+func (s *Store) appendAction(ctx context.Context, p identity.Principal, operation string, t Target, result string) error {
 	_, err := s.pool.Exec(ctx, `INSERT INTO paradise_audit.lifecycle_events
 		(issuer,subject,project,operation,agent,target_uid,resource_version,request_id,result)
-		VALUES ($1,$2,$3,'agent.retire',$4,$5,$6,$7,$8)`,
-		p.Issuer, p.Subject, t.Project, t.Agent, t.UID, t.ResourceVersion, t.RequestID, result)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, p.Issuer, p.Subject, t.Project, operation, t.Agent, t.UID, t.ResourceVersion, t.RequestID, result)
 	if err != nil {
 		return errors.New("could not commit lifecycle audit event")
 	}
