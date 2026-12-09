@@ -11,6 +11,8 @@ on:
       - 'integration/sandbox/**'
       - 'cmd/paradise-sandbox-worker/**'
       - 'internal/sandbox/**'
+      - 'cmd/paradise-document/**'
+      - 'cmd/paradise-tool-server/**'
       - 'config/workspace/**'
       - 'api/v1alpha1/workspace.go'
   workflow_dispatch:
