@@ -1,0 +1,22 @@
+name: LangGraph checkpoint storage
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/langgraph-store.yml'
+      - 'config/state/v1.sql'
+      - 'state/langgraph/**'
+      - 'integration/state/langgraph/**'
+      - 'scripts/test-langgraph-store'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.15.2'
+      - run: ./scripts/test-langgraph-store
