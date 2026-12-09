@@ -1,0 +1,53 @@
+# Sourced only inside the disposable OpenShell project test.
+# Use the actual mounted volume and its controller UID to identify the claim.
+workspace_files_prepare(){
+  local pod volume handle owner
+  pod=$(kubectl -n "$workspace" get pods -l openshell.ai/boundary-role=workload -o json | jq -er '.items|select(length==1)|.[0].metadata.name')
+  kubectl -n "$workspace" get pod "$pod" -o json > "$tmp/files-pod"
+  volume=$(jq -er '.spec.containers[]|select(.name=="agent")|.volumeMounts[]|select(.mountPath=="/sandbox")|.name' "$tmp/files-pod")
+  handle=$(jq -er --arg v "$volume" '.spec.volumes[]|select(.name==$v)|.persistentVolumeClaim.claimName' "$tmp/files-pod")
+  kubectl -n "$workspace" get pvc "$handle" -o json > "$tmp/files-pvc"
+  owner=$(jq -er '.metadata.ownerReferences[]|select(.kind=="Sandbox" and .controller==true)|.name' "$tmp/files-pvc")
+  test "$(kubectl -n "$workspace" get sandbox "$owner" -o jsonpath='{.metadata.uid}')" = "$(jq -er '.metadata.ownerReferences[]|select(.kind=="Sandbox" and .controller==true)|.uid' "$tmp/files-pvc")"
+  printf 'paradise workspace fixture\n%s\n' "$uid" > "$tmp/files-expected"
+  kubectl -n "$workspace" exec -i "$pod" -c agent -- /bin/sh -c 'cat > /sandbox/paradise-fixture && sync' < "$tmp/files-expected"
+}
+workspace_files_quota(){
+  local count
+  count=$(kubectl -n "$workspace" get pvc -o json | jq -er '.items|length|select(.>=1)')
+  kubectl -n "$workspace" create quota recovery-limit --hard="persistentvolumeclaims=$count"
+  kubectl -n "$workspace" wait --for="jsonpath={.status.used.persistentvolumeclaims}=$count" resourcequota/recovery-limit --timeout=90s
+  if kubectl -n "$workspace" create -f - >"$tmp/quota-error" 2>&1 <<'YAML'
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: excess-claim}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Mi}}}
+YAML
+  then return 1; fi
+  grep -F 'exceeded quota' "$tmp/quota-error" >/dev/null
+  kubectl -n "$workspace" delete quota recovery-limit
+}
+workspace_gateway_restart(){
+  local before
+  before=$(kubectl -n "$gateway_ns" get pod -l app.kubernetes.io/instance=openshell,app.kubernetes.io/name=openshell -o json | jq -er '.items|select(length==1)|.[0].metadata.name')
+  kubectl -n "$gateway_ns" rollout restart deploy/openshell
+  kubectl -n "$gateway_ns" rollout status deploy/openshell --timeout=4m
+  kubectl -n "$gateway_ns" wait --for=delete "pod/$before" --timeout=2m
+  # The old kubectl tunnel followed the old Pod. Restore the same verified endpoint.
+  kubectl -n "$gateway_ns" port-forward --address 127.0.0.1 deploy/openshell 14443:8080 > "$tmp/new-forward" 2>&1 &
+  recovery_forward=$!
+  for ((i=0;i<45;i++)); do
+    if "${cli[@]}" list --page-size 1 -o json >/dev/null 2>&1; then return; fi
+    sleep 2
+  done
+  return 1
+}
+workspace_files_verify(){
+  local pod claim
+  pod=$(kubectl -n "$workspace" get pods -l openshell.ai/boundary-role=workload -o json | jq -er '.items|select(length==1)|.[0].metadata.name')
+  test "$(kubectl -n "$workspace" get pod "$pod" -o jsonpath='{.metadata.uid}')" != "$(jq -er .metadata.uid "$tmp/files-pod")"
+  claim=$(jq -er .metadata.name "$tmp/files-pvc")
+  test "$(kubectl -n "$workspace" get pvc "$claim" -o jsonpath='{.metadata.uid}')" = "$(jq -er .metadata.uid "$tmp/files-pvc")"
+  kubectl -n "$workspace" exec "$pod" -c agent -- cat /sandbox/paradise-fixture > "$tmp/files-actual"
+  cmp "$tmp/files-expected" "$tmp/files-actual"
+}
