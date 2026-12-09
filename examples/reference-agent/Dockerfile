@@ -1,6 +1,6 @@
 FROM golang:1.24-alpine AS build
 WORKDIR /src
-COPY main.go .
+COPY main.go capabilities.json ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /reference-agent main.go
 
 FROM scratch
