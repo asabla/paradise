@@ -1,0 +1,35 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: paradise-retirement-controller
+rules:
+  - apiGroups: [agents.paradise.dev]
+    resources: [agentretirements]
+    verbs: [get, list, watch]
+  - apiGroups: [agents.paradise.dev]
+    resources: [agentretirements/status]
+    verbs: [update]
+  - apiGroups: [agents.paradise.dev]
+    resources: [agents]
+    verbs: [delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [delete]
+  - apiGroups: [""]
+    resources: [services, serviceaccounts]
+    verbs: [delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: paradise-retirement-controller
+subjects:
+  - kind: ServiceAccount
+    name: paradise-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: paradise-retirement-controller

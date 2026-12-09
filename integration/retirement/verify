@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Called by scripts/test-controller with its generated checkout namespace and image.
+set -euo pipefail
+ns=${1:?namespace}
+fixture=${2:?controller fixture}
+k=(kubectl -n "$ns")
+agent=retirement-check
+kubectl apply -f config/crd/agents.paradise.dev_agentretirements.yaml
+kubectl wait --for=condition=Established --timeout=60s crd/agentretirements.agents.paradise.dev
+"${k[@]}" apply -f config/retirement
+"${k[@]}" create sa retirement-operator
+"${k[@]}" create rolebinding test-retirement-operator --role=paradise-retirement-operator --serviceaccount="$ns:retirement-operator"
+operator=(kubectl -n "$ns" --as="system:serviceaccount:$ns:retirement-operator")
+"${k[@]}" patch deploy/paradise-controller --type=json \
+ -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--enable-retirement"}]'
+"${k[@]}" rollout status deploy/paradise-controller --timeout=2m
+test "$(kubectl auth can-i create agentretirements --as="system:serviceaccount:$ns:default" -n "$ns" || true)" = no
+test "$(kubectl auth can-i delete persistentvolumeclaims --as="system:serviceaccount:$ns:paradise-controller" -n "$ns" || true)" = no
+test "$("${operator[@]}" auth can-i delete agents || true)" = no
+
+# Hold deletion long enough to restart both replicas after durable preparation.
+jq --arg name "$agent" '.metadata.name=$name | .metadata.finalizers=["test.paradise.dev/hold"]' "$fixture" | "${k[@]}" create -f -
+"${k[@]}" wait --for=condition=Ready "agent/$agent" --timeout=2m
+object=$("${operator[@]}" get agent/"$agent" -o json)
+uid=$(jq -er .metadata.uid <<< "$object")
+rv=$(jq -er .metadata.resourceVersion <<< "$object")
+account=$(jq -er .status.runtimeAccountUID <<< "$object")
+"${k[@]}" create cm "$agent" --from-literal=state=known
+"${k[@]}" patch cm/"$agent" --type=merge -p "$(jq -nc --arg uid "$uid" --arg name "$agent" \
+ '{metadata:{ownerReferences:[{apiVersion:"agents.paradise.dev/v1alpha1",kind:"Agent",name:$name,uid:$uid}]}}')"
+checkpoint=$("${k[@]}" get cm/"$agent" -o jsonpath='{.metadata.uid}')
+
+request() {
+  jq -nc --arg name "$1" --arg agent "$agent" --arg uid "$2" --arg rv "$3" \
+    '{apiVersion:"agents.paradise.dev/v1alpha1",kind:"AgentRetirement",metadata:{name:$name},spec:{agent:$agent,uid:$uid,resourceVersion:$rv}}' |
+    "${operator[@]}" create -f -
+}
+request wrong-uid 00000000-0000-0000-0000-000000000000 "$rv"
+request wrong-revision "$uid" "obsolete"
+for name in wrong-uid wrong-revision; do
+  "${k[@]}" wait --for='jsonpath={.status.reason}=PreconditionFailed' "agentretirement/$name" --timeout=60s
+done
+test "$("${operator[@]}" get "agent/$agent" -o jsonpath='{.metadata.resourceVersion}')" = "$rv"
+request approved "$uid" "$rv"
+"${k[@]}" wait --for='jsonpath={.status.phase}=Prepared' agentretirement/approved --timeout=60s
+"${k[@]}" wait --for='jsonpath={.metadata.deletionTimestamp}' agent/"$agent" --timeout=60s
+"${k[@]}" rollout restart deploy/paradise-controller
+"${k[@]}" rollout status deploy/paradise-controller --timeout=2m
+# Remove only the hold owned by this test, leaving Kubernetes GC finalizers intact.
+index=$("${k[@]}" get agent/"$agent" -o json | jq -er '.metadata.finalizers | index("test.paradise.dev/hold")')
+patch=$(jq -nc --arg path "/metadata/finalizers/$index" \
+ '[{op:"test",path:$path,value:"test.paradise.dev/hold"},{op:"remove",path:$path}]')
+"${k[@]}" patch agent/"$agent" --type=json -p "$patch"
+"${k[@]}" wait --for='jsonpath={.status.phase}=Complete' agentretirement/approved --timeout=2m
+test "$("${k[@]}" get agentretirement/approved -o jsonpath='{.status.runtimeAccountUID}')" = "$account"
+for kind in agent deploy svc sa netpol; do
+  test -z "$("${k[@]}" get "$kind/$agent" --ignore-not-found -o name)"
+done
+"${k[@]}" get pods -l "agents.paradise.dev/uid=$uid" -o json | jq -e '.items==[]' >/dev/null
+test "$("${k[@]}" get cm/"$agent" -o jsonpath='{.metadata.uid}')" = "$checkpoint"
+test "$("${k[@]}" get cm/"$agent" -o jsonpath='{.data.state}')" = known
+jq --arg name "$agent" '.metadata.name=$name' "$fixture" | "${k[@]}" create -f -
+"${k[@]}" wait --for=condition=Ready agent/"$agent" --timeout=2m
+request replay-old-target "$uid" "$rv"
+"${k[@]}" wait --for='jsonpath={.status.phase}=Rejected' agentretirement/replay-old-target --timeout=60s
+test "$("${k[@]}" get agent/"$agent" -o jsonpath='{.metadata.uid}')" != "$uid"
