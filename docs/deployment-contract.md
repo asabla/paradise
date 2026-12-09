@@ -1,6 +1,17 @@
 # Deployment contract v1alpha1
 
-The initial input is a JSON document, not an installed Kubernetes CRD. The renderer emits a Kubernetes List; it does not submit that list to a cluster.
+The local CLI reads a JSON document and emits a Kubernetes List. A cluster
+operator can also install the namespaced Agent CRD and submit the same spec
+through the Kubernetes API.
+
+```sh
+kubectl apply -f config/crd/agents.paradise.dev_agents.yaml
+kubectl wait --for=condition=Established crd/agents.agents.paradise.dev
+kubectl -n tenant-demo apply --validate=strict -f examples/document-assistant.json
+```
+
+The example requires an existing namespace. Installing the CRD enables
+storage and validation. Reconciliation belongs to the controller in #24.
 
 | Field | Meaning |
 | --- | --- |
@@ -33,4 +44,29 @@ The initial renderer deliberately produces no external service access or cluster
 
 ## Verification
 
-Run the unit tests before changing the contract. The tests exercise all recognized framework profiles, input rejection, namespace validation, and the security defaults. Kubernetes server-side schema validation and actual runtime deployment are outstanding integration tests.
+Run the unit tests before changing the contract. The tests exercise all recognized framework profiles, input rejection, namespace validation, and the security defaults. The local-cluster workflow exercises server-side validation and the status subresource on Kubernetes.
+
+
+## Kubernetes identity, status and compatibility
+
+The request namespace and API-server-assigned UID identify a particular Agent.
+Kubernetes protects the name and namespace on update. Recreating the same name
+produces a new UID. A controller must check owner UIDs before adopting or
+modifying dependent objects. The CRD grants no roles or cross-namespace authority.
+
+The API server defaults an omitted replica count to one. The local CLI still
+requires its explicit input fields. Use strict field validation when submitting
+objects to reject unknown fields. Image approval remains a separate admission
+decision.
+
+Write controller observations through the status subresource. A status write
+cannot modify the spec. Capability claims apply to the observed generation.
+An empty list advertises no verified capabilities. The only capability defined
+in this alpha is the health endpoint already implemented by the reference
+fixture. Framework profile selection does not advertise any capability.
+
+The CRD serves and stores one version, v1alpha1. A breaking version requires a
+separate served version, tested conversions in both directions and storage
+migration before removing v1alpha1. Regenerate the CRD and deep-copy methods
+with `./scripts/generate-agent-api`; `./scripts/check` verifies them against
+the Go definitions.

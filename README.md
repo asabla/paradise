@@ -8,7 +8,7 @@ This first milestone implements a local deployment contract and manifest rendere
 
 ## Get started
 
-Requires Go 1.24 or newer. The platform foundation uses only the Go standard library.
+Requires Go 1.26 or newer. The local renderer uses the standard library. The Kubernetes API types use apimachinery.
 
 ```sh
 go test ./...

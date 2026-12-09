@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+bin=$(mktemp -d)
+trap 'rm -rf "$bin"' EXIT
+GOBIN="$bin" go -C quality/go install sigs.k8s.io/controller-tools/cmd/controller-gen
+"$bin/controller-gen" object paths=./api/v1alpha1
+"$bin/controller-gen" crd paths=./api/v1alpha1 output:crd:dir=config/crd

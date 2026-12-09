@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+
+	"github.com/asabla/paradise/api/spec"
 )
 
 const APIVersion = "agents.paradise.dev/v1alpha1"
@@ -41,18 +43,9 @@ type Metadata struct {
 	Name string `json:"name"`
 }
 
-type Spec struct {
-	Framework string    `json:"framework"`
-	Image     string    `json:"image"`
-	Replicas  int       `json:"replicas"`
-	Resources Resources `json:"resources"`
-	Port      int       `json:"port"`
-}
+type Spec = spec.Deployment
 
-type Resources struct {
-	CPUMillicores int `json:"cpuMillicores"`
-	MemoryMiB     int `json:"memoryMiB"`
-}
+type Resources = spec.Resources
 
 // Parse reads exactly one JSON manifest and rejects unknown fields.
 func Parse(r io.Reader) (Manifest, error) {
