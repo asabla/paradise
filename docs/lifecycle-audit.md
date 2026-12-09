@@ -17,6 +17,14 @@ request ID and result. PostgreSQL generates the timestamp. Credentials,
 request bodies and Agent content have no audit columns. The writer cannot
 read event rows, change past events, set timestamps or change retention.
 
+Each new API database connection checks the writer's effective permissions and
+the roles its login can assume. The API requires inserts on every audit input
+column. It rejects ownership of the audit database or schema objects, event
+read or rewrite privileges, caller-supplied event IDs or timestamps, and
+authority to change retention. These checks run before startup pruning.
+Use the restricted writer connection file for the API, including after a
+database restore.
+
 The schema owner controls `paradise_audit.retention`. The maintenance
 function removes only events whose database timestamp is outside that window.
 The store prunes on startup and provides a once-per-minute maintenance loop.
