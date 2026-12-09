@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+source_dir=$PWD
+source integration/admission/fixture
+admission_pid=''
+container=''
+cleanup() {
+  result=$?
+  if [[ -n $admission_pid ]]; then kill "$admission_pid" 2>/dev/null || true; wait "$admission_pid" 2>/dev/null || true; fi
+  if [[ -n $container ]]; then docker rm -fv "$container" >/dev/null || result=1; fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+mkdir "$tmp"/{tls,registry-auth,layer}
+export DOCKER_CONFIG="$tmp/registry-auth"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=fixture-registry' \
+  -addext 'subjectAltName=IP:127.0.0.1' -keyout "$tmp/tls/key.pem" \
+  -out "$tmp/tls/cert.pem" 2>"$tmp/openssl.log"
+export SSL_CERT_FILE="$tmp/tls/cert.pem"
+container=$(docker run -d -p 127.0.0.1::5000 -v "$tmp/tls:/tls:ro" \
+  -e REGISTRY_HTTP_TLS_CERTIFICATE=/tls/cert.pem -e REGISTRY_HTTP_TLS_KEY=/tls/key.pem \
+  registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)
+registry=$(docker port "$container" 5000/tcp)
+curl --silent --show-error --fail --retry 10 --retry-connrefused --retry-delay 1 \
+  --cacert "$SSL_CERT_FILE" "https://$registry/v2/" >/dev/null
+repo="$registry/paradise/reference"
+builder=https://builder.example.invalid/fixture
+# Publish a runnable OCI image from the same probe used in cluster conformance.
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$tmp/layer/agent" ./examples/reference-agent
+go build -trimpath -o "$tmp/admission" ./cmd/paradise-admission
+cd "$tmp"
+tar --sort=name --mtime=@0 --owner=0 --group=0 -cf layer.tar -C layer agent
+diff_id="sha256:$(sha256sum layer.tar | cut -d' ' -f1)"
+gzip -n layer.tar
+jq -n --arg diff "$diff_id" '{architecture:"amd64",os:"linux",config:{Entrypoint:["/agent"],User:"65532"},rootfs:{type:"layers",diff_ids:[$diff]}}' > config.json
+push_image() {
+  oras push --no-tty --image-spec v1.0 --config config.json:application/vnd.oci.image.config.v1+json \
+    "$1" layer.tar.gz:application/vnd.oci.image.layer.v1.tar+gzip >/dev/null
+  oras resolve "$1"
+}
+digest=$(push_image "$repo:fixture")
+image="$repo@$digest"
+signer="$tmp/builder"
+verifier="$tmp/verifier"
+identity=builder.example.invalid
+XDG_CONFIG_HOME="$signer" notation cert generate-test --default "$identity" >/dev/null
+cert="$signer/notation/localkeys/$identity.crt"
+XDG_CONFIG_HOME="$verifier" notation cert add --type ca --store fixture "$cert" >/dev/null
+dn=$(openssl x509 -in "$cert" -noout -subject -nameopt RFC2253)
+jq -n --arg repo "$repo" --arg identity "x509.subject: ${dn#subject=}" \
+  '{version:"1.0",trustPolicies:[{name:"fixture",registryScopes:[$repo],signatureVerification:{level:"strict"},trustStores:["ca:fixture"],trustedIdentities:[$identity]}]}' \
+  > policy.json
+XDG_CONFIG_HOME="$verifier" notation policy import policy.json >/dev/null
+
+sign() { XDG_CONFIG_HOME="$signer" notation sign "$1" >/dev/null; }
+verify_signature() { XDG_CONFIG_HOME="$verifier" notation verify "$1" >/dev/null; }
+reject() {
+  if "$@" >"$tmp/rejection" 2>&1; then
+    echo "expected rejection in $1" >&2
+    exit 1
+  fi
+}
+start_admission
+check_admission "$image" false "image signature"
+check_admission "$repo:fixture" false "immutable"
+reject verify_signature "$image"
+sign "$image"
+verify_signature "$image"
+# The verifier receives public trust material, separate from the signing home.
+test ! -d "$verifier/notation/localkeys"
+
+media=application/vnd.in-toto+json
+publish_statement() {
+  jq -n --arg image "$repo" --arg digest "$1" --arg builder "$2" \
+    '{"_type":"https://in-toto.io/Statement/v1",subject:[{name:$image,digest:{sha256:$digest}}],predicateType:"https://slsa.dev/provenance/v1",predicate:{buildDefinition:{buildType:"https://builder.example.invalid/probe",externalParameters:{},internalParameters:{},resolvedDependencies:[]},runDetails:{builder:{id:$builder},metadata:{invocationId:"fixture"}}}}' > provenance.json
+  oras attach --no-tty --artifact-type "$media" --export-manifest envelope.json \
+    "$image" "provenance.json:$media" >/dev/null
+  printf '%s@sha256:%s\n' "$repo" "$(sha256sum envelope.json | cut -d' ' -f1)"
+}
+verify_statement() {
+  local attachment=$1 blob
+  verify_signature "$image" || return 1
+  verify_signature "$attachment" || return 1
+  oras manifest fetch "$attachment" > fetched.json || return 1
+  blob=$(jq -er --arg media "$media" --arg digest "$digest" \
+    'select(.subject.digest==$digest and .artifactType==$media and (.layers|length)==1 and .layers[0].mediaType==$media) | .layers[0].digest' fetched.json) || return 1
+  oras blob fetch --output fetched-statement.json "$repo@$blob" || return 1
+  jq -e --arg repo "$repo" --arg digest "${digest#sha256:}" \
+    '._type=="https://in-toto.io/Statement/v1" and .predicateType=="https://slsa.dev/provenance/v1" and .subject==[{name:$repo,digest:{sha256:$digest}}]' \
+    fetched-statement.json >/dev/null || { echo "unexpected provenance subject" >&2; return 1; }
+  jq -e --arg builder "$builder" '.predicate.runDetails.builder.id==$builder' \
+    fetched-statement.json >/dev/null || { echo "unexpected builder identity" >&2; return 1; }
+}
+valid=$(publish_statement "${digest#sha256:}" "$builder")
+reject verify_statement "$valid"
+check_admission "$image" false "signed provenance"
+sign "$valid"
+verify_statement "$valid"
+check_admission "$image" true ""
+wrong_subject=$(publish_statement "$(printf fixture | sha256sum | cut -d' ' -f1)" "$builder")
+sign "$wrong_subject"
+reject verify_statement "$wrong_subject"
+grep -Fx "unexpected provenance subject" "$tmp/rejection" >/dev/null
+wrong_builder=$(publish_statement "${digest#sha256:}" https://other.example.invalid/builder)
+sign "$wrong_builder"
+reject verify_statement "$wrong_builder"
+grep -Fx "unexpected builder identity" "$tmp/rejection" >/dev/null
+# An independently signed image with identical content has a different repository scope.
+foreign="$registry/other/reference"
+foreign_digest=$(push_image "$foreign:fixture")
+sign "$foreign@$foreign_digest"
+reject verify_signature "$foreign@$foreign_digest"
+check_admission "$foreign@$foreign_digest" false "not approved"
+jq '.rules[0].builder="other-builder"' rules.json > new-rules.json
+mv new-rules.json rules.json
+check_admission "$image" false "signed provenance"
+jq --arg b "$builder" '.rules[0].builder=$b' rules.json > new-rules.json
+mv new-rules.json rules.json
+XDG_CONFIG_HOME="$verifier" notation cert delete --yes --type ca --store fixture "$identity.crt" >/dev/null
+reject verify_signature "$image"
+check_admission "$image" false "image signature"
+check_webhook_outage
+echo 'Verified the signed OCI fixture, provenance binding, repository scope and trust removal.'
