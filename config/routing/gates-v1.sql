@@ -100,13 +100,13 @@ ALTER FUNCTION paradise_routing.promote(uuid,uuid,uuid,bigint) RENAME TO apply_p
 REVOKE ALL ON FUNCTION paradise_routing.apply_promotion(uuid,uuid,uuid,bigint) FROM PUBLIC, :"operator_role";
 CREATE FUNCTION paradise_gate.promote(a uuid,r uuid,w uuid,expected bigint,img text,proof text,d uuid) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE gate paradise_gate.decisions%ROWTYPE; next bigint; approved boolean;
+DECLARE gate paradise_gate.decisions%ROWTYPE; applied_revision bigint; approved boolean;
 BEGIN
  SELECT * INTO STRICT gate FROM paradise_gate.decisions WHERE id=d AND agent=a AND release=r AND worker=w AND revision=expected
    AND image=img AND provenance=proof FOR UPDATE;
- SELECT routing_revision INTO next FROM paradise_gate.promotions WHERE decision=d;
+ SELECT routing_revision INTO applied_revision FROM paradise_gate.promotions WHERE decision=d;
  IF FOUND THEN
-   IF EXISTS(SELECT FROM paradise_routing.agents WHERE agent=a AND current_release=r AND revision=next) THEN RETURN next; END IF;
+   IF EXISTS(SELECT FROM paradise_routing.agents WHERE agent=a AND current_release=r AND revision=applied_revision) THEN RETURN applied_revision; END IF;
    RAISE EXCEPTION 'decision already consumed';
  END IF;
  PERFORM FROM paradise_gate.policy WHERE singleton AND epoch=gate.epoch FOR SHARE;
@@ -115,9 +115,9 @@ BEGIN
    WHERE v.decision=d AND ((gate.state='review_required' AND v.action='approve') OR
     (gate.state='override_required' AND v.action='override' AND g.may_override))) INTO approved;
  IF gate.state<>'eligible' AND NOT approved THEN RAISE EXCEPTION 'release gate has not authorized promotion'; END IF;
- next:=paradise_routing.apply_promotion(a,r,w,expected);
- INSERT INTO paradise_gate.promotions(decision,routing_revision) VALUES(d,next);
- RETURN next;
+ applied_revision:=paradise_routing.apply_promotion(a,r,w,expected);
+ INSERT INTO paradise_gate.promotions(decision,routing_revision) VALUES(d,applied_revision);
+ RETURN applied_revision;
 END $$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA paradise_gate FROM PUBLIC;
 GRANT CONNECT ON DATABASE :"project_database" TO :"evaluator_role", :"review_role";
