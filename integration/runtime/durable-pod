@@ -28,7 +28,10 @@ YAML
   docker push "$repo:trusted-host" >/dev/null
   digest=$(docker inspect "$repo:trusted-host" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
   local command='["python","/app/worker.py"]'
-  if [[ $framework == openai-typescript ]]; then command='["node","/app/node-host.ts","--worker-only"]'; fi
+  case "$framework" in
+    openai-typescript) command='["node","/app/node-host.ts","--worker-only"]' ;;
+    microsoft-dotnet) command='["dotnet","/app/Worker.dll","--worker-only"]' ;;
+  esac
   jq --arg image "$registry:5000/reference-runtime@$digest" --arg db "$ip" --argjson command "$command" '
     .metadata.labels.fixture="sdk-runtime" |
     .spec.securityContext.fsGroup=10001 |

@@ -8,4 +8,5 @@ import "embed"
 //go:embed framework-workers/*/application.py framework-workers/*/requirements.txt framework-workers/*/requirements.in
 //go:embed framework-workers/*/application.ts framework-workers/*/package.json framework-workers/*/package-lock.json framework-workers/vercel/Dockerfile
 //go:embed framework-workers/claude/*.mjs framework-workers/claude/Dockerfile framework-workers/claude/workload.yaml.tmpl
+//go:embed framework-workers/microsoft-dotnet/*.cs framework-workers/microsoft-dotnet/*.csproj framework-workers/microsoft-dotnet/packages.lock.json framework-workers/microsoft-dotnet/Dockerfile
 var Starters embed.FS

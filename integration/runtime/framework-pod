@@ -1,7 +1,7 @@
 # Build an ordinary single-image workload using the same Go host as the custom reference.
 build_framework(){
   local framework=$1
-  case "$framework" in langgraph|deep-agents|crewai|llamaindex|pydantic|vercel|openai-python|openai-typescript|google-adk|microsoft-python) ;; *) return 2 ;; esac
+  case "$framework" in langgraph|deep-agents|crewai|llamaindex|pydantic|vercel|openai-python|openai-typescript|google-adk|microsoft-python|microsoft-dotnet) ;; *) return 2 ;; esac
   go run ./cmd/paradise init --framework "$framework" --name conformance "$tmp/build"
   if [[ -n ${starter_source:-} ]]; then
     # Copy only the starter build inputs, excluding credentials, caches and VCS files.
