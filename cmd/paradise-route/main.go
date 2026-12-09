@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	telemetry "github.com/asabla/paradise/api/telemetry/v1"
 	"log"
 	"os"
+	strict "sigs.k8s.io/json"
 	"time"
 
 	runtimev1 "github.com/asabla/paradise/api/runtime/v1"
@@ -29,6 +31,7 @@ import (
 )
 
 type options struct {
+	observationFile                                                                           string
 	receipt, callerToken, audience                                                            string
 	gateDecision                                                                              string
 	context, project, policy, issuer, database, trust, roots, agent, release, worker, session string
@@ -85,6 +88,22 @@ func (o options) execute(ctx context.Context, op string) (any, error) {
 	p, err := project.OpenPolicy(o.policy, o.issuer)
 	if err != nil {
 		return nil, err
+	}
+	var observed *telemetry.Observation
+	var observationHash string
+	if o.observationFile != "" {
+		if op != "register-run" {
+			return nil, errors.New("an observation requires register-run")
+		}
+		data, e := smallFile(o.observationFile, 8192)
+		if e != nil {
+			return nil, e
+		}
+		observed = new(telemetry.Observation)
+		if issues, e := strict.UnmarshalStrict(data, observed); e != nil || len(issues) > 0 {
+			return nil, errors.New("invalid runtime observation")
+		}
+		observationHash = observed.Digest()
 	}
 	var receipt runproof.Receipt
 	if op == "register-run" {
@@ -183,7 +202,7 @@ func (o options) execute(ctx context.Context, op string) (any, error) {
 	for _, i := range instances {
 		if string(i.PodUID) == pod && i.ContainerID == container {
 			if op == "register-run" {
-				if err := verifyOrigin(ctx, cfg, ns, o.project, w.Port, i, receipt); err != nil {
+				if err := verifyOrigin(ctx, cfg, ns, o.project, w.Port, i, receipt, observationHash); err != nil {
 					return nil, err
 				}
 				stillReady, err := target.Ready(ctx, w.WorkerUID)
@@ -201,7 +220,11 @@ func (o options) execute(ctx context.Context, op string) (any, error) {
 					return nil, errors.New("caller token expired during verification")
 				}
 				caller, _ := identity.Caller(ctx)
-				return map[string]string{"run": receipt.Run, "session": receipt.Session}, db.RecordRun(ctx, o.agent, o.session, pod, container, receipt.Run, caller)
+				result := map[string]any{"run": receipt.Run, "session": receipt.Session}
+				if observed != nil {
+					result["observation"] = observed
+				}
+				return result, db.RecordRun(ctx, o.agent, o.session, pod, container, receipt.Run, caller)
 			}
 			return struct {
 				Worker    releaseworker.Identity `json:"worker"`
@@ -215,6 +238,7 @@ func (o options) execute(ctx context.Context, op string) (any, error) {
 }
 func main() {
 	var o options
+	flag.StringVar(&o.observationFile, "observation-file", "", "optional runtime-issued terminal interval to verify")
 	flag.StringVar(&o.receipt, "origin-receipt-file", "", "private runtime-issued run receipt")
 	flag.StringVar(&o.callerToken, "caller-token-file", "", "run owner's access token for this dispatcher")
 	flag.StringVar(&o.audience, "audience", "", "dispatcher's required access-token audience")

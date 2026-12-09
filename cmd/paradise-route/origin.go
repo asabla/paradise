@@ -57,7 +57,7 @@ func (o options) owner(ctx context.Context, p *project.Policy) (context.Context,
 	}
 	return verified, receipt, nil
 }
-func verifyOrigin(ctx context.Context, cfg *rest.Config, ns, projectName string, port int, instance releaseworker.Instance, receipt runproof.Receipt) error {
+func verifyOrigin(ctx context.Context, cfg *rest.Config, ns, projectName string, port int, instance releaseworker.Instance, receipt runproof.Receipt, observationHash string) error {
 	caller, ok := identity.Caller(ctx)
 	if !ok {
 		return errors.New("verified run owner required")
@@ -71,9 +71,9 @@ func verifyOrigin(ctx context.Context, cfg *rest.Config, ns, projectName string,
 	if err != nil {
 		return err
 	}
-	challenge := runproof.Challenge{Project: projectName, Run: receipt.Run, Nonce: runproof.Random()}
+	challenge := runproof.Challenge{Project: projectName, Run: receipt.Run, Nonce: runproof.Random(), ObservationHash: observationHash}
 	data, _ := json.Marshal(challenge)
-	// The Kubernetes API forwards only a random challenge. It never receives the owner's token or receipt key.
+	// The Kubernetes API forwards a nonce and any content-free interval digest. It never receives the owner's token or receipt key.
 	body, err := k.RESTClient().Post().Namespace(ns).Resource("pods").Name(fmt.Sprintf("%s:%d", instance.PodName, port)).SubResource("proxy").Suffix("runtime", "v1", "origin-challenge").SetHeader("Content-Type", "application/json").Body(data).Stream(ctx)
 	if err != nil {
 		return errors.New("runtime origin endpoint unavailable")

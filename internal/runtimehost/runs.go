@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/asabla/paradise/internal/identity"
 	"github.com/asabla/paradise/internal/runproof"
@@ -44,8 +45,9 @@ type scope struct {
 	principal identity.Principal
 }
 type record struct {
-	originKey  string
-	finalizing bool
+	startedAt, endedAt time.Time
+	originKey          string
+	finalizing         bool
 	Status
 	lastCompleted json.RawMessage
 	owner         scope
@@ -90,6 +92,13 @@ func New(capacity, history int, execute Executor) (*Engine, error) {
 	return &Engine{projects: map[string]*projectRuns{}, capacity: capacity, history: history, execute: execute}, nil
 }
 func (e *Engine) event(r *record, kind string, v json.RawMessage) {
+	switch kind {
+	case "started":
+		r.startedAt = time.Now()
+	case "completed", "failed", "cancelled":
+		// Using the monotonic duration avoids an inverted interval after a wall-clock correction.
+		r.endedAt = r.startedAt.Add(time.Since(r.startedAt))
+	}
 	r.sequence++
 	if len(r.events) == e.history {
 		copy(r.events, r.events[1:])

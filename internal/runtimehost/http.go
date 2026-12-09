@@ -47,6 +47,7 @@ func Handler(e *Engine, verifier *identity.Verifier, policy *project.Policy, app
 	const base = "/runtime/v1/projects/{project}/runs"
 	public.HandleFunc("POST /runtime/v1/origin-challenge", h.origin)
 	private.HandleFunc("GET "+base+"/{id}/origin-receipt", h.receipt)
+	private.HandleFunc("GET "+base+"/{id}/observation", h.observation)
 	private.HandleFunc("POST "+base, h.submit)
 	private.HandleFunc("GET "+base+"/{id}", h.status)
 	private.HandleFunc("GET "+base+"/{id}/events", h.events)
