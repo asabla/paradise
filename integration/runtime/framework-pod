@@ -2,11 +2,22 @@
 build_framework(){
   local framework=$1
   case "$framework" in crewai|llamaindex|pydantic|vercel|openai-python|openai-typescript) ;; *) return 2 ;; esac
-  mkdir "$tmp/build"
-  cp -R examples/framework-workers/. "$tmp/build/"
+  go run ./cmd/paradise init --framework "$framework" --name conformance "$tmp/build"
+  if [[ -n ${starter_source:-} ]]; then
+    # Copy only the starter build inputs, excluding credentials, caches and VCS files.
+    local file relative
+    while IFS= read -r -d '' file; do
+      relative=${file#"$tmp/build/"}
+      if [[ ! -f $starter_source/$relative || -L $starter_source/$relative ]]; then
+        echo "missing or symlinked starter file: $relative" >&2
+        return 1
+      fi
+      cp -- "$starter_source/$relative" "$file"
+    done < <(find "$tmp/build" -type f -print0)
+  fi
   cp "$tmp/paradise-reference-runtime" "$tmp/build/paradise-runtime"
   if [[ $framework == vercel || $framework == openai-typescript ]]; then
-    docker build --build-arg "FRAMEWORK=$framework" -f "$tmp/build/vercel/Dockerfile" -t "$repo:fixture" "$tmp/build"
+    docker build --build-arg "FRAMEWORK=$framework" -f "$tmp/build/Dockerfile" -t "$repo:fixture" "$tmp/build"
     return
   fi
   local args=()

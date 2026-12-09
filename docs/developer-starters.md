@@ -1,0 +1,34 @@
+# Create and debug a starter
+
+Build `paradise` and the Linux runtime host from the same checkout. The CLI includes the application and dependency locks used by the Kubernetes conformance suite. Initialize a new directory. A second initialization of an existing directory returns an error and preserves local edits.
+
+```sh
+go build -o /tmp/paradise ./cmd/paradise
+/tmp/paradise init --framework crewai --name forecast ./forecast
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o ./forecast/paradise-runtime ./cmd/paradise-reference-runtime
+docker build --build-arg FRAMEWORK=crewai -t forecast:dev ./forecast
+```
+
+| Starter | Editable application | Local behavior |
+| --- | --- | --- |
+| `custom` | `main.go` | Standalone Go health and discovery endpoints. Run `go test ./...` in the project, then `go run .`. |
+| `crewai`, `llamaindex` | `<framework>/application.py` | Native offline workflows. Use Python 3.12 and the hashed requirements. |
+| `pydantic`, `openai-python` | `<framework>/application.py` | Native Python SDKs with an explicitly configured model gateway. |
+| `vercel`, `openai-typescript` | `<framework>/application.ts` | Native TypeScript SDKs. Install from the application directory with `npm ci --ignore-scripts`. |
+
+For Python code-first starters pass the Python base selected for these SDKs to Docker as an additional build argument.
+
+```sh
+--build-arg PYTHON_BASE=python:3.15-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc
+```
+
+To debug an offline Python application before packaging, run the following in a fresh virtual environment from the generated directory. Edit the workflow implementation, change the assertion to the expected output and rerun it.
+
+```sh
+python -m pip install --require-hashes -r crewai/requirements.txt
+(cd crewai && CREWAI_DISABLE_TELEMETRY=true OTEL_SDK_DISABLED=true python -c 'import asyncio, application; assert asyncio.run(application.run("forecast")) == "forecast"')
+```
+
+Run `./scripts/local up` and `./scripts/test-runtime-pod crewai` from the Paradise checkout for the generated starter's full cluster test. Choose the corresponding starter name for the other frameworks. The test packages the generated source, starts an authenticated host, checks discovery, invokes the workflow, reads events, cancels a run and replaces the Pod. Model-backed tests run a local deterministic provider behind the authenticated gateway. To repeat the cluster test using your edited application, run `./scripts/test-runtime-pod crewai ./forecast`. The shipped conformance examples return the input string. For debugging a modified container with a different application contract, use the same host arguments and private mounts as the runtime fixture. Set the listener to the declared container port and configure the issuer, audience and project policy. For reviewed deployment use the project's release workflow and a signed immutable image.
+
+After building and publishing an image, put its registry, repository and digest in `agent.json` and run `paradise validate agent.json`. To scaffold from an already published digest, pass `--image` at initialization. A fresh manifest with an empty image fails validation until a digest is supplied.

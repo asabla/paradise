@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+starter_source=''
+if [[ $# -gt 2 ]]; then echo "usage: test-runtime-pod [FRAMEWORK [STARTER_DIRECTORY]]" >&2; exit 2; fi
+if [[ -n ${2:-} ]]; then starter_source=$(cd "$2" && pwd); fi
 cd "$(dirname "$0")/.."
 ./scripts/local status >/dev/null
 export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
