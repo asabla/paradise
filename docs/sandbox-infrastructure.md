@@ -32,3 +32,12 @@ Tenants need a separately authorized lifecycle service and a provisioned
 sandbox workspace before using the gateway.
 
 [OpenShell release](https://github.com/ai-openshell/openshell/releases/tag/v0.1.12)
+
+The lifecycle suite adds a temporary sandbox workspace in a restricted
+namespace. The workspace chart grants the gateway its namespaced role. The
+test overlays a one-hour operator certificate on the disposable gateway and
+uses a private CLI config directory. It submits a pinned image that sleeps,
+reads the live Sandbox, stops it and verifies that deletion leaves the
+operator-owned workspace namespace intact. The workload receives no projected
+Kubernetes token. The trusted supervisor can contact the gateway and cluster
+DNS. The test removes its private credentials on exit.
