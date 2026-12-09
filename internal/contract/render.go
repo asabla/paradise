@@ -45,29 +45,13 @@ func render(m Manifest, namespace, uid string) (List, error) {
 		labels["agents.paradise.dev/uid"] = uid
 	}
 	meta := Object{"name": name, "namespace": namespace, "labels": labels}
-	resources := Object{"cpu": fmt.Sprintf("%dm", s.Resources.CPUMillicores), "memory": fmt.Sprintf("%dMi", s.Resources.MemoryMiB)}
+	container := workloadContainer(s)
+	container["ports"] = []Object{{"name": "http", "containerPort": s.Port}}
+	container["env"] = []Object{{"name": "PORT", "value": strconv.Itoa(s.Port)}}
 	probe := Object{"httpGet": Object{"path": "/healthz", "port": "http"}, "periodSeconds": 10}
-	container := Object{
-		"name": "runtime", "image": s.Image,
-		"ports":     []Object{{"name": "http", "containerPort": s.Port}},
-		"env":       []Object{{"name": "PORT", "value": strconv.Itoa(s.Port)}},
-		"resources": Object{"requests": resources, "limits": resources},
-		"securityContext": Object{
-			"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,
-			"capabilities": Object{"drop": []string{"ALL"}},
-		},
-		"readinessProbe": probe, "livenessProbe": probe,
-		"volumeMounts": []Object{{"name": "tmp", "mountPath": "/tmp"}},
-	}
-	pod := Object{
-		"automountServiceAccountToken": false, "serviceAccountName": name,
-		"securityContext": Object{
-			"runAsNonRoot": true, "runAsUser": 10001, "runAsGroup": 10001,
-			"seccompProfile": Object{"type": "RuntimeDefault"},
-		},
-		"containers": []Object{container},
-		"volumes":    []Object{{"name": "tmp", "emptyDir": Object{"sizeLimit": "128Mi"}}},
-	}
+	container["readinessProbe"] = probe
+	container["livenessProbe"] = probe
+	pod := workloadPod(name, container)
 	return List{APIVersion: "v1", Kind: "List", Items: []Object{
 		{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta, "automountServiceAccountToken": false},
 		{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": meta,
@@ -80,4 +64,29 @@ func render(m Manifest, namespace, uid string) (List, error) {
 			"spec": Object{"type": "ClusterIP", "selector": labels,
 				"ports": []Object{{"name": "http", "port": s.Port, "targetPort": "http"}}}},
 	}}, nil
+}
+
+func workloadContainer(s Spec) Object {
+	resources := Object{"cpu": fmt.Sprintf("%dm", s.Resources.CPUMillicores), "memory": fmt.Sprintf("%dMi", s.Resources.MemoryMiB)}
+	return Object{
+		"name": "runtime", "image": s.Image,
+		"resources": Object{"requests": resources, "limits": resources},
+		"securityContext": Object{
+			"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,
+			"capabilities": Object{"drop": []string{"ALL"}},
+		},
+		"volumeMounts": []Object{{"name": "tmp", "mountPath": "/tmp"}},
+	}
+}
+
+func workloadPod(account string, container Object) Object {
+	return Object{
+		"automountServiceAccountToken": false, "serviceAccountName": account,
+		"securityContext": Object{
+			"runAsNonRoot": true, "runAsUser": 10001, "runAsGroup": 10001,
+			"seccompProfile": Object{"type": "RuntimeDefault"},
+		},
+		"containers": []Object{container},
+		"volumes":    []Object{{"name": "tmp", "emptyDir": Object{"sizeLimit": "128Mi"}}},
+	}
 }

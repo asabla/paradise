@@ -6,6 +6,9 @@ on:
       - '.github/actions/local-tools/**'
       - '.go-version'
       - 'cmd/paradise/**'
+      - 'config/job/**'
+      - 'integration/jobs/**'
+      - 'scripts/test-jobs'
       - 'api/**'
       - 'quality/runtime-discovery/**'
       - 'config/crd/**'
@@ -69,6 +72,8 @@ jobs:
             --data-urlencode username=developer --data-urlencode password@.paradise-local/password \
             http://127.0.0.1:19080/realms/paradise-local/protocol/openid-connect/token |
             jq -e '.access_token | type == "string" and length > 0'
+      - name: Verify Job completion, deadlines and cancellation
+        run: ./scripts/test-jobs
       - name: Validate the Agent API against Kubernetes
         run: ./scripts/test-agent-api
       - name: Verify the API with a real development identity

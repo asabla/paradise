@@ -6,6 +6,8 @@ and RoleBinding from `config/controller/rbac.yaml`. The Role permits observing
 Agents, updating their status, and creating and patching their four dependents.
 Kubernetes garbage collection removes those dependents after the parent is deleted.
 
+For one-shot batch workloads, see [Job scheduling](job-scheduling.md).
+
 Build the binary for the target Linux architecture with
 `CGO_ENABLED=0 GOOS=linux go build -trimpath -o build/paradise-controller ./cmd/paradise-controller`.
 Build the image with `docker build -f config/controller/Dockerfile build`, push it to
