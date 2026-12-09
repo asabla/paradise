@@ -57,7 +57,7 @@ for source in runtime sandbox; do issue_cert "$source" clientAuth "URI:spiffe://
 issue_cert foreign clientAuth URI:spiffe://paradise.test/projects/beta/telemetry/runtime
 go build -o "$tmp/ingress" ./cmd/paradise-trace-ingress
 go build -o "$tmp/runtime" ./cmd/paradise-reference-runtime
-"$tmp/runtime" --issuer "$issuer" --audience paradise-traces --project-policy "$tmp/projects.json" --listen 127.0.0.1:19350 --runs-per-project 16 --events-per-run 16 >/dev/null 2>&1 &
+"$tmp/runtime" --issuer "$issuer" --audience paradise-traces --project-policy "$tmp/projects.json" --listen 127.0.0.1:19350 --fixture-approvals --runs-per-project 16 --events-per-run 16 >/dev/null 2>&1 &
 runtime_pid=$!
 curl -fsS --retry 6 --retry-all-errors --retry-delay 1 http://127.0.0.1:19350/readyz >/dev/null
 runtime_url=http://127.0.0.1:19350/runtime/v1/projects/alpha/runs
