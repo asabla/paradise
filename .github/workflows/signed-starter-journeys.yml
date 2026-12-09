@@ -1,0 +1,19 @@
+name: Signed starter journeys
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/signed-starter-journeys.yml'
+      - 'integration/journey/**'
+      - 'cmd/paradise/build.go'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  journey:
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [crewai, llamaindex, pydantic]
+    uses: ./.github/workflows/artifact-trust.yml
+    with:
+      framework: ${{ matrix.framework }}

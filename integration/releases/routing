@@ -24,7 +24,9 @@ go build -o "$tmp/worker" ./cmd/paradise-release-worker
 go build -o "$tmp/controller" ./cmd/paradise-controller
 kubectl apply -f config/crd
 kubectl wait --for=condition=Established --timeout=60s crd/agents.agents.paradise.dev crd/agentreleases.agents.paradise.dev
-"$tmp/controller" --namespace "$ns" > "$tmp/route-controller.log" 2>&1 & controller=$!
+controller_args=()
+if [[ -n ${PARADISE_SIGNED_JOURNEY:-} ]]; then controller_args+=(--enable-credential-grants); fi
+"$tmp/controller" "${controller_args[@]}" --namespace "$ns" > "$tmp/route-controller.log" 2>&1 & controller=$!
 printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$tmp/route-env"
 pg=$(docker run -d --env-file "$tmp/route-env" -p 127.0.0.1::5432 postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241)
 sql() { local role=$1 db=$2; shift 2; docker exec -i "$pg" psql -X -Atq -v ON_ERROR_STOP=1 -U "$role" -d "$db" "$@"; }

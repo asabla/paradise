@@ -1,0 +1,93 @@
+# Invoked by the signed project API fixture with the administrator's setup
+# and the developer's CLI context already initialized.
+journey() (
+  set -euo pipefail
+  framework=$PARADISE_SIGNED_JOURNEY
+  case "$framework" in crewai|llamaindex|pydantic) ;; *) exit 2 ;; esac
+  agent="journey-$framework" starter="$tmp/journey-app" cli="$tmp/submit-cli"
+  repo=${image1%@*}
+  identity_forward='' runtime_forward=''
+  trap 'if [[ -n $runtime_forward ]]; then kill "$runtime_forward" 2>/dev/null || true; fi; if [[ -n $identity_forward ]]; then kill "$identity_forward" 2>/dev/null || true; fi' EXIT
+  source integration/journey/identity
+  source integration/journey/signed-build
+  "$cli" init --framework "$framework" --name "$agent" "$starter"
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$starter/paradise-runtime" ./cmd/paradise-reference-runtime
+  cp "$tmp/journey.crt" "$starter/public-issuer.crt"
+  cat >> "$starter/Dockerfile" <<DOCKER
+COPY public-issuer.crt /app/issuer.crt
+ENV SSL_CERT_FILE=/app/issuer.crt
+CMD ["--issuer","$runtime_issuer","--audience","paradise-runtime","--project-policy","/run/paradise/credential/value","--listen","0.0.0.0:8081","--runs-per-project","8","--events-per-run","32"]
+DOCKER
+  if [[ $framework == pydantic ]]; then
+    # An explicit development-only native model. The gateway-backed template
+    # has a separate conformance run against the actual inference gateway.
+    cat > "$starter/pydantic/application.py" <<'PY'
+from pydantic_ai import Agent
+from pydantic_ai.messages import ModelResponse, TextPart, UserPromptPart
+from pydantic_ai.models.function import FunctionModel
+
+def respond(messages, info):
+    value = next(p.content for message in messages for p in message.parts if isinstance(p, UserPromptPart))
+    return ModelResponse(parts=[TextPart(value)])
+
+agent = Agent(FunctionModel(respond))
+async def run(value):
+    return (await agent.run(value)).output
+PY
+  fi
+  local config="$tmp/journey-context" uid='' first='' version='' image=''
+  jq --arg n "$agent" '.contexts.local.runtimes.alpha={($n):{url:"http://127.0.0.1:13919",tokenFile:"journey-runtime.token"}}' "$tmp/submit-context" > "$config"
+  for revision in first second; do
+    if [[ $revision == second ]]; then
+      # Change the application behavior and exercise a real developer edit.
+      sed -i 's/^async def run(/async def original_run(/' "$starter/$framework/application.py"
+      cat >> "$starter/$framework/application.py" <<'PY'
+
+async def run(value: str) -> str:
+    return "updated " + await original_run(value)
+PY
+    fi
+    signed_build "$revision"
+    jq --arg image "$image" '.spec.image=$image' "$starter/agent.json" > "$tmp/journey-manifest"
+    "$cli" validate "$tmp/journey-manifest" >/dev/null
+    # Refresh the short-lived source API credential after dependency builds.
+    curl -fsS --data 'client_id=paradise-local-cli&grant_type=password&username=developer' --data-urlencode "password@$tmp/submit-password" \
+      "$issuer/protocol/openid-connect/token" | jq -erj .access_token > "$tmp/submit.token"
+    jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/submit.token" > "$tmp/submit-token.curl"
+    local guards=()
+    if [[ -n $uid ]]; then
+      version=$("${k[@]}" get agent "$agent" -o jsonpath='{.metadata.resourceVersion}')
+      guards=(--uid "$uid" --resource-version "$version")
+    fi
+    "$cli" deploy --config "$config" --dry-run "${guards[@]}" "$tmp/journey-manifest" | jq -e '.code=="validated"' >/dev/null
+    "$cli" deploy --config "$config" "${guards[@]}" "$tmp/journey-manifest" > "$tmp/journey-submitted"
+    if [[ -n $uid ]]; then test "$uid" = "$(jq -er .uid "$tmp/journey-submitted")"; test "$first" != "$image"; fi
+    uid=$(jq -er .uid "$tmp/journey-submitted")
+    first=$image
+    jq -n --arg ns "$ns" --arg n "$agent" --arg uid "$uid" --arg image "$image" --arg dest "$id_namespace" \
+      '{namespace:$ns,agent:$n,uid:$uid,image:$image,secret:"journey-policy",key:"projects.json",destination:{namespace:$dest,app:"journey-identity",port:8443}}' > "$tmp/journey-grant"
+    "$cli" render-credential-grant "$tmp/journey-grant" | "${k[@]}" apply -f -
+    "${k[@]}" annotate agent "$agent" "fixture.journey=$revision" --overwrite >/dev/null
+    "${k[@]}" wait --for="jsonpath={.spec.template.spec.containers[0].image}=$image" "deploy/$agent" --timeout=2m
+    "${k[@]}" rollout status "deploy/$agent" --timeout=4m
+    "${k[@]}" wait --for=condition=Ready "agent/$agent" --timeout=2m
+    "$cli" status --config "$config" "$agent" > "$tmp/journey-status"
+    "${k[@]}" port-forward "deploy/$agent" 13919:8081 > "$tmp/journey-forward" 2>&1 &
+    runtime_forward=$!
+    curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:13919/readyz >/dev/null
+    curl --cacert "$tmp/journey.crt" -fsS --data 'client_id=paradise-local-cli&grant_type=password&username=developer' --data-urlencode "password@$tmp/submit-password" \
+      https://127.0.0.1:13918/realms/paradise-local/protocol/openid-connect/token | jq -erj .access_token > "$tmp/journey-runtime.token"
+    echo '{"value":"office hours"}' > "$tmp/journey-input"
+    local run expected='office hours'
+    run=$("$cli" invoke --config "$config" --input "$tmp/journey-input" "$agent" | jq -er .id)
+    if [[ $revision == second ]]; then expected="updated $expected"; fi
+    for ((i=0;i<90;i++)); do
+      "$cli" run --config "$config" "$agent" "$run" > "$tmp/journey-turn"
+      if jq -e '.state=="completed" or .state=="failed"' "$tmp/journey-turn" >/dev/null; then break; fi
+      sleep 1
+    done
+    jq -e --arg v "$expected" '.state=="completed" and .result.value==$v' "$tmp/journey-turn" >/dev/null
+    kill "$runtime_forward"; wait "$runtime_forward" || true; runtime_forward=''
+  done
+)
+journey
