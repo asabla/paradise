@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+ns=$1 tmp=$2
+k=(kubectl -n "$ns")
+registry="paradise-$(cut -c1-8 .paradise-local/id)-registry"
+port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).HostPort}}' "$registry")
+repo="127.0.0.1:$port/reference-runtime"
+docker build -t "$repo:eve" examples/framework-workers/eve
+docker push "$repo:eve" >/dev/null
+digest=$(docker inspect "$repo:eve"|jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
+issuer=http://127.0.0.1:8080/realms/paradise-local
+openssl rand -hex 24|tr -d '\n' > "$tmp/eve-pw"
+jq --rawfile pw "$tmp/eve-pw" '.users[0].credentials[0].value=$pw | .clients[0].protocolMappers[0].config["included.custom.audience"]="paradise-runtime"' dev/realm.json > "$tmp/realm"
+subject=$(jq -er .users[0].id "$tmp/realm")
+jq -n --arg s "$subject" --arg i "$issuer" --arg n "$ns" '{projects:{alpha:{namespace:$n,assignments:[{subject:$s,issuer:$i,role:"developer"}]}}}' > "$tmp/policy"
+"${k[@]}" create secret generic runtime-realm --from-file=realm.json="$tmp/realm"
+"${k[@]}" create configmap runtime-policy --from-file=projects.json="$tmp/policy"
+"${k[@]}" create --dry-run=client -f integration/runtime/pod.yaml -o json > "$tmp/pod"
+source integration/runtime/model-pod
+configure_model
+"${k[@]}" patch configmap paradise-model-budget --type=merge -p '{"data":{"model":"smollm2-local"}}'
+./integration/sandbox/postgres-tls "$ns" "$tmp" eve
+./integration/sandbox/start-postgres "$ns" "$tmp"
+pw=$(openssl rand -hex 24)
+printf "CREATE ROLE eve_workflow LOGIN PASSWORD '%s';\nCREATE DATABASE eve_world OWNER eve_workflow;\n" "$pw"|"${k[@]}" exec -i postgres-fixture-0 -- psql -Xq -v ON_ERROR_STOP=1 -U postgres
+printf 'postgres://eve_workflow:%s@postgres-fixture:5432/eve_world?sslmode=verify-full&sslrootcert=/db-ca/ca.crt' "$pw" > "$tmp/eve-db"
+unset pw
+"${k[@]}" create secret generic eve-world --from-file=dsn="$tmp/eve-db"
+modelHost="local-model.$ns.svc"
+modelIP=$("${k[@]}" get svc local-model -o jsonpath='{.spec.clusterIP}')
+dbIP=$("${k[@]}" get pod postgres-fixture-0 -o jsonpath='{.status.podIP}')
+jq --arg image "$registry:5000/reference-runtime@$digest" --arg mh "$modelHost" --arg mi "$modelIP" --arg db "$dbIP" --arg issuer "$issuer" '
+ .metadata.labels={"app.kubernetes.io/name":"paradise-model-gateway"} |
+ .spec.securityContext.fsGroup=10001 |
+ .spec.hostAliases=[{ip:$db,hostnames:["postgres-fixture"]},{ip:$mi,hostnames:[$mh]}] |
+ .spec.volumes=([.spec.volumes[]|select(.name!="synthetic")]+[{name:"world",secret:{secretName:"eve-world"}},{name:"db-ca",configMap:{name:"database-ca"}},{name:"eve-tmp",emptyDir:{sizeLimit:"128Mi"}}]) |
+ .spec.containers=[.spec.containers[]|select(.name!="synthetic")] |
+ .spec.containers[1].args|=map(if .=="fixture" then "smollm2-local" elif .=="http://127.0.0.1:18083" then ("http://"+$mh+":8000") else . end) |
+ .spec.containers[0]|=(.image=$image|del(.args)|.readinessProbe.httpGet.path="/eve/v1/health"|
+ .env=([.env[]|if .name=="PARADISE_MODEL" then .value="smollm2-local" else . end]+[
+ {name:"PARADISE_ISSUER",value:$issuer},{name:"PARADISE_AUDIENCE",value:"paradise-runtime"},{name:"WORKFLOW_POSTGRES_DEPLOYMENT_ID",value:"fixture-v1"},
+ {name:"PARADISE_EVE_DATABASE_FILE",value:"/world/dsn"},{name:"PARADISE_MODEL_CONTEXT_TOKENS",value:"2048"}])|
+ .volumeMounts=([.volumeMounts[]|select(.name!="policy")]+[{name:"world",mountPath:"/world",readOnly:true},{name:"db-ca",mountPath:"/db-ca",readOnly:true},{name:"eve-tmp",mountPath:"/tmp"}])) |
+ .spec.initContainers += [(.spec.containers[0]|.name="bootstrap"|del(.readinessProbe)|.args=["bootstrap"])]
+' "$tmp/pod" > "$tmp/eve-pod"
+"${k[@]}" create -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: project-services}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: paradise-model-gateway}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: paradise-local-model}}}]
+      ports: [{port: 8000, protocol: TCP}]
+    - to: [{podSelector: {matchLabels: {app: postgres-fixture}}}]
+      ports: [{port: 5432, protocol: TCP}]
+YAML
+forward=''
+cleanup(){
+  status=$?
+  if [[ -n $forward ]]; then kill "$forward" 2>/dev/null || true; fi
+  if ((status));then "${k[@]}" describe pod runtime | tail -50; "${k[@]}" logs runtime -c runtime --tail=35 || true; fi
+  exit "$status"
+}
+trap cleanup EXIT
+start(){
+ "${k[@]}" create -f "$tmp/eve-pod"
+ "${k[@]}" wait --for=condition=Ready pod/runtime --timeout=4m
+ "${k[@]}" port-forward pod/runtime 19401:8081 19400:8080 > "$tmp/eve-forward" 2>&1 & forward=$!
+ curl -fsS --retry 8 --retry-connrefused http://127.0.0.1:19401/eve/v1/health | jq -e '.ok==true'
+ curl -fsS --data-urlencode client_id=paradise-local-cli --data-urlencode grant_type=password --data-urlencode username=developer --data-urlencode password@"$tmp/eve-pw" \
+  http://127.0.0.1:19400/realms/paradise-local/protocol/openid-connect/token|jq -erj .access_token > "$tmp/bob.token"
+ project_model_token
+ jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/bob.token" > "$tmp/eve-auth"
+}
+start
+api=http://127.0.0.1:19401/eve/v1/session
+test "$(curl -sS -o /dev/null -w '%{http_code}' --json '{"message":"Hello"}' "$api")" = 401
+session=$(curl -fsS --config "$tmp/eve-auth" --json '{"message":"Name one color."}' "$api" |jq -er .sessionId)
+node integration/eve/read-turn.mjs "$api/$session/stream" "$tmp/bob.token" 1
+first=$("${k[@]}" get pod runtime -o jsonpath='{.metadata.uid}')
+kill "$forward";wait "$forward" || true;forward=''
+"${k[@]}" delete pod runtime --wait --timeout=2m
+start
+test "$("${k[@]}" get pod runtime -o jsonpath='{.metadata.uid}')" != "$first"
+curl -fsS --config "$tmp/eve-auth" --json '{"message":"Name one more."}' "$api/$session" >/dev/null
+node integration/eve/read-turn.mjs "$api/$session/stream" "$tmp/bob.token" 2
+curl -fsS --config "$tmp/eve-auth" -X POST "$api/$session/end" >/dev/null
+test "$("${k[@]}" get configmap paradise-model-budget -o jsonpath='{.data.reserved}')" -gt 0

@@ -5,6 +5,7 @@
   "dependencies": {
     "@ai-sdk/openai-compatible": "3.0.103",
     "@workflow/world-postgres": "5.6.1",
-    "eve": "1.10.0"
+    "eve": "1.10.0",
+    "zod": "4.6.7"
   }
 }

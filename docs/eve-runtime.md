@@ -1,0 +1,13 @@
+# Self-hosted Eve
+
+Build the project in `examples/framework-workers/eve` with its Dockerfile. The build installs Eve 1.10.0 and Workflow Postgres 5.6.1 from the npm lock, then runs the native Eve build with network access disabled. Model selection sets an explicit context window. Neither build nor runtime needs a Vercel model account.
+
+Use a distinct PostgreSQL database and login for this project. Mount the connection string at `PARADISE_EVE_DATABASE_FILE` and use verified TLS for a remote server. Set `WORKFLOW_POSTGRES_DEPLOYMENT_ID` to an immutable ID for this exact build. Run the image with the argument `bootstrap` to apply the Workflow migrations before starting the server. Supply `PARADISE_ISSUER`, `PARADISE_AUDIENCE`, `PARADISE_MODEL_GATEWAY`, `PARADISE_MODEL`, `PARADISE_MODEL_CONTEXT_TOKENS` and the projected `PARADISE_MODEL_TOKEN_FILE`. Give Eve its own filesystem and database mounts. Keep Kubernetes credentials and the OpenShell gateway profile outside the application container.
+
+The server listens on 8081. Route `/eve/` and the native Workflow callback paths to the correct deployment. The Eve channel verifies OIDC identity, checks the caller's live Paradise project run grant at the configured gateway and applies native session membership. The application uses a separate project-scoped model token. Restrict egress to the required identity, project services and database.
+
+POST a plain-text message to `/eve/v1/session`, then read NDJSON records from `/eve/v1/session/{id}/stream`. Native session history and work queues live in PostgreSQL. The gateway supports bounded text completions. Eve delivers the resulting reply through its native stream after the backend finishes. This application can express one model-selected tool request, `document_digest`, using the exact marker `DOCUMENT_DIGEST`. Eve obtains human approval before the fixed [OpenShell document operation](eve-openshell.md). Unsupported multimodal and tool operations fail.
+
+Run a single schedule leader with `PARADISE_EVE_SCHEDULER=true`. Other replicas and old deployment workers use the default schedule-disabled mode. During upgrade, keep the old worker on its original deployment ID and database until its pending and running workflows drain. Only the new build accepts new sessions. Keep PostgreSQL's queue namespace stable across these builds. [Upstream deployment routing](https://github.com/vercel/eve/blob/main/packages/eve/docs/guides/deployment/postgres-multi-deployment.md)
+
+The cluster conformance command is `./scripts/test-local-inference --eve`. It uses the project gateway, a CPU vLLM instance, Keycloak, the native Eve image and PostgreSQL. The isolated [OpenShell suite](eve-openshell.md) exercises the provider against an actual workspace.
