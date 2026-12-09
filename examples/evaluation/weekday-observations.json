@@ -1,0 +1,8 @@
+{
+  "apiVersion": "evaluations.paradise.dev/v1",
+  "bundleDigest": "sha256:3e292b7ed6a91d11a72bfed600addbf68774db243853bdd2842c2c3f8c7d5e55",
+  "cases": [
+    {"case": "monday", "output": "Monday"},
+    {"case": "friday", "output": "Thursday"}
+  ]
+}
