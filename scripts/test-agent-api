@@ -46,3 +46,44 @@ reject '.metadata.name="invalid-resource" | .spec.resources.memoryMiB=8193' 'spe
 reject '.metadata.name="invalid-framework" | .spec.framework="unknown"' 'spec.framework'
 reject '.metadata.name="invalid-field" | .spec.extra=true' 'spec.extra'
 reject '.metadata.name="bad.name"' 'lowercase DNS label'
+
+# One more Agent fits beside the existing fixture. Independent submissions to
+# the API server race for that slot under a native namespace ResourceQuota.
+resource=count/agents.agents.paradise.dev
+"${k[@]}" create quota paradise-agents --hard="$resource=2"
+for ((i=0;i<60;i++)); do
+  if "${k[@]}" get quota paradise-agents -o json |
+     jq -e --arg key "$resource" '.status.hard[$key]=="2" and .status.used[$key]=="1"' >/dev/null; then break; fi
+  sleep 1
+done
+"${k[@]}" get quota paradise-agents -o json |
+  jq -e --arg key "$resource" '.status.used[$key]=="1"' >/dev/null
+names=(slot-a slot-b)
+pids=()
+for name in "${names[@]}"; do
+  jq --arg name "$name" '.metadata.name=$name' "$fixture" > "$tmp/$name.json"
+  "${k[@]}" create -f "$tmp/$name.json" > "$tmp/$name.result" 2>&1 &
+  pids+=("$!")
+done
+accepted=()
+denied=()
+for i in "${!names[@]}"; do
+  name=${names[$i]}
+  if wait "${pids[$i]}"; then
+    accepted+=("$name")
+  else
+    grep -F 'exceeded quota: paradise-agents' "$tmp/$name.result" >/dev/null || { cat "$tmp/$name.result" >&2; exit 1; }
+    denied+=("$name")
+  fi
+done
+[[ ${#accepted[@]} == 1 && ${#denied[@]} == 1 ]]
+"${k[@]}" get agents -o json |
+  jq -e --arg winner "${accepted[0]}" '([.items[].metadata.name] | sort) == (["document-assistant",$winner] | sort)' >/dev/null
+"${k[@]}" delete "agent/${accepted[0]}" --timeout=60s
+# Releasing a quota slot is asynchronous. Retry only the expected quota denial.
+for ((i=0;i<60;i++)); do
+  if "${k[@]}" create -f "$tmp/${denied[0]}.json" > "$tmp/retry" 2>&1; then break; fi
+  grep -F 'exceeded quota: paradise-agents' "$tmp/retry" >/dev/null || { cat "$tmp/retry" >&2; exit 1; }
+  sleep 1
+done
+"${k[@]}" get "agent/${denied[0]}" >/dev/null
