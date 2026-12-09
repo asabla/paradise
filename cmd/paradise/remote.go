@@ -21,7 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-var logCursor = regexp.MustCompile("^[0-9a-f]{16}$")
+var traceCursor = regexp.MustCompile("^[0-9a-f]{16}$")
 
 func remote(args []string, out io.Writer) error {
 	cmd := args[0]
@@ -41,7 +41,7 @@ func remote(args []string, out io.Writer) error {
 		f.StringVar(&version, "resource-version", "", "observed resource version for update")
 	case "rollback":
 		f.StringVar(&rollbackFile, "apply", "", "reviewed rollback request JSON")
-	case "logs":
+	case "trace":
 		f.StringVar(&cursor, "after", "", "last observed span ID")
 	case "agents":
 		f.IntVar(&limit, "limit", 0, "page size")
@@ -95,9 +95,9 @@ func remote(args []string, out io.Writer) error {
 		defer res.Body.Close()
 		return devclient.JSON(out, res)
 	}
-	if cmd == "logs" {
-		if len(params) != 1 || !validID(params[0]) || (cursor != "" && !logCursor.MatchString(cursor)) {
-			return errors.New("usage: paradise logs [--after SPAN_ID] RUN_UUID")
+	if cmd == "trace" {
+		if len(params) != 1 || !validID(params[0]) || (cursor != "" && !traceCursor.MatchString(cursor)) {
+			return errors.New("usage: paradise trace [--after SPAN_ID] RUN_UUID")
 		}
 		endpoint = c.Inspection[*project]
 		if endpoint.URL == "" {
