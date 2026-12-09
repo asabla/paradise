@@ -1,0 +1,11 @@
+[
+  {"case":"health-only runtime","valid":true,"document":{"protocolVersion":"paradise.runtime/v1","profiles":[]}},
+  {"case":"service with optional additive metadata","valid":true,"document":{"protocolVersion":"paradise.runtime/v1","implementation":"example","profiles":[{"name":"service","streaming":true,"persistence":"none"}]}},
+  {"case":"job with cancellation","valid":true,"document":{"protocolVersion":"paradise.runtime/v1","profiles":[{"name":"job","cancellation":true,"persistence":"process"}]}},
+  {"case":"session declaring checkpoints and recovery","valid":true,"document":{"protocolVersion":"paradise.runtime/v1","profiles":[{"name":"session","approvals":true,"persistence":"checkpoint","restartRecovery":true}]}},
+  {"case":"unknown major version","valid":false,"document":{"protocolVersion":"paradise.runtime/v2","profiles":[]}},
+  {"case":"missing profiles","valid":false,"document":{"protocolVersion":"paradise.runtime/v1"}},
+  {"case":"ambiguous duplicate profiles","valid":false,"document":{"protocolVersion":"paradise.runtime/v1","profiles":[{"name":"service","persistence":"none"},{"name":"service","persistence":"checkpoint"}]}},
+  {"case":"process state claiming restart recovery","valid":false,"document":{"protocolVersion":"paradise.runtime/v1","profiles":[{"name":"session","persistence":"process","restartRecovery":true}]}},
+  {"case":"missing persistence","valid":false,"document":{"protocolVersion":"paradise.runtime/v1","profiles":[{"name":"job"}]}}
+]
