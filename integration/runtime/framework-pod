@@ -1,7 +1,7 @@
 # Build an ordinary single-image workload using the same Go host as the custom reference.
 build_framework(){
   local framework=$1
-  case "$framework" in langgraph|deep-agents|crewai|llamaindex|pydantic|vercel|openai-python|openai-typescript) ;; *) return 2 ;; esac
+  case "$framework" in langgraph|deep-agents|crewai|llamaindex|pydantic|vercel|openai-python|openai-typescript|google-adk|microsoft-python) ;; *) return 2 ;; esac
   go run ./cmd/paradise init --framework "$framework" --name conformance "$tmp/build"
   if [[ -n ${starter_source:-} ]]; then
     # Copy only the starter build inputs, excluding credentials, caches and VCS files.
@@ -21,7 +21,7 @@ build_framework(){
     return
   fi
   local args=()
-  if [[ $framework == langgraph || $framework == deep-agents ]]; then
+  if [[ $framework == langgraph || $framework == deep-agents || $framework == google-adk || $framework == microsoft-python ]]; then
     args+=(--build-arg PYTHON_BASE=python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e)
   elif [[ $framework == pydantic || $framework == openai-python ]]; then
     args+=(--build-arg PYTHON_BASE=python:3.15-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc)
