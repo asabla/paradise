@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+tmp=$1 alpha=$2 beta=$3
+api=http://127.0.0.1:13222/v1/projects
+create_record(){
+  local ns=$1 name=$2 proof=$3 source=${4:-shared}
+  kubectl -n "$ns" get "agent/$source" -o json |
+    jq --arg name "$name" --arg proof "$proof" '{
+      apiVersion:"agents.paradise.dev/v1alpha1",kind:"AgentRelease",metadata:{name:$name,namespace:.metadata.namespace},
+      spec:{agent:.metadata.name,agentUID:.metadata.uid,agentGeneration:.metadata.generation,workload:.spec,
+        provenanceDigest:$proof,protocolVersion:"paradise.runtime/v1"}}' |
+    kubectl create -f -
+}
+a="sha256:$(printf 'alpha release' | sha256sum | cut -d' ' -f1)"
+b="sha256:$(printf 'beta release' | sha256sum | cut -d' ' -f1)"
+create_record "$alpha" first "$a"
+create_record "$alpha" last "$a"
+create_record "$beta" first "$b"
+url="$api/alpha/agents/shared/releases"
+get(){ curl -fsS --config "$tmp/alice.curl" --get "$@"; }
+get --data-urlencode limit=1 "$url" > "$tmp/releases-page"
+uid=$(kubectl -n "$alpha" get agentrelease/first -o jsonpath='{.metadata.uid}')
+jq -e --arg uid "$uid" --arg a "$a" '.items|length==1 and .[0].uid==$uid and .[0].provenanceDigest==$a' "$tmp/releases-page" >/dev/null
+cursor=$(jq -er .next "$tmp/releases-page")
+create_record "$alpha" inserted "$a"
+get --data-urlencode limit=1 --data-urlencode "cursor=$cursor" "$url" |
+  jq -e '(.items|map(.name))==["last"] and (has("next")|not)' >/dev/null
+get "$url" | jq -e '(.items|map(.name))==["first","inserted","last"]' >/dev/null
+get "$api/beta/agents/shared/releases" | jq -e --arg b "$b" '(.items|length)==1 and .items[0].provenanceDigest==$b' >/dev/null
+jq -Rr '"header = \"Authorization: Bearer "+.+ "\""' < "$tmp/bob.token" > "$tmp/release-bob.curl"
+test "$(curl -sS --config "$tmp/release-bob.curl" -o "$tmp/release-denial" -w '%{http_code}' "$api/beta/agents/shared/releases")" = 403
+# A same-name Agent replacement must have an empty history and reject the
+# previous UID's continuation. Use a disposable Agent independent of other tests.
+kubectl -n "$alpha" get agent/shared -o json | jq 'del(.metadata,.status)|.metadata={name:"replacement"}' > "$tmp/release-agent"
+kubectl -n "$alpha" create -f "$tmp/release-agent"
+create_record "$alpha" previous-a "$a" replacement
+create_record "$alpha" previous-b "$a" replacement
+prior_url="$api/alpha/agents/replacement/releases"
+prior_cursor=$(get --data-urlencode limit=1 "$prior_url" | jq -er .next)
+kubectl -n "$alpha" delete agent/replacement --timeout=60s
+kubectl -n "$alpha" create -f "$tmp/release-agent"
+test "$(curl -sS --config "$tmp/alice.curl" --get --data-urlencode "cursor=$prior_cursor" -o /dev/null -w '%{http_code}' "$api/alpha/agents/replacement/releases")" = 400
+get "$api/alpha/agents/replacement/releases" | jq -e '.items==[]' >/dev/null
+kubectl -n "$alpha" delete agent/replacement --timeout=60s

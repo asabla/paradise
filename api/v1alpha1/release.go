@@ -10,6 +10,7 @@ import (
 // Use the release object's UID for bindings that must survive a name being reused.
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced
+// +kubebuilder:selectablefield:JSONPath=".spec.agentUID"
 type AgentRelease struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
