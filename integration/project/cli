@@ -1,0 +1,28 @@
+# Exercise the client with the same Keycloak identities as the project and runtime fixtures.
+set -euo pipefail
+go build -o "$dir/paradise" ./cmd/paradise
+for user in alice bob worker; do
+  jq -n --arg file "$user.token" '{currentContext:"local",contexts:{local:{project:"alpha",
+     api:{url:"http://127.0.0.1:13222",tokenFile:$file},
+     runtimes:{alpha:{fixture:{url:"http://127.0.0.1:13223",tokenFile:$file}}}}}}' >"$dir/$user.context"
+done
+cli(){ PARADISE_CONFIG="$dir/$1.context" "$dir/paradise" "${@:2}"; }
+cli alice agents --limit 1 | jq -e '(.items|length)==1 and (.next|length)>0' >/dev/null
+cli alice status shared | jq -e '.preconditions.uid|length>0' >/dev/null
+deny_cli(){
+ local expected=$1 code=$2 status=0
+ shift 2
+ "$@" >"$dir/cli-out" 2>"$dir/cli-error" || status=$?
+ test "$status" = "$expected"
+ jq -e --arg code "$code" '.code==$code' "$dir/cli-error" >/dev/null
+ test ! -s "$dir/cli-out"
+}
+deny_cli 3 forbidden cli worker status --project beta shared
+deny_cli 4 not_found cli alice status absent
+deny_cli 2 invalid_arguments cli bob invoke --input "$dir/missing" fixture
+jq -n '{value:"cli run",requireApproval:true}' > "$dir/cli-input"
+run=$(cli bob invoke --input "$dir/cli-input" --profile job fixture | jq -er .id)
+cli bob run fixture "$run" | jq -e --arg run "$run" '.id==$run' >/dev/null
+cli worker cancel fixture "$run" >/dev/null
+cli bob events fixture "$run" | jq -se '.[0].type=="started" and .[-1].type=="cancelled"' >/dev/null
+deny_cli 4 not_found cli worker run fixture 224e2af6-17a0-4c28-a7d4-d327e90fc001
