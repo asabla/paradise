@@ -1,0 +1,61 @@
+# Install an independent gated route for the two signed, ready fixture workers.
+prepare_rollback(){
+ local pw hash first second
+ pw=$(openssl rand -hex 32)
+ printf "CREATE ROLE undo_api LOGIN PASSWORD '%s'; CREATE ROLE undo_eval LOGIN; CREATE ROLE undo_reviewer LOGIN;\n" "$pw" | sql postgres postgres
+ sql postgres postgres -c 'CREATE DATABASE rollback_test OWNER route_owner'
+ printf 'postgres://undo_api:%s@127.0.0.1:%s/rollback_test?sslmode=disable\n' "$pw" "$port" > "$tmp/undo.dsn"
+ local migrate=(-v project_name=alpha -v project_database=rollback_test -v operator_role=route_operator -v router_role=route_router -v writer_role=route_writer -v evaluator_role=undo_eval -v review_role=undo_reviewer -v rollback_role=undo_api)
+ for file in config/state/v1.sql config/routing/{v1,instances-v1,gates-v1,rollback-v1}.sql; do
+   sql route_owner rollback_test "${migrate[@]}" < "$file"
+ done
+ sql postgres deployment_audit < config/audit/rollback-v1.sql
+ hash="sha256:$(printf '%064d' 1)"
+ sql route_owner rollback_test -c "SELECT paradise_gate.set_policy('$hash')"
+ for pair in "$r1 $w1" "$r2 $w2"; do
+   read -r rel worker <<< "$pair"
+   sql route_operator rollback_test -c "SELECT paradise_routing.stage('$agent','$rel','$worker')"
+ done
+ # Earlier evaluation qualification proves these fixed evaluator records; here
+ # the subject of the test is authorization and admission on the real workers.
+ decision(){
+  sql undo_eval rollback_test -v a="$agent" -v r="$1" -v w="$2" -v rev="$3" -v image="$4" -v proof="$5" -v hash="$hash" <<'SQL'
+SELECT paradise_gate.record(:'a',:'r',:'w',:'rev',:'hash',:'image',:'proof',:'hash',:'proof',gen_random_uuid(),gen_random_uuid(),'eligible','criteria_met');
+SQL
+ }
+ promote_fixture(){ sql route_operator rollback_test -c "SELECT paradise_gate.promote('$agent','$1','$2',$3,'$4','$5','$6')"; }
+ first=$(decision "$r1" "$w1" 0 "$image1" "$proof1")
+ test "$(promote_fixture "$r1" "$w1" 0 "$image1" "$proof1" "$first")" = 1
+ second=$(decision "$r2" "$w2" 1 "$image2" "$proof2")
+ test "$(promote_fixture "$r2" "$w2" 1 "$image2" "$proof2" "$second")" = 2
+ decision "$r1" "$w1" 2 "$image1" "$proof1" > "$tmp/rollback-decision"
+ "${k[@]}" apply -f config/project-reader/rollback-role.yaml
+ "${k[@]}" create rolebinding rollback-api --role=paradise-rollback-reader --serviceaccount="$ns:source-api"
+}
+
+exercise_rollback(){
+ local endpoint="$base/projects/alpha/agents/traffic/rollback" decision
+ decision=$(cat "$tmp/rollback-decision")
+ jq -n --arg a "$agent" --arg r "$r1" --arg w "$w1" --arg d "$decision" '{agentUID:$a,releaseUID:$r,workerUID:$w,decision:$d,revision:2}' > "$tmp/rollback.json"
+ post_rollback(){ curl -sS --config "$tmp/submit-token.curl" --json "@$1" -o "$tmp/undo-result" -w '%{http_code}' "$2"; }
+ go build -o "$tmp/rollback-cli" ./cmd/paradise
+ sed -nE 's/^header = "Authorization: Bearer ([^"]+)"$/\1/p' "$tmp/submit-token.curl" > "$tmp/rollback.token"
+ jq -n '{currentContext:"local",contexts:{local:{project:"alpha",api:{url:"http://127.0.0.1:13731",tokenFile:"rollback.token"}}}}' > "$tmp/rollback-context"
+ undo(){ "$tmp/rollback-cli" rollback --config "$tmp/rollback-context" "$@" traffic; }
+ grant developer
+ test "$(post_rollback "$tmp/rollback.json" "$endpoint")" = 403
+ grant operator
+ test "$(post_rollback "$tmp/rollback.json" "${endpoint/alpha/beta}")" = 403
+ undo | jq -e --arg d "$decision" '.revision==2 and any(.options[]; .decision==$d)' >/dev/null
+ jq '.revision=1' "$tmp/rollback.json" > "$tmp/stale-rollback"
+ test "$(post_rollback "$tmp/stale-rollback" "$endpoint")" = 409
+ jq --arg w "$w2" '.workerUID=$w' "$tmp/rollback.json" > "$tmp/stale-rollback"
+ test "$(post_rollback "$tmp/stale-rollback" "$endpoint")" = 409
+ undo --apply "$tmp/rollback.json" > "$tmp/undo-result"
+ jq -e --arg r "$r1" '.revision==3 and .releaseUID==$r' "$tmp/undo-result" >/dev/null
+ test "$(post_rollback "$tmp/rollback.json" "$endpoint")" = 200
+ test "$(sql route_owner rollback_test -c "SELECT current_release FROM paradise_routing.agents WHERE agent='$agent'")" = "$r1"
+ test "$(sql route_owner rollback_test -c 'SELECT count(*) FROM paradise_gate.rollbacks')" = 1
+ test "$(sql postgres deployment_audit -c "SELECT count(DISTINCT result) FROM paradise_audit.lifecycle_events WHERE target_uid='$agent' AND operation='agent.rollback' AND project='alpha' AND result IN ('received','accepted','conflict')")" = 3
+ grant developer
+}

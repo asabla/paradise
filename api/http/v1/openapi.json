@@ -886,6 +886,127 @@
           }
         }
       }
+    },
+    "/v1/projects/{project}/agents/{agent}/rollback": {
+      "get": {
+        "operationId": "inspectRollback",
+        "summary": "Read prior promoted workers and current gate decisions for a project operator.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/project"
+          },
+          {
+            "$ref": "#/components/parameters/agent"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current project routing record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RollbackOptions"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "description": "The observed release or gate changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          }
+        }
+      },
+      "post": {
+        "operationId": "applyRollback",
+        "summary": "Apply a gated rollback for new sessions at the observed routing revision.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/project"
+          },
+          {
+            "$ref": "#/components/parameters/agent"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current project routing record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RollbackReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "description": "The observed release or gate changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          },
+          "422": {
+            "description": "Signature or provenance verification failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackRequest"
+              }
+            }
+          },
+          "description": "Use the exact previously promoted release and a decision for the observed revision."
+        }
+      }
     }
   },
   "components": {
@@ -1476,6 +1597,133 @@
             "type": "integer"
           }
         }
+      },
+      "RollbackRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agentUID",
+          "releaseUID",
+          "workerUID",
+          "decision",
+          "revision"
+        ],
+        "properties": {
+          "agentUID": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "releaseUID": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workerUID": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "decision": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        }
+      },
+      "RollbackReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "releaseUID",
+          "revision"
+        ],
+        "properties": {
+          "releaseUID": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        }
+      },
+      "RollbackOptions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agentUID",
+          "currentReleaseUID",
+          "revision",
+          "options"
+        ],
+        "properties": {
+          "agentUID": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currentReleaseUID": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "options": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "releaseUID",
+                "workerUID",
+                "decision",
+                "state",
+                "reason",
+                "image",
+                "provenance"
+              ],
+              "properties": {
+                "releaseUID": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "workerUID": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "decision": {
+                  "type": "string",
+                  "format": "uuid",
+                  "nullable": true
+                },
+                "state": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "reason": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "image": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "provenance": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        },
+        "nullable": true
       }
     }
   }

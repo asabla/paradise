@@ -99,3 +99,13 @@ and authenticated platform services.
 ## Restore a previous promotion
 
 After installing the release gates, apply `config/routing/rollback-v1.sql` with the project database, project name and a new dedicated `rollback_role` login. The login can inspect historical rollback targets and request a rollback through the gate. The previously promoted worker must still be staged, and a new decision must match the current routing revision, policy epoch, image and provenance. The caller must independently recheck the live worker, signed evidence and project operator identity before requesting the change. A transaction records the verified actor and previous release together with the new routing revision. Existing sessions keep their original binding.
+
+The project API can expose this capability with `--rollback-database-file /routing/rollback.dsn`, the signed deployment project and its trust configuration. Bind the namespace rules in `config/project-reader/rollback-role.yaml` to the API account and apply `config/audit/rollback-v1.sql` after the deployment and any optional settings audit migrations. The dedicated database connection must authenticate as the rollback login.
+
+Run `paradise rollback AGENT` to inspect the source Agent UID, current routing revision, historical release and worker UIDs, and fresh evaluation decisions. An absent decision requires a new evaluation against the current gate. Copy the chosen identifiers and the observed revision into a JSON file using the shape below.
+
+```json
+{"agentUID":"<source UUID>","releaseUID":"<previous release UUID>","workerUID":"<ready worker UUID>","decision":"<current decision UUID>","revision":2}
+```
+
+After reviewing the target, run `paradise rollback --apply reviewed.json AGENT`. The API rechecks the live worker, signed evidence, operator grant and evaluation decision. It returns the accepted routing revision. An existing session continues on its pinned worker. After an ambiguous response, retry the same reviewed decision or inspect the current revision.

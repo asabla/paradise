@@ -30,6 +30,7 @@ func main() {
 	policyFile := flag.String("project-policy", "", "administrator-controlled project assignments file")
 	kubeconfig := flag.String("kubeconfig", "", "explicit kubeconfig for project reads (default: in-cluster credentials)")
 	deploymentProject := flag.String("deployment-project", "", "enable signed source Agent writes for this named project")
+	rollbackDB := flag.String("rollback-database-file", "", "dedicated project rollback connection file")
 	trustPolicy := flag.String("deployment-trust-policy", "", "repository and signer policy for this project")
 	trustDirectory := flag.String("deployment-trust-dir", "", "Notation public trust directory for this project")
 	enableRetirement := flag.Bool("enable-retirement", false, "enable audited, project-scoped Agent retirement")
@@ -42,6 +43,9 @@ func main() {
 	flag.Parse()
 	if (*portalOrigin != "" || *reviewKey != "") && (!*enablePortal || *deploymentProject == "" || *portalOrigin == "" || *reviewKey == "") {
 		log.Fatal("portal publishing requires --portal, deployment configuration, a public origin and review key")
+	}
+	if *rollbackDB != "" && *deploymentProject == "" {
+		log.Fatal("rollback requires the signed deployment project and trust configuration")
 	}
 	if (*cert == "") != (*key == "") {
 		log.Fatal("configure both API TLS files")
@@ -75,7 +79,7 @@ func main() {
 		log.Fatal("--portal requires --project-policy")
 	}
 	if *policyFile != "" {
-		handler, reads, err := projectHandler(*issuer, *policyFile, *kubeconfig, store, *enableRetirement, *workspaces, *deploymentProject, admission.Trust{PolicyFile: *trustPolicy, TrustDirectory: *trustDirectory})
+		handler, reads, err := projectHandler(*issuer, *policyFile, *kubeconfig, store, *enableRetirement, *workspaces, *deploymentProject, *rollbackDB, admission.Trust{PolicyFile: *trustPolicy, TrustDirectory: *trustDirectory})
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -99,7 +103,7 @@ func main() {
 	log.Fatal(server.ListenAndServe())
 }
 
-func projectHandler(issuer, path, kubeconfig string, store *audit.Store, retire, workspaces bool, deployments string, trust admission.Trust) (http.Handler, project.Agents, error) {
+func projectHandler(issuer, path, kubeconfig string, store *audit.Store, retire, workspaces bool, deployments, rollbackDB string, trust admission.Trust) (http.Handler, project.Agents, error) {
 	policy, err := project.OpenPolicy(path, issuer)
 	if err != nil {
 		return nil, project.Agents{}, fmt.Errorf("load project policy: %w", err)
@@ -135,6 +139,10 @@ func projectHandler(issuer, path, kubeconfig string, store *audit.Store, retire,
 			return nil, project.Agents{}, err
 		}
 		(project.Deployments{Project: deployments, Policy: policy, Client: reader, Audit: store, Trust: trust}).Register(mux)
+	}
+	if rollbackDB != "" {
+		service := project.Rollbacks{Project: deployments, Database: rollbackDB, Policy: policy, Reader: reader, Audit: store, Trust: trust}
+		service.Register(mux)
 	}
 	if retire {
 		(project.Retirements{Policy: policy, Client: reader, Audit: store}).Register(mux)

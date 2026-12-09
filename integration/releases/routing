@@ -93,6 +93,8 @@ operator "${one[@]}" --revision 2 promote | jq -e '.revision==3'
 router --session "$a" resolve | cmp - "$tmp/a"
 router --session "$b" resolve | cmp - "$tmp/b"
 router --session "$c" resolve | jq -e --arg r "$r1" '.worker.releaseUID==$r'
+source integration/project/signed-deployments
+verify_submissions
 deny 'active sessions' operator "${two[@]}" retire
 pod=$(jq -er .instance.podName "$tmp/b")
 "${k[@]}" delete pod "$pod" --timeout=60s
@@ -104,5 +106,3 @@ operator "${two[@]}" retire >/dev/null
 operator "${two[@]}" retire >/dev/null
 test -z "$("${k[@]}" get "agent/$(jq -er .worker.workerName "$tmp/b")" --ignore-not-found -o name)"
 router --session "$a" resolve | cmp - "$tmp/a"
-source integration/project/signed-deployments
-verify_submissions

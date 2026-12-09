@@ -139,6 +139,47 @@ List the retained Deployment revisions observed for this Agent, including the ru
 | 410 | The list snapshot has expired. Restart pagination. |
 | 503 | The project policy or storage is unavailable. |
 
+## `GET /v1/projects/{project}/agents/{agent}/rollback`
+
+Read prior promoted workers and current gate decisions for a project operator.
+
+| Parameter | Location | Meaning |
+| --- | --- | --- |
+| `project` | path | Administrator-configured project name. |
+| `agent` | path | Name of the Agent in the authorized project. |
+
+| HTTP status | Response |
+| --- | --- |
+| 200 | `RollbackOptions` Current project routing record. |
+| 400 | The page request is invalid. |
+| 401 | A valid API access token is required. |
+| 403 | The caller has no project grant for this operation. |
+| 404 | The Agent does not exist in the authorized project. |
+| 409 | `WorkspaceError` The observed release or gate changed. |
+| 503 | The project policy or storage is unavailable. |
+
+## `POST /v1/projects/{project}/agents/{agent}/rollback`
+
+Apply a gated rollback for new sessions at the observed routing revision.
+
+| Parameter | Location | Meaning |
+| --- | --- | --- |
+| `project` | path | Administrator-configured project name. |
+| `agent` | path | Name of the Agent in the authorized project. |
+
+Send a `RollbackRequest` JSON body. Use the exact previously promoted release and a decision for the observed revision.
+
+| HTTP status | Response |
+| --- | --- |
+| 200 | `RollbackReceipt` Current project routing record. |
+| 400 | The page request is invalid. |
+| 401 | A valid API access token is required. |
+| 403 | The caller has no project grant for this operation. |
+| 404 | The Agent does not exist in the authorized project. |
+| 409 | `WorkspaceError` The observed release or gate changed. |
+| 422 | `WorkspaceError` Signature or provenance verification failed. |
+| 503 | The project policy or storage is unavailable. |
+
 ## `GET /v1/projects/{project}/agents/{agent}/status`
 
 Read one Agent’s generation and recorded rollout status.
