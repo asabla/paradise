@@ -68,6 +68,12 @@ check_model_errors(){
       sleep .2
     done
     test "$state" = "$expected"
+    curl -fsS --config "$tmp/bob.curl" "$runs/$id/observation" |
+      jq -e --arg id "$id" --arg outcome "$expected" '
+        .operation=="invoke_agent" and .outcome==$outcome and
+        .claims["paradise.run.id"]==$id and .claims["paradise.project.name"]=="alpha" and
+        (.startTimeUnixNano|test("^[1-9][0-9]+$")) and (.endTimeUnixNano >= .startTimeUnixNano) and
+        (has("usage")|not)' >/dev/null
   done
   test "$("${k[@]}" get configmap paradise-model-budget -o jsonpath='{.data.reserved}')" -ge 128
 }
