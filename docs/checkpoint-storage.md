@@ -36,3 +36,36 @@ objectives are deployment decisions.
 
 Run `./scripts/test-checkpoint-store` for two real project databases, conflicting
 writes, retries, server restart and an independent restore of a known session.
+
+## Artifact publication and restore
+
+Bind a dedicated S3 bucket to the project database as the migration owner.
+Supply the adapter with a project writer login, a client restricted to that
+bucket and an explicit maximum artifact size. Use TLS to connect to both
+stores across a network.
+
+```sh
+psql "$MIGRATION_DSN" -v ON_ERROR_STOP=1 -v project_name=weather \
+  -v project_database=weather_state -v writer_role=weather_state_writer \
+  -v project_bucket=weather-artifacts -f config/state/artifacts-v1.sql
+```
+
+The Go package `state/checkpoint` checks the binding when opening the store.
+Append validates the revision and request ID, conditionally creates the object
+at `checkpoints/sha256/<digest>` and reads it back before committing the database
+transaction. An interrupted write can leave an unreferenced object in the
+bucket. A retry with the same input verifies and reuses the bytes. Restore
+checks the length and digest before returning any artifact to the caller.
+A missing object fails the restore. A zero-byte artifact is distinct from an
+absent artifact.
+
+For backup, take the database snapshot first, then copy every object referenced
+by that snapshot while keeping source objects available. On a replacement S3
+endpoint, provision the recorded bucket and its project grants, load the object
+archive and restore the database into a fresh restricted database. Verify known
+revisions through the adapter before directing traffic to the replacement.
+The additive artifact binding leaves existing SQL checkpoint history readable.
+
+Run `./scripts/test-artifact-store` for the PostgreSQL 19 and SeaweedFS 4.57
+S3 integration. It exercises two projects, a failed publication, corrupted
+bytes and recovery from independent object and database archives.
