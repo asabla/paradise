@@ -3,6 +3,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY api api
+COPY design design
 COPY internal internal
 COPY cmd/paradise-api cmd/paradise-api
 COPY cmd/paradise-controller cmd/paradise-controller
