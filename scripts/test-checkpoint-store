@@ -30,6 +30,8 @@ for project in alpha beta; do
 done
 source integration/routing/verify
 install_routing_fixture
+source integration/routing/trace-records
+install_trace_fixture
 # Reinstalling into a live database must fail without changing its schema.
 if sql alpha_owner alpha_state -v project_name=wrong -v project_database=alpha_state -v writer_role=alpha_writer < config/state/v1.sql > "$tmp/migration" 2>&1; then exit 1; fi
 grep -F 'expected the named empty project database' "$tmp/migration" >/dev/null
@@ -75,10 +77,13 @@ for ((i=0;i<60;i++)); do
 done
 test "$(sql alpha_writer alpha_state -c "$query")" = "$expected"
 verify_restarted_routes
+test "$(trace_lookup alice)" = "$registered_trace"
+trace_register container://first alice
 sql postgres postgres -c 'CREATE DATABASE alpha_restore OWNER alpha_owner'
 # Install database-level CONNECT grants independently in the fresh restore.
-sql alpha_owner alpha_restore -c 'REVOKE ALL ON DATABASE alpha_restore FROM PUBLIC; GRANT CONNECT ON DATABASE alpha_restore TO alpha_writer'
+sql alpha_owner alpha_restore -c 'REVOKE ALL ON DATABASE alpha_restore FROM PUBLIC; GRANT CONNECT ON DATABASE alpha_restore TO alpha_writer,alpha_ingress'
 docker exec -i "$container" pg_restore -U postgres --single-transaction -d alpha_restore < "$tmp/alpha.dump"
+test "$(trace_lookup alice alpha_restore)" = "$registered_trace"
 test "$(sql alpha_writer alpha_restore -c "$query")" = "$expected"
 test "$(sql alpha_writer alpha_restore -c 'SELECT name,schema_version FROM paradise_state.project')" = 'alpha|1'
 test "$(sql alpha_writer alpha_restore -c "SELECT paradise_state.append_checkpoint('same-session','$a',0,'fixture',1,decode('00ff00','hex'),NULL,NULL)")" = 1

@@ -2,6 +2,7 @@ name: Checkpoint store
 on:
   pull_request:
     paths:
+      - 'config/telemetry/**'
       - '.github/workflows/checkpoint-store.yml'
       - 'config/state/**'
       - 'config/routing/**'
