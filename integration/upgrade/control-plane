@@ -1,0 +1,87 @@
+# Build the previous development installation from its immutable source revision.
+install_previous(){
+  prior="$tmp/prior"
+  mkdir "$prior"
+  git archive cdc5ef6d726a62f9223670c4e4e5db5b7bdf0fd7 | tar -x -C "$prior"
+  docker build -t "$repo:previous" -f "$prior/deploy/Dockerfile" "$prior"
+  docker push "$repo:previous" >/dev/null
+  local old
+  old=$(docker inspect "$repo:previous" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
+  old_image="$registry:5000/control-plane@$old"
+  test "$old_image" != "$image"
+  jq --arg image "$old_image" '.image=$image' "$tmp/values.json" > "$tmp/prior-values"
+  helm install core "$prior/deploy/charts/paradise" -n "$infra" -f "$tmp/prior-values" --wait --timeout 5m
+  test "$("${k[@]}" get deploy core-api -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$old_image"
+}
+access_token(){
+  curl --noproxy '*' --cacert "$tmp/ca.crt" --resolve "$identity:18444:127.0.0.1" --retry 8 --retry-connrefused -fsS \
+    "https://$identity:18444/realms/paradise-local/protocol/openid-connect/token" \
+    --data 'grant_type=password&client_id=paradise-local-cli&username=developer' --data-urlencode "password@$tmp/password" |
+    jq -er '"Authorization: Bearer "+(.access_token|select(length>0))' > "$tmp/auth-header"
+}
+begin_session(){
+  mkdir "$tmp/prior-app"
+  (cd "$prior" && CGO_ENABLED=0 go build -trimpath -o "$tmp/prior-app/paradise-reference-runtime" ./cmd/paradise-reference-runtime)
+  local app_repo="127.0.0.1:$port/previous-app" app_digest
+  docker build -t "$app_repo:fixture" -f integration/runtime/Dockerfile "$tmp/prior-app"
+  docker push "$app_repo:fixture" >/dev/null
+  app_digest=$(docker inspect "$app_repo:fixture" | jq -er --arg repo "$app_repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
+  kubectl create --dry-run=client -f integration/runtime/pod.yaml -o json |
+    jq --arg image "$registry:5000/previous-app@$app_digest" --arg issuer "$issuer" '
+    .metadata.name="previous-app" | del(.spec.initContainers) |
+    .spec.volumes=[{name:"policy",configMap:{name:"project-policy"}},{name:"issuer-ca",configMap:{name:"site-ca"}}] |
+    .spec.containers[0] |= (.image=$image | .args=["--issuer",$issuer,"--audience","paradise-api","--project-policy","/policy/projects.json",
+      "--runs-per-project","4","--events-per-run","16","--listen","0.0.0.0:3101"] |
+    .env=[{name:"SSL_CERT_FILE",value:"/ca/ca.crt"}] | .volumeMounts=[{name:"policy",mountPath:"/policy",readOnly:true},{name:"issuer-ca",mountPath:"/ca",readOnly:true}] |
+    .readinessProbe={httpGet:{path:"/readyz",port:3101},periodSeconds:2})' | "${k[@]}" create -f -
+  "${k[@]}" wait --for=condition=Ready pod/previous-app --timeout=3m
+  app_uid=$("${k[@]}" get pod/previous-app -o jsonpath='{.metadata.uid}')
+  "${k[@]}" port-forward --address 127.0.0.1 pod/previous-app 18445:3101 > "$tmp/previous-forward" 2>&1 &
+  app_forward=$!
+  "${k[@]}" port-forward --address 127.0.0.1 svc/identity 18444:8443 > "$tmp/issuer-forward" 2>&1 &
+  issuer_forward=$!
+  access_token
+  app=http://127.0.0.1:18445/runtime/v1/projects/alpha/runs
+  curl --retry 8 --retry-connrefused -fsS -H "@$tmp/auth-header" --json '{"profile":"session","input":{"value":"previous revision","requireApproval":true}}' "$app" > "$tmp/session"
+  run=$(jq -er .id "$tmp/session"); app_session=$(jq -er .session "$tmp/session")
+  for ((i=0;i<60;i++)); do
+    curl -fsS -H "@$tmp/auth-header" "$app/$run" > "$tmp/paused"
+    [[ $(jq -r .state "$tmp/paused") == paused ]] && break
+    sleep 1
+  done
+  approval=$(jq -er '.approval|select(length>0)' "$tmp/paused")
+}
+check_session(){
+  test "$("${k[@]}" get pod/previous-app -o jsonpath='{.metadata.uid}')" = "$app_uid"
+  access_token
+  curl -fsS -H "@$tmp/auth-header" "$app/$run" | jq -e --arg s "$app_session" --arg a "$approval" '.session==$s and .approval==$a and .state=="paused"' >/dev/null
+}
+recover_provider(){
+  local url="https://$api:18443/v1/projects/alpha/workspaces" rejected
+  rejected=$(cat /proc/sys/kernel/random/uuid)
+  "${k[@]}" exec postgres-fixture-0 -- pg_dump -U postgres -Fc -n paradise_audit postgres > "$tmp/upgrade-audit.dump"
+  "${k[@]}" scale sts/postgres-fixture --replicas=0
+  "${k[@]}" wait --for=delete pod/postgres-fixture-0 --timeout=2m
+  test "$("${curl_api[@]}" -sS -X PUT -H "@$tmp/auth-header" -o "$tmp/outage-response" -w '%{http_code}' "$url/$rejected")" = 503
+  test -z "$("${p[@]}" get agentworkspace/"ws-$rejected" --ignore-not-found -o name)"
+  check_session
+  "${k[@]}" scale sts/postgres-fixture --replicas=1
+  "${k[@]}" rollout status sts/postgres-fixture --timeout=3m
+  admin -c 'CREATE DATABASE upgrade_audit_restore'
+  "${k[@]}" exec -i postgres-fixture-0 -- pg_restore --single-transaction -U postgres -d upgrade_audit_restore < "$tmp/upgrade-audit.dump"
+  test "$("${k[@]}" exec postgres-fixture-0 -- psql -AtqU postgres -d upgrade_audit_restore -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE agent='ws-$session'")" = 2
+}
+rollback_and_resume(){
+  helm rollback core 1 -n "$infra" --wait --timeout 5m
+  test "$("${k[@]}" get deploy core-api -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$old_image"
+  test "$(kubectl auth can-i create agentretirements --as="system:serviceaccount:$infra:core-api" -n "$project_ns" || true)" = no
+  test "$("${p[@]}" get agent installed-worker -o jsonpath='{.metadata.uid}')" = "$owner"
+  check_session
+  curl -fsS -H "@$tmp/auth-header" --json '{"allow":true}' "$app/$run/approvals/$approval"
+  for ((i=0;i<60;i++)); do
+    curl -fsS -H "@$tmp/auth-header" "$app/$run" > "$tmp/resumed"
+    [[ $(jq -r .state "$tmp/resumed") == completed ]] && break
+    sleep 1
+  done
+  jq -e --arg s "$app_session" '.state=="completed" and .session==$s and .result.value=="previous revision"' "$tmp/resumed" >/dev/null
+}

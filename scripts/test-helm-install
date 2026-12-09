@@ -5,9 +5,10 @@ cd "$(dirname "$0")/.."
 ./scripts/local status >/dev/null
 export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
 tmp=$(mktemp -d)
-infra='' project_ns='' forward='' issuer_forward=''
+infra='' project_ns='' forward='' issuer_forward='' app_forward=''
 cleanup(){
   result=$?
+  if [[ -n $app_forward ]]; then kill "$app_forward" 2>/dev/null || true; fi
   if [[ -n $issuer_forward ]]; then kill "$issuer_forward" 2>/dev/null || true; fi
   if [[ -n $forward ]]; then kill "$forward" 2>/dev/null || true; fi
   if [[ -n $infra ]]; then
@@ -59,7 +60,7 @@ subject=3c657092-b8cc-48d2-8b5a-37789c0b3920
 jq --arg id "$subject" '.users[0].id=$id' dev/realm.json > "$tmp/realm.json"
 "${k[@]}" create configmap local-realm --from-file=realm.json="$tmp/realm.json"
 jq -n --arg ns "$project_ns" --arg issuer "$issuer" --arg subject "$subject" \
- '{projects:{alpha:{namespace:$ns,assignments:[{issuer:$issuer,subject:$subject,role:"developer"}]}}}' > "$tmp/projects.json"
+ '{projects:{alpha:{namespace:$ns,assignments:[{issuer:$issuer,subject:$subject,role:"developer",runtimeApprover:true}]}}}' > "$tmp/projects.json"
 "${k[@]}" create configmap project-policy --from-file=projects.json="$tmp/projects.json"
 "${k[@]}" create --dry-run=client -f dev/identity.yaml -o json | jq --arg url "https://$identity:8443" '
  .spec.template.spec.volumes += [{name:"tls",secret:{secretName:"identity-tls"}}] |
@@ -75,7 +76,8 @@ helm lint "$chart" --kube-version 1.37.3 -n "$infra" -f "$tmp/values.json"
 if helm template core "$chart" --kube-version 1.37.3 -n "$infra" -f "$tmp/values.json" --set image=mutable:latest >/dev/null 2>&1; then exit 1; fi
 helm template core "$chart" --kube-version 1.37.3 -n "$infra" -f "$tmp/values.json" | kubectl apply --dry-run=server -f - >/dev/null
 install(){ helm upgrade --install core "$chart" -n "$infra" -f "$tmp/values.json" --wait --timeout 5m; }
-install
+source integration/upgrade/control-plane
+install_previous
 "${k[@]}" port-forward --address 127.0.0.1 svc/core-api 18443:443 > "$tmp/forward" 2>&1 &
 forward=$!
 curl_api=(curl --noproxy '*' --cacert "$tmp/ca.crt" --resolve "$api:18443:127.0.0.1")
@@ -87,7 +89,10 @@ jq --arg img "$workload" '.metadata.name="installed-worker"|.spec.image=$img' in
 owner=$("${p[@]}" get agent installed-worker -o jsonpath='{.metadata.uid}')
 ctrl_uid=$("${k[@]}" get deploy core-controller -o jsonpath='{.metadata.uid}')
 test "$(kubectl auth can-i get secrets --as="system:serviceaccount:$infra:core-api" -n "$project_ns" || true)" = no
+begin_session
 install
+check_session
+test "$("${k[@]}" get deploy core-api -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$image"
 test "$("${k[@]}" get deploy core-controller -o jsonpath='{.metadata.uid}')" = "$ctrl_uid"
 test "$("${p[@]}" get deploy installed-worker -o jsonpath='{.metadata.ownerReferences[0].uid}')" = "$owner"
 # Upgrade the original release against a separate, TLS-only PostgreSQL installation.
@@ -107,18 +112,15 @@ kill "$forward" 2>/dev/null || true
 wait "$forward" 2>/dev/null || true
 "${k[@]}" port-forward --address 127.0.0.1 svc/core-api 18443:443 > "$tmp/api-forward" 2>&1 &
 forward=$!
-"${k[@]}" port-forward --address 127.0.0.1 svc/identity 18444:8443 > "$tmp/issuer-forward" 2>&1 &
-issuer_forward=$!
-curl --noproxy '*' --cacert "$tmp/ca.crt" --resolve "$identity:18444:127.0.0.1" --retry 8 --retry-connrefused -fsS \
-  "https://$identity:18444/realms/paradise-local/protocol/openid-connect/token" \
-  --data 'grant_type=password&client_id=paradise-local-cli&username=developer' --data-urlencode "password@$tmp/password" |
-  jq -er '"Authorization: Bearer "+(.access_token|select(length>0))' > "$tmp/auth-header"
+access_token
 session=$(cat /proc/sys/kernel/random/uuid)
 "${curl_api[@]}" --retry 8 --retry-connrefused -fsS -X PUT -H "@$tmp/auth-header" "https://$api:18443/v1/projects/alpha/workspaces/$session" |
   jq -e '.uid!="" and .desired=="Running"' >/dev/null
 test "$(admin -c "SELECT count(DISTINCT result) FROM paradise_audit.lifecycle_events WHERE agent='ws-$session' AND operation='workspace.create' AND result IN ('received','accepted')")" = 2
 test "$(kubectl auth can-i create agentretirements --as="system:serviceaccount:$infra:core-api" -n "$project_ns")" = yes
 test "$(kubectl auth can-i delete agents --as="system:serviceaccount:$infra:core-controller" -n "$project_ns")" = yes
+recover_provider
+rollback_and_resume
 helm uninstall core -n "$infra" --wait --timeout 2m
 test -z "$("${k[@]}" get deploy core-api core-controller --ignore-not-found -o name)"
 test -z "$("${p[@]}" get role paradise-project-controller paradise-project-api --ignore-not-found -o name)"

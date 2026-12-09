@@ -7,6 +7,7 @@ on:
       - 'cmd/paradise-api/**'
       - 'cmd/paradise-controller/**'
       - 'scripts/test-helm-install'
+      - 'integration/upgrade/**'
       - 'integration/sandbox/postgres-tls'
       - 'integration/sandbox/start-postgres'
       - 'config/audit/**'
@@ -19,6 +20,8 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version-file: .go-version
