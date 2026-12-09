@@ -91,9 +91,20 @@ test "$native_id" = "$("${k[@]}" get agentworkspace durable -o jsonpath='{.statu
 native_name=$("${cli[@]}" list --selector "paradise-request=$uid" -o json | jq -er --arg id "$native_id" '.sandboxes|select(length==1)|.[0]|select(.id==$id)|.name')
 "${cli[@]}" delete "$native_name"
 phase durable Missing
-"${cli[@]}" list --selector "paradise-request=$uid" -o json | jq -e '.sandboxes==[]'
+"${cli[@]}" list --selector "paradise-request=$uid" -o json |
+  jq -e --arg id "$native_id" '.sandboxes==[] or (.sandboxes|length==1 and .[0].id==$id and (.[0].phase|ascii_downcase)=="deleting")'
+claim=$(jq -er .metadata.name "$tmp/files-pvc")
+kubectl -n "$workspace" wait --for=delete "pvc/$claim" --timeout=3m
+kubectl -n "$workspace" get pods -l openshell.ai/boundary-role=workload -o json | jq -e '.items==[]' >/dev/null
 desired durable Retired
-phase durable Retired
+# While upstream keeps its deletion tombstone, report the already lost
+# workspace. Once the record is gone reconciliation can finish retirement.
+for ((attempt=0; attempt<90; attempt++)); do
+  if "${k[@]}" get agentworkspace durable -o json |
+    jq -e '.status.observedGeneration==.metadata.generation and (.status.phase=="Retired" or .status.phase=="Missing")' >/dev/null; then break; fi
+  sleep 1
+done
+"${k[@]}" get agentworkspace durable -o json | jq -e --arg id "$native_id" '.status.observedGeneration==.metadata.generation and .status.nativeID==$id and (.status.phase=="Retired" or .status.phase=="Missing")'
 uid=$(request retire 199c1ba0-2a68-44dc-8a08-97d65d2908a9)
 phase retire Running
 retained_claim=$(kubectl -n "$workspace" get pvc -o json | jq -er '.items|select(length==1)|.[0].metadata.uid')
