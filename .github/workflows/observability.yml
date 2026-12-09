@@ -5,6 +5,8 @@ on:
       - '.github/actions/local-tools/**'
       - '.github/workflows/observability.yml'
       - 'dev/observability/**'
+      - 'api/telemetry/**'
+      - 'quality/trace-conformance/**'
       - 'scripts/local'
       - 'scripts/local-observability'
       - 'scripts/test-observability'
