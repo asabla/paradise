@@ -1,7 +1,8 @@
 # Sourced in a subshell by the disposable routing database suite.
-identity_container='' collector_container='' trace_pid='' runtime_pid=''
+identity_container='' collector_container='' trace_pid='' runtime_pid='' reader_pid=''
 cleanup_trace(){
   if [[ -n $trace_pid ]]; then kill "$trace_pid" 2>/dev/null || true; fi
+  if [[ -n $reader_pid ]]; then kill "$reader_pid" 2>/dev/null || true; fi
   if [[ -n $runtime_pid ]]; then kill "$runtime_pid" 2>/dev/null || true; fi
   for c in "$identity_container" "$collector_container"; do
     if [[ -n $c ]]; then docker rm -fv "$c" >/dev/null; fi
@@ -44,7 +45,11 @@ jq -n --arg a "$owner" --arg b "$other" --arg i "$issuer" '{projects:{alpha:{nam
 password=$(openssl rand -hex 32)
 printf "ALTER ROLE alpha_ingress PASSWORD '%s';\n" "$password" | sql postgres postgres
 printf 'postgres://alpha_ingress:%s@127.0.0.1:%s/alpha_state?sslmode=disable\n' "$password" "$(port_of "$container" 5432)" > "$tmp/trace-db"
-unset password
+reader_password=$(openssl rand -hex 32)
+printf "ALTER ROLE alpha_trace_reader PASSWORD '%s';\n" "$reader_password" | sql postgres postgres
+printf 'postgres://alpha_trace_reader:%s@127.0.0.1:%s/alpha_state?sslmode=disable\n' "$reader_password" "$(port_of "$container" 5432)" > "$tmp/read-db"
+unset password reader_password
+sql alpha_owner alpha_state -c "UPDATE paradise_trace.inspection_policy SET spans_per_minute=100,capture_labels=ARRAY['neutral'];"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=reporters -keyout "$tmp/ca.key" -out "$tmp/ca.crt" 2>/dev/null
 issue_cert(){
  local name=$1 purpose=$2 alt=$3
@@ -66,17 +71,25 @@ run=$(curl -fsS --config "$tmp/alice.curl" --json '{"profile":"service","input":
 sql alpha_router alpha_state -v agent="$route_agent" -v session="$session2" -v pod="$worker2" -v run="$run" -v issuer="$issuer" -v owner="$owner" <<'SQL'
 SELECT paradise_trace.record_run(:'agent',:'session',:'pod','container://first',:'run',:'issuer',:'owner');
 SQL
-"$tmp/ingress" --listen 127.0.0.1:19351 --project alpha --trust-domain paradise.test --database "$tmp/trace-db" \
+"$tmp/ingress" --inspect --listen 127.0.0.1:19351 --project alpha --trust-domain paradise.test --database "$tmp/trace-db" \
  --collector "$collector" --issuer "$issuer" --audience paradise-traces --project-policy "$tmp/projects.json" \
  --reporter-ca "$tmp/ca.crt" --tls-key-file "$tmp/server.key" --tls-cert-file "$tmp/server.crt" > "$tmp/ingress.log" 2>&1 &
 trace_pid=$!
+"$tmp/ingress" --read-only --listen 127.0.0.1:19352 --project alpha --database "$tmp/read-db" \
+ --issuer "$issuer" --audience paradise-traces --project-policy "$tmp/projects.json" \
+ --tls-key-file "$tmp/server.key" --tls-cert-file "$tmp/server.crt" > "$tmp/reader.log" 2>&1 &
+reader_pid=$!
+read_trace(){
+ curl --retry 4 --retry-connrefused --retry-delay 1 --cacert "$tmp/ca.crt" --config "$tmp/$1.curl" -sS \
+   -o "$tmp/read-result" -w '%{http_code}' "https://127.0.0.1:19352/v1/projects/$2/runs/$run/trace"
+}
 url="https://127.0.0.1:19351/v1/projects/alpha/runs/$run/observations"
 now=$(date +%s%N)
 observation(){ jq -nc --arg op "$1" --arg time "$now" '{operation:$op,startTimeUnixNano:$time,endTimeUnixNano:$time}'; }
 post(){
  local cert=$1 user=$2 payload=$3
  curl --retry 4 --retry-connrefused --retry-delay 1 --cacert "$tmp/ca.crt" --cert "$tmp/$cert.crt" --key "$tmp/$cert.key" \
-    --config "$tmp/$user.curl" -sS --json "$payload" -o "$tmp/result" -w '%{http_code}' "$url"
+    -H 'Idempotency-Key: 2389f975-1e49-4146-9429-1f9934b7e574' --config "$tmp/$user.curl" -sS --json "$payload" -o "$tmp/result" -w '%{http_code}' "$url"
 }
 root=$(observation invoke_agent)
 test "$(post foreign alice "$root")" = 403
@@ -86,10 +99,18 @@ test "$(post runtime alice "$(jq -c '.claims={"paradise.project.name":"beta"}' <
 test "$(post runtime alice "$(jq -c '.prompt="fixture-content-omit"' <<< "$root")")" = 400
 test "$(post runtime alice "$root")" = 200
 trace=$(jq -er .traceId "$tmp/result"); parent=$(jq -er .spanId "$tmp/result")
-test "$(post sandbox alice "$(observation execute_tool)")" = 200
+captured=$(observation execute_tool | jq -c '.capture={category:"neutral",authorization:"Bearer fixture-content-omit",prompt:"fixture-content-omit"}')
+test "$(post sandbox alice "$captured")" = 200
 test "$(jq -er .traceId "$tmp/result")" = "$trace"
 test "$(jq -er .spanId "$tmp/result")" != "$parent"
 curl -fsS --config "$tmp/alice.curl" "$runtime_url/$run" | jq -e '.state=="paused"' >/dev/null
+test "$(read_trace alice alpha)" = 200
+jq -e --arg t "$trace" '.traceId==$t and (.observations|length)==2 and ([.observations[].category]|map(select(.=="neutral"))|length)==1' "$tmp/read-result" >/dev/null
+if grep -q 'fixture-content-omit' "$tmp/read-result"; then exit 1; fi
+test "$(read_trace bob alpha)" = 404
+test "$(read_trace alice beta)" = 403
+docker exec "$container" pg_dump -a -n paradise_trace -U alpha_owner alpha_state > "$tmp/stored-trace"
+if grep -Fq 'fixture-content-omit' "$tmp/stored-trace"; then exit 1; fi
 # A stopped collector must never acknowledge a new observation.
 docker stop "$collector_container" >/dev/null
 test "$(post runtime alice "$root")" = 503
@@ -97,7 +118,9 @@ docker logs "$collector_container" > "$tmp/collector-output" 2>&1
 grep -F "$trace" "$tmp/collector-output" >/dev/null
 grep -F "$parent" "$tmp/collector-output" >/dev/null
 grep -F 'execute_tool' "$tmp/collector-output" >/dev/null
-if grep -E 'fixture-content-omit|Bearer |paradise.project.name: Str\(beta\)' "$tmp/collector-output"; then exit 1; fi
+if grep -E 'fixture-content-omit|neutral|Bearer |paradise.project.name: Str\(beta\)' "$tmp/collector-output"; then exit 1; fi
 jq '.projects.alpha.assignments=[]' "$tmp/projects.json" > "$tmp/revoked"
 mv "$tmp/revoked" "$tmp/projects.json"
 test "$(post runtime alice "$root")" = 403
+test "$(read_trace alice alpha)" = 403
+sql alpha_owner alpha_state -c "SELECT result FROM paradise_trace.inspections WHERE run_id='$run' ORDER BY result" | paste -sd, | grep -Fx 'denied,missing,read'

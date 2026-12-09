@@ -39,6 +39,8 @@ source integration/routing/verify
 install_routing_fixture
 source integration/routing/trace-records
 install_trace_fixture
+source integration/telemetry/privacy
+exercise_privacy
 if [[ ${1:-} == --trace-ingress ]]; then (source integration/telemetry/ingress); fi
 # Reinstalling into a live database must fail without changing its schema.
 if sql alpha_owner alpha_state -v project_name=wrong -v project_database=alpha_state -v writer_role=alpha_writer < config/state/v1.sql > "$tmp/migration" 2>&1; then exit 1; fi

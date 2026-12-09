@@ -24,6 +24,7 @@ import (
 )
 
 type Config struct {
+	Inspect                              bool
 	Project, Database, Domain, Collector string
 	Policy                               *project.Policy
 	Verifier                             *identity.Verifier
@@ -116,10 +117,49 @@ func (s ingress) observe(w http.ResponseWriter, r *http.Request) {
 		rand.Read(id[:])
 		b.SpanID = hex.EncodeToString(id[:])
 	}
+	var store *routing.Store
+	var category *string
+	if s.Inspect {
+		key, parseErr := uuid.Parse(r.Header.Get("Idempotency-Key"))
+		if parseErr != nil || key == uuid.Nil || key.String() != r.Header.Get("Idempotency-Key") {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if source != "runtime" {
+			b.SpanID = observationID(source, run, key)
+		}
+		store, err = routing.Open(ctx, s.Database, s.Project)
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		defer store.Close(ctx)
+		labels, err := store.AllowedCapture(ctx)
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		body, category, err = redactCapture(body, labels)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+	}
 	span, err := telemetry.BindSpan(b, body)
 	if err != nil {
 		w.WriteHeader(400)
 		return
+	}
+	if store != nil {
+		keep, err := store.KeepSpan(ctx, b, p, span, category)
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if !keep {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 	}
 	if err = s.export(ctx, span); err != nil {
 		w.WriteHeader(503)
