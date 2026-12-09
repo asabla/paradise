@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/asabla/paradise/internal/contract"
+	"github.com/asabla/paradise/internal/credential"
 )
 
 func main() {
@@ -20,7 +21,18 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: paradise frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | render-session --namespace NAMESPACE --session UUID --timeout-seconds N MANIFEST | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
+		return errors.New("usage: paradise frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | render-session --namespace NAMESPACE --session UUID --timeout-seconds N MANIFEST | render-credential-grant GRANT | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
+	}
+	if args[0] == "render-credential-grant" && len(args) == 2 {
+		data, err := os.ReadFile(args[1])
+		if err != nil {
+			return err
+		}
+		grant, err := credential.Parse(data)
+		if err != nil {
+			return err
+		}
+		return writeJSON(out, grant.Policy())
 	}
 	if args[0] == "provision-project" {
 		return provisionProject(args[1:], out)

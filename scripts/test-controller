@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+mode=${1:-lifecycle}
+if [[ $# -gt 1 || ( $mode != lifecycle && $mode != --credential-grants ) ]]; then
+  echo 'usage: test-controller [--credential-grants]' >&2
+  exit 2
+fi
 cd "${BASH_SOURCE[0]%/*}/.."
 ./scripts/local status >/dev/null
 export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
@@ -36,7 +41,8 @@ docker build -q -t "$repo:test" -f config/controller/Dockerfile "$tmp"
 docker push "$repo:test" >/dev/null
 digest=$(docker inspect "$repo:test" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
 "${k[@]}" apply -f config/controller/rbac.yaml
-kubectl set image -f config/controller/deployment.yaml --local "controller=$registry:5000/paradise-controller@$digest" -o yaml | "${k[@]}" apply -f -
+kubectl set image -f config/controller/deployment.yaml --local "controller=$registry:5000/paradise-controller@$digest" -o json |
+ jq --arg mode "$mode" 'if $mode=="--credential-grants" then .spec.template.spec.containers[0].args+=["--enable-credential-grants"] else . end'  | "${k[@]}" apply -f -
 "${k[@]}" scale deploy/paradise-controller --replicas=2
 "${k[@]}" rollout status deploy/paradise-controller --timeout=2m
 test "$(kubectl auth can-i get secrets --as="system:serviceaccount:$ns:paradise-controller" -n "$ns" || true)" = no
@@ -67,6 +73,10 @@ test "$(uid "sa/$agent")" = "$foreign"
 "${k[@]}" get sa "$agent" -o json | jq -e '(.metadata.ownerReferences|length)==0' >/dev/null
 "${k[@]}" delete sa "$agent"
 observed 1 True
+if [[ $mode == --credential-grants ]]; then
+  integration/credential/verify "$ns" "$agent" "$image" "$tmp"
+  exit 0
+fi
 owner=$(uid "agent/$agent")
 children() {
   "${k[@]}" get "sa/$agent" "netpol/$agent" "deploy/$agent" "svc/$agent" -o json |
