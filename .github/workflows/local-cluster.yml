@@ -18,6 +18,8 @@ on:
       - 'quality/runtime-discovery/**'
       - 'config/crd/**'
       - 'cmd/paradise-controller/**'
+      - 'cmd/paradise-release-worker/**'
+      - 'internal/releaseworker/**'
       - 'internal/controller/**'
       - 'internal/credential/**'
       - 'integration/credential/**'

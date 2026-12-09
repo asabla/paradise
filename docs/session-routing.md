@@ -33,3 +33,31 @@ Each project has its own database. Row locks on the source Agent serialize
 promotion, binding, completion and retirement. The workload checkpoint
 writer has no routing grants. The database functions serve trusted control
 plane callers. Kubernetes observations and verification happen in those callers.
+
+## Stage and observe a Kubernetes service
+
+Build the worker command with `go build ./cmd/paradise-release-worker`. Use a
+trusted project operator's Kubernetes context. The source Agent and
+AgentRelease must exist in the same project namespace. Retain the returned
+worker UID when registering the route.
+
+```sh
+./paradise-release-worker --context "$KUBE_CONTEXT" --namespace "$NAMESPACE" \
+  --release "$RELEASE" --release-uid "$RELEASE_UID" stage > worker.json
+./paradise-release-worker --context "$KUBE_CONTEXT" --namespace "$NAMESPACE" \
+  --release "$RELEASE" --release-uid "$RELEASE_UID" \
+  --worker-uid "$(jq -er .workerUID worker.json)" ready
+```
+
+Staging creates an independent Agent with the release's exact specification
+and a release-specific name. Its Pods use the normal reconciler, project
+admission, quota and isolation policies. A credential grant for the source
+Agent does not match this worker's UID. The worker survives deletion of the
+source or release record. Clean up the observed worker after successful route
+retirement. Restrict changes to these managed Agents to the platform operator.
+
+A ready observation checks the release, source and worker UIDs, the exact
+workload settings and current controller generation. Recheck signed evidence
+and runtime compatibility before promotion. Stage returns a conflict if a
+worker already exists. Recover the original returned UID from the trusted
+operator's request record before retrying readiness or registering a route.
