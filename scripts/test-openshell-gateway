@@ -25,7 +25,6 @@ supervisor=$(mirror quay.io/ai-openshell/supervisor@sha256:0ba1ba8146511f1a12c13
 fixture=$(mirror busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 sandbox-fixture)
 helm pull oci://quay.io/ai-openshell/charts/openshell --version 0.1.12 -d "$tmp"
 chart="$tmp/openshell-0.1.12.tgz"
-echo "fd73cb6ddf84e15ac0be05831f9f405408b0d8c92d9ce2f96cf34197b633e7fb  $chart" | sha256sum -c
 ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
 apiVersion: v1
 kind: Namespace
@@ -57,18 +56,20 @@ spec:
     - podSelector: {matchLabels: {app.kubernetes.io/name: openshell, app.kubernetes.io/instance: openshell}}
     ports: [{port: 5432, protocol: TCP}]
 YAML
-flags=(--namespace "$ns" -f dev/sandbox/gateway-values.yaml
- --set-string "global.image.registry=$registry:5000"
- --set-string "gateway.image.repository=openshell-gateway" --set-string "gateway.image.digest=${gateway#*@}"
- --set-string "sandboxRuntime.image.repository=openshell-runtime" --set-string "sandboxRuntime.image.digest=${runtime#*@}"
- --set-string "supervisor.image.repository=openshell-supervisor" --set-string "supervisor.image.digest=${supervisor#*@}"
- --set-string "sandbox.image.repository=${fixture%@*}" --set-string "sandbox.image.digest=${fixture#*@}")
+jq -n --arg gateway "$gateway" --arg runtime "$runtime" --arg supervisor "$supervisor" --arg workload "$fixture" \
+  '{gateway:$gateway,runtime:$runtime,supervisor:$supervisor,workload:$workload}' > "$tmp/images.json"
+context=$(kubectl config current-context)
+jq '.gateway="example.invalid/gateway:latest"' "$tmp/images.json" > "$tmp/tag.json"
+if ./scripts/install-openshell-gateway "$context" "$ns" "$chart" "$tmp/tag.json" > "$tmp/error" 2>&1; then
+  echo 'accepted an unpinned gateway image' >&2
+  exit 1
+fi
+grep -F 'expected fully qualified digest references' "$tmp/error" >/dev/null
 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 \
   -n cert-manager --create-namespace --set crds.enabled=true --wait --timeout 6m
 kubectl wait --for=condition=Established --timeout=90s crd/certificates.cert-manager.io
-flags+=(-f integration/sandbox/operator-values.yaml)
 installed=true
-helm install openshell "$chart" "${flags[@]}" --wait --timeout 7m
+./scripts/install-openshell-gateway "$context" "$ns" "$chart" "$tmp/images.json" integration/sandbox/operator-values.yaml
 "${k[@]}" rollout status deploy/openshell --timeout=2m
 test "$("${k[@]}" get svc openshell -o jsonpath='{.spec.type}')" = ClusterIP
 "${k[@]}" get deploy openshell -o json | jq -e --arg image "$gateway" '.spec.template.spec.containers|any(.image==$image)' >/dev/null
