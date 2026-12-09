@@ -6,3 +6,6 @@ rules:
   - apiGroups: [agents.paradise.dev]
     resources: [agents]
     verbs: [get, list]
+  - apiGroups: [agents.paradise.dev]
+    resources: [agentreleases]
+    verbs: [list]

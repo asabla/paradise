@@ -47,6 +47,27 @@ Read one Agent definition.
 | 404 | The Agent does not exist in the authorized project. |
 | 503 | The project policy or storage is unavailable. |
 
+## `GET /v1/projects/{project}/agents/{agent}/releases`
+
+List immutable release records for the current Agent UID in the authorized project.
+
+| Parameter | Location | Meaning |
+| --- | --- | --- |
+| `project` | path | Administrator-configured project name. |
+| `agent` | path | Name of the Agent in the authorized project. |
+| `limit` | query | Maximum number of entries to return. |
+| `cursor` | query | Continuation from the preceding page in this project. |
+
+| HTTP status | Response |
+| --- | --- |
+| 200 | `ReleasePage` Successful read. |
+| 400 | The page request is invalid. |
+| 401 | A valid API access token is required. |
+| 403 | The caller has no project grant for this operation. |
+| 404 | The Agent does not exist in the authorized project. |
+| 410 | The list snapshot has expired. Restart pagination. |
+| 503 | The project policy or storage is unavailable. |
+
 ## `POST /v1/projects/{project}/agents/{agent}/retirements`
 
 Submit or poll an audited Agent retirement. Requires the opt-in retirement endpoint and an operator grant. Persistent data is retained.

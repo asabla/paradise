@@ -132,5 +132,7 @@ spec:
         required:
         - spec
         type: object
+    selectableFields:
+    - jsonPath: .spec.agentUID
     served: true
     storage: true
