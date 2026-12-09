@@ -3,6 +3,7 @@ package contract
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 )
 
@@ -17,15 +18,32 @@ type List struct {
 
 // Render returns resources without applying them to a cluster.
 func Render(m Manifest, namespace string) (List, error) {
-	if err := m.Validate(); err != nil {
-		return List{}, err
-	}
 	if !dnsName.MatchString(namespace) {
 		return List{}, errors.New("namespace must be a lowercase DNS label, 1–40 characters")
+	}
+	return render(m, namespace, "")
+}
+
+var kubeNamespace = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+
+// RenderOwned binds workload selectors to an API-assigned UID in the Agent's namespace.
+func RenderOwned(m Manifest, namespace, uid string) (List, error) {
+	if !kubeNamespace.MatchString(namespace) || !kubeNamespace.MatchString(uid) {
+		return List{}, errors.New("invalid Kubernetes namespace or owner UID")
+	}
+	return render(m, namespace, uid)
+}
+
+func render(m Manifest, namespace, uid string) (List, error) {
+	if err := m.Validate(); err != nil {
+		return List{}, err
 	}
 	name := m.Metadata.Name
 	s := m.Spec
 	labels := Object{"app.kubernetes.io/name": name, "app.kubernetes.io/managed-by": "paradise"}
+	if uid != "" {
+		labels["agents.paradise.dev/uid"] = uid
+	}
 	meta := Object{"name": name, "namespace": namespace, "labels": labels}
 	resources := Object{"cpu": fmt.Sprintf("%dm", s.Resources.CPUMillicores), "memory": fmt.Sprintf("%dMi", s.Resources.MemoryMiB)}
 	probe := Object{"httpGet": Object{"path": "/healthz", "port": "http"}, "periodSeconds": 10}

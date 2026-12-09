@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "${BASH_SOURCE[0]%/*}/.."
+./scripts/local status >/dev/null
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+[[ -s $KUBECONFIG && -s .paradise-local/id ]] || { echo 'Run ./scripts/local up first' >&2; exit 1; }
+cluster="paradise-$(cut -c1-8 .paradise-local/id)"
+registry="$cluster-registry"
+kubectl apply -f config/crd/agents.paradise.dev_agents.yaml
+kubectl wait --for=condition=Established --timeout=60s crd/agents.agents.paradise.dev
+ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata:
+  generateName: paradise-controller-test-
+YAML
+)
+k=(kubectl -n "$ns")
+tmp=$(mktemp -d)
+cleanup() {
+  result=$?
+  if ((result!=0)); then
+    "${k[@]}" get agent,deploy,pod -o wide || true
+    "${k[@]}" logs -l app.kubernetes.io/name=paradise-controller --tail=35 || true
+  fi
+  rm -rf "$tmp"
+  kubectl delete namespace "$ns" --timeout=2m || result=1
+  exit "$result"
+}
+trap cleanup EXIT
+port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).HostPort}}' "$registry")
+repo="127.0.0.1:$port/paradise-controller"
+CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$tmp/paradise-controller" ./cmd/paradise-controller
+docker build -q -t "$repo:test" -f config/controller/Dockerfile "$tmp"
+docker push "$repo:test" >/dev/null
+digest=$(docker inspect "$repo:test" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
+"${k[@]}" apply -f config/controller/rbac.yaml
+kubectl set image -f config/controller/deployment.yaml --local "controller=$registry:5000/paradise-controller@$digest" -o yaml | "${k[@]}" apply -f -
+"${k[@]}" scale deploy/paradise-controller --replicas=2
+"${k[@]}" rollout status deploy/paradise-controller --timeout=2m
+test "$(kubectl auth can-i get secrets --as="system:serviceaccount:$ns:paradise-controller" -n "$ns" || true)" = no
+test "$(kubectl auth can-i patch deployments --as="system:serviceaccount:$ns:paradise-controller" -n paradise-local || true)" = no
+
+image=$(kubectl -n paradise-local get deploy document-assistant -o jsonpath='{.spec.template.spec.containers[0].image}')
+agent=runtime-check
+fixture=internal/contract/testdata/v1alpha1/document-assistant.json
+jq --arg name "$agent" --arg image "$image" '.metadata.name=$name|.spec.image=$image' "$fixture" > "$tmp/agent.json"
+uid() { "${k[@]}" get "$1" -o jsonpath='{.metadata.uid}'; }
+observed() {
+  local expected=$1 ready=$2
+  for ((i=0;i<120;i++)); do
+    if "${k[@]}" get "agent/$agent" -o json | jq -e --argjson gen "$expected" --arg ready "$ready" '
+      .metadata.generation==$gen and .status.observedGeneration==$gen and
+      any(.status.conditions[]?; .type=="Ready" and .observedGeneration==$gen and .status==$ready) and
+      (if $ready=="True" then .status.supportedCapabilities==["health"] else (.status.supportedCapabilities|length)==0 end)' >/dev/null; then return; fi
+    sleep 1
+  done
+  echo "Timed out waiting for Ready=$ready at generation $expected" >&2
+  return 1
+}
+"${k[@]}" create sa "$agent"
+foreign=$(uid "sa/$agent")
+"${k[@]}" create -f "$tmp/agent.json"
+"${k[@]}" wait "agent/$agent" --for='jsonpath={.status.conditions[?(@.type=="Ready")].reason}=OwnershipConflict' --timeout=90s
+test "$(uid "sa/$agent")" = "$foreign"
+"${k[@]}" get sa "$agent" -o json | jq -e '(.metadata.ownerReferences|length)==0' >/dev/null
+"${k[@]}" delete sa "$agent"
+observed 1 True
+owner=$(uid "agent/$agent")
+children() {
+  "${k[@]}" get "sa/$agent" "netpol/$agent" "deploy/$agent" "svc/$agent" -o json |
+    jq -er --arg owner "$owner" 'if all(.items[];any(.metadata.ownerReferences[]?;.uid==$owner and .controller)) then [.items[].metadata.uid]|join("/") else error("wrong owner") end'
+}
+original=$(children)
+for i in 1 2 3; do "${k[@]}" apply --server-side -f "$tmp/agent.json" & jobs[$i]=$!; done
+for job in "${jobs[@]}"; do wait "$job"; done
+"${k[@]}" rollout restart deploy/paradise-controller
+"${k[@]}" rollout status deploy/paradise-controller --timeout=2m
+"${k[@]}" delete pod -l "agents.paradise.dev/uid=$owner" --timeout=2m
+"${k[@]}" rollout status "deploy/$agent" --timeout=2m
+observed 1 True
+test "$(children)" = "$original"
+# An immutable reference to an absent manifest forces a real failed rollout.
+bad="${image%@*}@sha256:$(printf '%064d' 0)"
+"${k[@]}" patch "agent/$agent" --type=merge -p "$(jq -nc --arg i "$bad" '{spec:{image:$i}}')"
+observed 2 False
+"${k[@]}" patch "agent/$agent" --type=merge -p "$(jq -nc --arg i "$image" '{spec:{image:$i}}')"
+observed 3 True
+test "$(children)" = "$original"
+"${k[@]}" delete "agent/$agent" --cascade=foreground --timeout=90s
+for resource in sa netpol deploy svc; do
+  "${k[@]}" wait --for=delete "$resource/$agent" --timeout=90s
+done
