@@ -64,3 +64,5 @@ jq --arg name "$agent" '.metadata.name=$name' "$fixture" | "${k[@]}" create -f -
 request replay-old-target "$uid" "$rv"
 "${k[@]}" wait --for='jsonpath={.status.phase}=Rejected' agentretirement/replay-old-target --timeout=60s
 test "$("${k[@]}" get agent/"$agent" -o jsonpath='{.metadata.uid}')" != "$uid"
+
+./scripts/test-lifecycle-audit --project-retirement "$ns"

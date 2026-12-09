@@ -41,3 +41,31 @@ the reason that the worker could not perform the requested retirement.
 Prepared survives controller restart. Kubernetes finalizers keep resources
 pending until their owning service finishes cleanup. The worker retries and
 does not remove another controller's finalizers.
+
+## Project API
+
+Set `--enable-retirement`, `--project-policy` and `--audit-dsn-file` on
+the API. Bind its Kubernetes service account to the retirement operator Role
+in each enabled project namespace. The API can submit and observe the request.
+The separate worker owns deletion. Install the [audit schema](lifecycle-audit.md)
+and choose retention before enabling this route.
+
+Send `POST /v1/projects/{project}/agents/{agent}/retirements` with the
+project operator's bearer token, a canonical UUID in `Idempotency-Key` and a
+JSON object containing the exact `uid` and `resourceVersion` from the revision
+you intend to remove. A missing grant returns 403. An invalid body or key
+returns 400. A stale revision or a key already bound to another target in
+this project returns 409. An unavailable initial audit write returns 503 and
+prevents submission.
+
+The response includes the request ID header, a machine-readable code and the
+operation name for an accepted request. HTTP 202 means the worker is pending.
+Repeat the same authenticated request to observe the outcome. HTTP 200 with
+`retirement_complete` confirms cleanup. Concurrent retries produce one
+Kubernetes request. The API checks current project membership on every retry.
+
+The audit database records the verified principal and the result of each API
+attempt. A submitted mutation has a committed received event before Kubernetes
+creation. Denied and malformed attempts carry no unverified target UID or
+revision. The worker's immutable request and status retain the outcome if the
+client disconnects before polling it.
