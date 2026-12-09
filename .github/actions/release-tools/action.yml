@@ -1,0 +1,17 @@
+name: Candidate packaging tools
+description: Install the release versions of Helm and Syft with archive verification
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        set -euo pipefail
+        mkdir -p release-tools
+        curl -fsSL --retry 3 https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz -o release-tools/helm.tgz
+        curl -fsSL --retry 3 https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz -o release-tools/syft.tgz
+        echo '6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  release-tools/helm.tgz' | sha256sum -c
+        echo 'ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b  release-tools/syft.tgz' | sha256sum -c
+        tar -xzf release-tools/helm.tgz --strip-components=1 -C release-tools linux-amd64/helm
+        tar -xzf release-tools/syft.tgz -C release-tools syft
+        echo "$RUNNER_TEMP/release-tools" >> "$GITHUB_PATH"

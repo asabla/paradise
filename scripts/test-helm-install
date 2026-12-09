@@ -36,9 +36,16 @@ crd=$(kubectl get crd agents.agents.paradise.dev -o jsonpath='{.metadata.uid}')
 registry="paradise-$(cut -c1-8 .paradise-local/id)-registry"
 port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).HostPort}}' "$registry")
 repo="127.0.0.1:$port/control-plane"
-docker build -t "$repo:fixture" -f deploy/Dockerfile .
-docker push "$repo:fixture" >/dev/null
-digest=$(docker inspect "$repo:fixture" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
+if [[ -n ${PARADISE_RC_IMAGE:-} ]]; then
+  [[ $PARADISE_RC_IMAGE =~ ^ghcr.io/[a-z0-9._/-]+@(sha256:[0-9a-f]{64})$ ]] || exit 2
+  digest=${BASH_REMATCH[1]}
+  skopeo copy --preserve-digests --dest-tls-verify=false "docker://$PARADISE_RC_IMAGE" "docker://$repo:fixture"
+  test "$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$repo:fixture")" = "$digest"
+else
+  docker build -t "$repo:fixture" -f deploy/Dockerfile .
+  docker push "$repo:fixture" >/dev/null
+  digest=$(docker inspect "$repo:fixture" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
+fi
 image="$registry:5000/control-plane@$digest"
 identity="identity.$infra.svc"
 api="core-api.$infra.svc"
@@ -71,7 +78,7 @@ jq -n --arg ns "$project_ns" --arg issuer "$issuer" --arg subject "$subject" \
 "${k[@]}" rollout status deployment/identity --timeout=4m
 jq -n --arg ns "$project_ns" --arg img "$image" --arg issuer "$issuer" \
  '{image:$img,projectNamespace:$ns,api:{issuer:$issuer,audience:"paradise-api",projectPolicyConfigMap:"project-policy",tlsSecret:"public-api-tls",issuerCAConfigMap:"site-ca"}}' > "$tmp/values.json"
-chart=deploy/charts/paradise
+chart=${PARADISE_RC_CHART:-deploy/charts/paradise}
 helm lint "$chart" --kube-version 1.37.3 -n "$infra" -f "$tmp/values.json"
 if helm template core "$chart" --kube-version 1.37.3 -n "$infra" -f "$tmp/values.json" --set image=mutable:latest >/dev/null 2>&1; then exit 1; fi
 helm template core "$chart" --kube-version 1.37.3 -n "$infra" -f "$tmp/values.json" | kubectl apply --dry-run=server -f - >/dev/null

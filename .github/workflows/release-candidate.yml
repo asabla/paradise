@@ -1,0 +1,134 @@
+name: Release candidate
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/release-candidate.yml'
+      - '.github/actions/release-tools/**'
+      - 'scripts/package-candidate'
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full reviewed main commit
+        required: true
+      version:
+        description: Candidate version
+        required: true
+        default: 0.5.0-rc.1
+permissions:
+  contents: read
+concurrency:
+  group: candidate-${{ github.event.pull_request.number || 'publication' }}
+  cancel-in-progress: false
+jobs:
+  packaging:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: .go-version
+      - uses: ./.github/actions/release-tools
+      - run: scripts/package-candidate 0.5.0-rc.1 "$RUNNER_TEMP/candidate"
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.revision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+      issues: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check candidate scope and acceptance report
+        run: |
+          set -euo pipefail
+          [[ $VERSION =~ ^0\.5\.0-rc\.[1-9][0-9]*$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues?milestone=1&state=open&per_page=100" --jq '.[].number' > "$RUNNER_TEMP/open-issues"
+          test -z "$(grep -Ev '^(2|13|64)$' "$RUNNER_TEMP/open-issues")"
+          test -s "release/$VERSION/acceptance.md"
+          test -s "release/$VERSION/compatibility.md"
+          test -s "release/$VERSION/changes.md"
+          if git show-ref --verify --quiet "refs/tags/v$VERSION"; then
+            echo 'Candidate tag already exists' >&2
+            exit 1
+          fi
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: .go-version
+      - uses: ./.github/actions/release-tools
+      - uses: ./.github/actions/local-tools
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: v3.1.6
+      - name: Assemble and sign immutable artifacts
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/candidate"
+          scripts/package-candidate "$VERSION" "$out"
+          cp "release/$VERSION/"{acceptance,compatibility,changes}.md "$out/"
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image="$repo/control-plane"
+          docker build --build-arg "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image:$GITHUB_SHA" -f deploy/Dockerfile .
+          docker push "$image:$GITHUB_SHA"
+          image_ref=$(docker inspect "$image:$GITHUB_SHA" | jq -er --arg prefix "$image@" '.[0].RepoDigests[] | select(startswith($prefix))')
+          helm push "$out/paradise-$VERSION.tgz" "oci://$repo/charts" > "$RUNNER_TEMP/chart-push" 2>&1
+          chart_digest=$(sed -nE 's/^Digest: (sha256:[a-f0-9]{64})$/\1/p' "$RUNNER_TEMP/chart-push")
+          [[ $chart_digest =~ ^sha256:[a-f0-9]{64}$ ]]
+          chart_ref="$repo/charts/paradise@$chart_digest"
+          identity="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/release-candidate.yml@refs/heads/main"
+          for ref in "$image_ref" "$chart_ref"; do
+            cosign sign --yes "$ref"
+            cosign verify --certificate-identity "$identity" --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref" >/dev/null
+          done
+          syft "registry:$image_ref" --source-name paradise-control-plane --source-version "$VERSION" -q -o "spdx-json=$out/control-plane.spdx.json"
+          jq -n --arg image "$image_ref" --arg chart "$chart_ref" --arg commit "$GITHUB_SHA" '{image:$image,chart:$chart,revision:$commit}' > "$out/oci.json"
+          echo "PARADISE_RC_IMAGE=$image_ref" >> "$GITHUB_ENV"
+          echo "PARADISE_RC_CHART=$out/paradise-$VERSION.tgz" >> "$GITHUB_ENV"
+          echo "IMAGE_NAME=$image" >> "$GITHUB_ENV"
+          echo "IMAGE_DIGEST=${image_ref##*@}" >> "$GITHUB_ENV"
+          echo "CHART_NAME=${chart_ref%@*}" >> "$GITHUB_ENV"
+          echo "CHART_DIGEST=$chart_digest" >> "$GITHUB_ENV"
+          (cd "$out" && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS")
+          mv "$RUNNER_TEMP/SHA256SUMS" "$out/"
+          cosign sign-blob --yes --bundle "$out/SHA256SUMS.sigstore.json" "$out/SHA256SUMS"
+          cosign verify-blob --bundle "$out/SHA256SUMS.sigstore.json" --certificate-identity "$identity" --certificate-oidc-issuer https://token.actions.githubusercontent.com "$out/SHA256SUMS"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: ${{ runner.temp }}/candidate/*
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-name: ${{ env.IMAGE_NAME }}
+          subject-digest: ${{ env.IMAGE_DIGEST }}
+          push-to-registry: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-name: ${{ env.CHART_NAME }}
+          subject-digest: ${{ env.CHART_DIGEST }}
+          push-to-registry: true
+      - name: Qualify the published image digest and packaged chart
+        run: |
+          set -euo pipefail
+          command -v skopeo >/dev/null || sudo apt-get install -y skopeo
+          ./scripts/local up
+          ./scripts/test-helm-install
+      - if: always()
+        run: if [[ -f .paradise-local/id ]]; then ./scripts/local down; fi
+      - name: Publish the verified prerelease
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/candidate"
+          (cd "$out" && sha256sum -c SHA256SUMS)
+          gh attestation verify "$out/paradise-linux-amd64" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-candidate.yml"
+          gh release create "v$VERSION" "$out"/* --target "$GITHUB_SHA" --prerelease --title "Paradise v$VERSION" --notes-file "$out/changes.md"
