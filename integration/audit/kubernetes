@@ -14,6 +14,8 @@ k3d cluster create "$cluster" --no-lb --api-port 127.0.0.1:0 \
   --k3s-arg '--kube-apiserver-arg=audit-log-path=/var/log/paradise-audit.log@server:0' \
   --k3s-arg '--kube-apiserver-arg=audit-log-mode=blocking@server:0' --wait
 k3d kubeconfig get "$cluster" > "$KUBECONFIG"
+api_port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "6443/tcp") 0).HostPort}}' "k3d-$cluster-server-0")
+kubectl config set-cluster "k3d-$cluster" --server="https://127.0.0.1:$api_port" >/dev/null
 admin(){ docker exec -i "$db" psql -X -AtqU postgres -v ON_ERROR_STOP=1 "$@"; }
 admin < config/audit/workspaces-v1.sql
 admin < config/audit/read-v1.sql
