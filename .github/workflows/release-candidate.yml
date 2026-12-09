@@ -5,6 +5,7 @@ on:
       - '.github/workflows/release-candidate.yml'
       - '.github/actions/release-tools/**'
       - 'scripts/package-candidate'
+      - 'deploy/Dockerfile'
   workflow_dispatch:
     inputs:
       revision:
@@ -29,6 +30,10 @@ jobs:
         with:
           go-version-file: .go-version
       - uses: ./.github/actions/release-tools
+      - name: Verify the standalone runtime host image
+        run: |
+          docker build --target runtime-host -t paradise-host:fixture -f deploy/Dockerfile .
+          docker run --rm paradise-host:fixture --help 2>&1 | grep -F -- -framework-socket
       - run: scripts/package-candidate 0.5.0-rc.1 "$RUNNER_TEMP/candidate"
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.revision
@@ -83,19 +88,26 @@ jobs:
           docker build --build-arg "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image:$GITHUB_SHA" -f deploy/Dockerfile .
           docker push "$image:$GITHUB_SHA"
           image_ref=$(docker inspect "$image:$GITHUB_SHA" | jq -er --arg prefix "$image@" '.[0].RepoDigests[] | select(startswith($prefix))')
+          host="$repo/runtime-host"
+          docker build --target runtime-host --build-arg "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$host:$GITHUB_SHA" -f deploy/Dockerfile .
+          docker push "$host:$GITHUB_SHA"
+          host_ref=$(docker inspect "$host:$GITHUB_SHA" | jq -er --arg prefix "$host@" '.[0].RepoDigests[] | select(startswith($prefix))')
           helm push "$out/paradise-$VERSION.tgz" "oci://$repo/charts" > "$RUNNER_TEMP/chart-push" 2>&1
           chart_digest=$(sed -nE 's/^Digest: (sha256:[a-f0-9]{64})$/\1/p' "$RUNNER_TEMP/chart-push")
           [[ $chart_digest =~ ^sha256:[a-f0-9]{64}$ ]]
           chart_ref="$repo/charts/paradise@$chart_digest"
           identity="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/release-candidate.yml@refs/heads/main"
-          for ref in "$image_ref" "$chart_ref"; do
+          for ref in "$image_ref" "$host_ref" "$chart_ref"; do
             cosign sign --yes "$ref"
             cosign verify --certificate-identity "$identity" --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref" >/dev/null
           done
           syft "registry:$image_ref" --source-name paradise-control-plane --source-version "$VERSION" -q -o "spdx-json=$out/control-plane.spdx.json"
-          jq -n --arg image "$image_ref" --arg chart "$chart_ref" --arg commit "$GITHUB_SHA" '{image:$image,chart:$chart,revision:$commit}' > "$out/oci.json"
+          syft "registry:$host_ref" --source-name paradise-runtime-host --source-version "$VERSION" -q -o "spdx-json=$out/runtime-host.spdx.json"
+          jq -n --arg host "$host_ref" --arg image "$image_ref" --arg chart "$chart_ref" --arg commit "$GITHUB_SHA" '{image:$image,runtimeHost:$host,chart:$chart,revision:$commit}' > "$out/oci.json"
           echo "PARADISE_RC_IMAGE=$image_ref" >> "$GITHUB_ENV"
           echo "PARADISE_RC_CHART=$out/paradise-$VERSION.tgz" >> "$GITHUB_ENV"
+          echo "HOST_NAME=$host" >> "$GITHUB_ENV"
+          echo "HOST_DIGEST=${host_ref##*@}" >> "$GITHUB_ENV"
           echo "IMAGE_NAME=$image" >> "$GITHUB_ENV"
           echo "IMAGE_DIGEST=${image_ref##*@}" >> "$GITHUB_ENV"
           echo "CHART_NAME=${chart_ref%@*}" >> "$GITHUB_ENV"
@@ -116,6 +128,11 @@ jobs:
         with:
           subject-name: ${{ env.CHART_NAME }}
           subject-digest: ${{ env.CHART_DIGEST }}
+          push-to-registry: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-name: ${{ env.HOST_NAME }}
+          subject-digest: ${{ env.HOST_DIGEST }}
           push-to-registry: true
       - name: Qualify the published image digest and packaged chart
         run: |
