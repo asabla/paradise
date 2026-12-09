@@ -7,7 +7,7 @@ tmp=$2
 image=$(docker inspect --format '{{.Config.Image}}' "$source_container")
 printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$tmp/restore-env"
 target=$(docker run -d --env-file "$tmp/restore-env" "$image")
-trap 'docker rm -f "$target" >/dev/null' EXIT
+trap 'docker rm -fv "$target" >/dev/null' EXIT
 for ((i=0;i<60;i++)); do
   if docker exec "$target" sh -ec 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q'; then break; fi
   sleep 1
