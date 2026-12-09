@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	telemetry "github.com/asabla/paradise/api/telemetry/v1"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -138,6 +140,8 @@ func TestRuntime(t *testing.T) {
 	if observed.State != "paused" || observed.Approval == "" || observed.Session == "" {
 		t.Fatal("missing pending approval or session")
 	}
+	s.call("bob", "GET", path+"/observation", nil, 409, nil)
+	s.call("worker", "GET", path+"/observation", nil, 404, nil)
 	approval := path + "/approvals/" + observed.Approval
 	s.call("", "GET", path, nil, 401, nil)
 	s.call("worker", "GET", path, nil, 404, nil)
@@ -189,6 +193,15 @@ func TestRuntime(t *testing.T) {
 	s.call("bob", "GET", runs+"/"+svc.ID, nil, 200, &observed)
 	if observed.State != "completed" || observed.Result["value"] != "hello" {
 		t.Fatal("service output")
+	}
+	for _, tc := range []struct{ path, outcome string }{{path, "succeeded"}, {jobPath, "cancelled"}} {
+		var o telemetry.Observation
+		s.call("bob", "GET", tc.path+"/observation", nil, 200, &o)
+		start, e1 := strconv.ParseInt(o.Start, 10, 64)
+		end, e2 := strconv.ParseInt(o.End, 10, 64)
+		if e1 != nil || e2 != nil || start <= 0 || end < start || o.Operation != "invoke_agent" || o.Outcome != tc.outcome || o.Claims["paradise.project.name"] != "alpha" {
+			t.Fatal("incorrect authoritative operation interval")
+		}
 	}
 	// A new connection at the terminal cursor ends immediately with no more data.
 	res := s.request("bob", "GET", runs+"/"+svc.ID+"/events?after=3", nil, 200)

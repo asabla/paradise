@@ -2,6 +2,9 @@
 package telemetry
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strconv"
@@ -25,12 +28,22 @@ type Binding struct {
 	Links                                           []Link
 }
 
-type observation struct {
+// Observation contains the bounded operation interval reported by a trusted instrument.
+type Observation struct {
+	Outcome   string            `json:"outcome,omitempty"`
 	Operation string            `json:"operation"`
 	Start     string            `json:"startTimeUnixNano"`
 	End       string            `json:"endTimeUnixNano"`
 	Claims    map[string]string `json:"claims,omitempty"`
 }
+
+// Digest binds the canonical observation, including the project and run claims.
+func (o Observation) Digest() string {
+	data, _ := json.Marshal(o)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 type Value struct {
 	String string `json:"stringValue"`
 }
@@ -83,7 +96,7 @@ func BindSpan(b Binding, data []byte) (Span, error) {
 			return Span{}, errors.New("invalid platform span link")
 		}
 	}
-	var o observation
+	var o Observation
 	if len(data) > 8192 {
 		return Span{}, errors.New("observation exceeds 8 KiB")
 	}
@@ -118,6 +131,14 @@ func BindSpan(b Binding, data []byte) (Span, error) {
 	}
 	if b.SessionID != "" {
 		attributes = append(attributes, Attribute{"paradise.session.id", Value{b.SessionID}})
+	}
+	if o.Outcome != "" {
+		switch o.Outcome {
+		case "succeeded", "failed", "cancelled":
+			attributes = append(attributes, Attribute{"paradise.operation.outcome", Value{o.Outcome}})
+		default:
+			return Span{}, errors.New("unsupported observation outcome")
+		}
 	}
 	for k, claim := range o.Claims {
 		match := false

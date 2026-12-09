@@ -54,3 +54,9 @@ Run `paradise-route register-run` with the same project, Agent, issuer, database
 The dispatcher verifies the owner locally and sends a fresh challenge to the observed Pod through the Kubernetes API. The Pod answers using its private run key and the original actor, run and session. The dispatcher checks the signature, the live Pod and container identity, readiness, current project grant and token lifetime before committing the binding. Loss of the original process prevents a new registration. The registered binding is still available for previously verified historical traces.
 
 [Configure project sampling, private trace reads and expiry](trace-inspection.md).
+
+### Verify the runtime's observed interval
+
+The owner can read `GET /runtime/v1/projects/{project}/runs/{run}/observation` with current run access. While the run is active or paused the service returns 409. The authenticated Go host records start, terminal time and outcome around the actual invocation. A cancelled interval ends when the host accepts cancellation. The document contains operation timing and bound project, run and optional session claims. Application input, output, credentials and intermediate events are excluded.
+
+A trusted dispatcher can supply `--observation-file interval.json` with `paradise-route register-run` and the owner's private origin receipt. The pinned Pod must prove the digest of its own terminal observation, in addition to the previously required identity, fresh challenge and release checks. Changing the interval or outcome invalidates that proof. The successful result includes the verified observation for the runtime mTLS reporter to send to ingress. The Pod receives a nonce and optional digest, with no caller token or receipt key. Older ownership challenges keep their existing wire format.

@@ -97,7 +97,16 @@ if $code_first; then check_model_errors; fi
 if [[ $framework == openai-* ]]; then check_sdk_session; fi
 id=$(curl -fsS --config "$tmp/bob.curl" --json '{"profile":"session","input":{"value":"restart","requireApproval":true}}' "$runs" | jq -er .id)
 curl -fsS --config "$tmp/bob.curl" "$runs/$id" | jq -e '.id!=null' >/dev/null
-curl -fsS --config "$tmp/bob.curl" "$runs/$id/origin-receipt" > "$tmp/origin-receipt"
+# Keep the paused run for the eviction check, and attest a separate terminal run.
+done_run=$(curl -fsS --config "$tmp/bob.curl" --json '{"profile":"service","input":{"value":"observed"}}' "$runs" | jq -er .id)
+for ((n=0;n<100;n++)); do
+  code=$(curl -sS --config "$tmp/bob.curl" -o "$tmp/observed-interval" -w '%{http_code}' "$runs/$done_run/observation")
+  [[ $code == 200 ]] && break
+  test "$code" = 409
+  sleep .2
+done
+jq -e '.outcome=="succeeded" and .operation=="invoke_agent"' "$tmp/observed-interval" >/dev/null
+curl -fsS --config "$tmp/bob.curl" "$runs/$done_run/origin-receipt" > "$tmp/origin-receipt"
 export PARADISE_RUNTIME_TEST_NAMESPACE="$ns"
 go test -tags=integration -run '^TestOriginInKubernetes$' -count=1 ./cmd/paradise-route
 uid=$("${k[@]}" get pod runtime -o jsonpath='{.metadata.uid}')

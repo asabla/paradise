@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	telemetry "github.com/asabla/paradise/api/telemetry/v1"
 	"os"
 	"path/filepath"
 	"testing"
@@ -44,17 +45,29 @@ func TestOriginInKubernetes(t *testing.T) {
 		}
 		return ctx
 	}
-	check := func(user, project string, r runproof.Receipt) error {
-		return verifyOrigin(caller(user), cfg, os.Getenv("PARADISE_RUNTIME_TEST_NAMESPACE"), project, 8081, releaseworker.Instance{PodName: "runtime"}, r)
+	check := func(user, project string, r runproof.Receipt, hash string) error {
+		return verifyOrigin(caller(user), cfg, os.Getenv("PARADISE_RUNTIME_TEST_NAMESPACE"), project, 8081, releaseworker.Instance{PodName: "runtime"}, r, hash)
 	}
-	if err := check("bob", "alpha", receipt); err != nil {
+	if err := check("bob", "alpha", receipt, ""); err != nil {
 		t.Fatal(err)
 	}
-	if check("alice", "alpha", receipt) == nil || check("bob", "beta", receipt) == nil {
+	if check("alice", "alpha", receipt, "") == nil || check("bob", "beta", receipt, "") == nil {
 		t.Fatal("foreign origin accepted")
 	}
+	var obs telemetry.Observation
+	bytes, err := os.ReadFile(filepath.Join(dir, "observed-interval"))
+	if err != nil || json.Unmarshal(bytes, &obs) != nil {
+		t.Fatal("missing observed interval")
+	}
+	if err := check("bob", "alpha", receipt, obs.Digest()); err != nil {
+		t.Fatal(err)
+	}
+	obs.End = "1"
+	if check("bob", "alpha", receipt, obs.Digest()) == nil {
+		t.Fatal("altered interval accepted")
+	}
 	receipt.Key = runproof.Random()
-	if check("bob", "alpha", receipt) == nil {
+	if check("bob", "alpha", receipt, "") == nil {
 		t.Fatal("incorrect receipt key accepted")
 	}
 }

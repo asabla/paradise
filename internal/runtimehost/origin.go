@@ -41,6 +41,12 @@ func (h host) origin(w http.ResponseWriter, r *http.Request) {
 	answer := runproof.Answer{MAC: runproof.Random()}
 	h.engine.mu.Lock()
 	rec, err := h.engine.lookup(scope{project: c.Project}, c.Run, false)
+	if err == nil && c.ObservationHash != "" {
+		observed, e := rec.observation()
+		if e != nil || observed.Digest() != c.ObservationHash {
+			err = errTransition
+		}
+	}
 	if err == nil {
 		if result, err := rec.proof().Respond(c, rec.owner.principal.Issuer, rec.owner.principal.Subject); err == nil {
 			answer = result
