@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+gateway_ns=${1:?}
+fixture=${2:?}
+tmp=$(mktemp -d)
+workspace=''
+cleanup(){
+  result=$?
+  if [[ -n $workspace ]]; then kubectl delete ns "$workspace" --timeout=2m || result=1; fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+curl -fsSL --retry 3 https://github.com/ai-openshell/openshell/releases/download/v0.1.12/openshell-x86_64-unknown-linux-musl.tar.gz -o "$tmp/cli.tgz"
+echo "c7a405a031cd2900d04a6489980a01653b6adac003b821dba0d5cc0e46240b5d  $tmp/cli.tgz" | sha256sum -c
+tar -xzf "$tmp/cli.tgz" -C "$tmp" openshell
+helm pull oci://quay.io/ai-openshell/charts/openshell-workspace --version 0.1.12 -d "$tmp"
+chart="$tmp/openshell-workspace-0.1.12.tgz"
+echo "d3c50bedf670386ca90b0e16fc1eb1f846475bc8b72f1f96272971addffdcdd2  $chart" | sha256sum -c
+workspace=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata:
+  generateName: os-work-
+  labels:
+    agents.paradise.dev/openshell-workspace: "true"
+    pod-security.kubernetes.io/enforce: restricted
+YAML
+)
+helm install workspace "$chart" -n "$workspace" --wait --timeout 2m \
+ --set-string gateway.serviceAccount.name=openshell --set-string "gateway.serviceAccount.namespace=$gateway_ns"
+# Only the trusted supervisor can contact the gateway or cluster DNS. The
+# compute driver owns the separate per-sandbox control connection policies.
+kubectl -n "$workspace" apply -f - <<YAML
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress], ingress: [], egress: []}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: supervisor-control-plane}
+spec:
+  podSelector:
+    matchLabels: {openshell.ai/boundary-role: supervisor}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: $gateway_ns}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: openshell, app.kubernetes.io/instance: openshell}}
+      ports: [{port: 8080, protocol: TCP}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: TCP}, {port: 53, protocol: UDP}]
+YAML
+k=(kubectl -n "$gateway_ns")
+"${k[@]}" create -f - <<'YAML'
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: lifecycle-operator}
+spec:
+  secretName: lifecycle-operator
+  commonName: fixture-operator
+  subject: {organizationalUnits: [operator]}
+  duration: 1h
+  renewBefore: 10m
+  privateKey: {algorithm: ECDSA, size: 256}
+  usages: [client auth, digital signature]
+  issuerRef: {name: openshell-ca-issuer, kind: Issuer}
+YAML
+"${k[@]}" wait --for=condition=Ready certificate/lifecycle-operator --timeout=2m
+export XDG_CONFIG_HOME="$tmp/config" XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache"
+tls="$XDG_CONFIG_HOME/openshell/gateways/fixture/mtls"
+mkdir -p "$tls"
+for key in tls.crt tls.key; do
+  "${k[@]}" get secret lifecycle-operator -o json | jq -r --arg key "$key" '.data[$key]' | base64 -d > "$tls/$key"
+done
+"${k[@]}" get secret openshell-server-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > "$tls/ca.crt"
+"$tmp/openshell" gateway add https://127.0.0.1:14443 --local --name fixture
+cli=("$tmp/openshell" --gateway fixture)
+"${cli[@]}" whoami -o json | jq -e 'any(..|strings; .=="fixture-operator" or .=="platform-operator")' >/dev/null
+"${cli[@]}" workspace create --name "$workspace"
+cli+=(--workspace "$workspace")
+"${cli[@]}" sandbox create --name lifecycle --no-auto-providers --from "$fixture" --detach --timeout 150 -- /bin/sleep 300
+"${cli[@]}" sandbox get lifecycle -o json | jq -e 'any(..|strings;.=="lifecycle")' >/dev/null
+resource=$(kubectl -n "$workspace" get sandboxes -o json | jq -er '.items|select(length==1)|.[0].metadata.name')
+kubectl -n "$workspace" wait --for=condition=Ready "sandbox/$resource" --timeout=2m
+kubectl -n "$workspace" get pod -o json | jq -e 'any(.items[]; .metadata.labels["openshell.ai/boundary-role"]=="workload" and
+ .spec.automountServiceAccountToken==false and
+ ([.spec.volumes[]?.projected.sources[]?.serviceAccountToken|select(.!=null)]|length)==0)' >/dev/null
+"${cli[@]}" sandbox stop lifecycle
+for ((i=0;i<60;i++)); do
+  count=$(kubectl -n "$workspace" get pod -o json | jq '.items|length')
+  [[ $count == 0 ]] && break
+  sleep 2
+done
+test "$count" = 0
+"${cli[@]}" sandbox delete lifecycle
+kubectl -n "$workspace" wait --for=delete "sandbox/$resource" --timeout=2m
+kubectl get ns "$workspace" -o json | jq -e '.metadata.labels["agents.paradise.dev/openshell-workspace"]=="true"' >/dev/null
