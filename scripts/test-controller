@@ -77,6 +77,7 @@ if [[ $mode == --credential-grants ]]; then
   integration/credential/verify "$ns" "$agent" "$image" "$tmp"
   exit 0
 fi
+integration/releases/workers "$ns" "$image" "$tmp"
 owner=$(uid "agent/$agent")
 children() {
   "${k[@]}" get "sa/$agent" "netpol/$agent" "deploy/$agent" "svc/$agent" -o json |

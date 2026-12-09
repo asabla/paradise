@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ns=$1 image=$2 tmp=$3
+k=(kubectl -n "$ns")
+ctx=$(kubectl config current-context)
+kubectl apply -f config/crd/agents.paradise.dev_agentreleases.yaml
+kubectl wait --for=condition=Established --timeout=60s crd/agentreleases.agents.paradise.dev
+go build -o "$tmp/release-worker" ./cmd/paradise-release-worker
+source=staging-fixture
+jq --arg name "$source" --arg image "$image" '.metadata.name=$name | .spec.image=$image | .spec.resources={cpuMillicores:100,memoryMiB:128}' \
+   internal/contract/testdata/v1alpha1/document-assistant.json | "${k[@]}" create -f -
+"${k[@]}" get agent "$source" -o json > "$tmp/stage-source.json"
+record() {
+  local name=$1 image=$2
+  jq --arg name "$name" --arg image "$image" '{
+    apiVersion:"agents.paradise.dev/v1alpha1",kind:"AgentRelease",metadata:{name:$name},
+    spec:{agent:.metadata.name,agentUID:.metadata.uid,agentGeneration:.metadata.generation,
+      protocolVersion:"paradise.runtime/v1",provenanceDigest:("sha256:"+("a"*64)),workload:(.spec|.image=$image)}
+  }' "$tmp/stage-source.json" | "${k[@]}" create -f - -o jsonpath='{.metadata.uid}'
+}
+worker() {
+  local name=$1 uid=$2
+  shift 2
+  "$tmp/release-worker" --context "$ctx" --namespace "$ns" --release "$name" --release-uid "$uid" "$@"
+}
+must_deny() {
+  local reason=$1
+  shift
+  if "$@" > "$tmp/worker-error" 2>&1; then echo "expected rejection" >&2; return 1; fi
+  grep -F "$reason" "$tmp/worker-error" >/dev/null
+}
+one=$(record release-one "$image")
+bad=$(record release-unavailable "${image%@*}@sha256:$(printf '%064d' 0)")
+two=$(record release-two "$image")
+for pair in "release-one $one" "release-unavailable $bad" "release-two $two"; do
+  read -r name uid <<< "$pair"
+  worker "$name" "$uid" stage > "$tmp/$name.worker"
+done
+w1=$(jq -er .workerUID "$tmp/release-one.worker")
+w2=$(jq -er .workerUID "$tmp/release-two.worker")
+wb=$(jq -er .workerUID "$tmp/release-unavailable.worker")
+test "$w1" != "$w2"
+for name in release-one release-two; do
+  worker_name=$(jq -er .workerName "$tmp/$name.worker")
+  "${k[@]}" wait "agent/$worker_name" --for=condition=Ready --timeout=120s
+done
+worker release-one "$one" --worker-uid "$w1" ready | jq -e --arg uid "$one" '.releaseUID==$uid' >/dev/null
+worker release-two "$two" --worker-uid "$w2" ready | jq -e --arg uid "$two" '.releaseUID==$uid' >/dev/null
+must_deny 'already exists' worker release-one "$one" stage
+must_deny 'not ready' worker release-unavailable "$bad" --worker-uid "$wb" ready
+must_deny 'identity or specification changed' worker release-one "$one" --worker-uid "$w2" ready
+must_deny 'release identity changed' worker release-one "$two" --worker-uid "$w1" ready
+name=$(jq -er .workerName "$tmp/release-one.worker")
+"${k[@]}" patch agent "$name" --type=merge -p '{"spec":{"replicas":2}}'
+must_deny 'identity or specification changed' worker release-one "$one" --worker-uid "$w1" ready
+worker release-two "$two" --worker-uid "$w2" ready >/dev/null
+"${k[@]}" delete agent "$source" --wait=false
+for name in release-one release-unavailable release-two; do
+  "${k[@]}" delete agent "$(jq -er .workerName "$tmp/$name.worker")" --wait=false
+done
