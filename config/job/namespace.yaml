@@ -4,8 +4,10 @@ metadata:
   name: paradise-jobs
 spec:
   podSelector:
-    matchLabels:
-      agents.paradise.dev/workload-profile: job
+    matchExpressions:
+      - key: agents.paradise.dev/workload-profile
+        operator: In
+        values: [job, session]
   policyTypes: [Ingress, Egress]
   ingress: []
   egress: []
