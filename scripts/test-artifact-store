@@ -25,12 +25,15 @@ s3image=chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a2089
 printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$tmp/env"
 pg=$(docker run -d --env-file "$tmp/env" -p 127.0.0.1::5432 "$pgimage")
 containers+=("$pg")
-for server in source target; do
+start_s3(){
+  local server=$1 c
   c=$(docker run -d --user 0:0 --mount "type=bind,source=$tmp/s3.json,target=/etc/fixture.json,readonly" \
     -p 127.0.0.1::8333 "$s3image" server -dir=/data -ip=127.0.0.1 -ip.bind=0.0.0.0 -s3 -s3.config=/etc/fixture.json -volume.max=32 -master.volumeSizeLimitMB=32)
   containers+=("$c")
   printf '127.0.0.1:%s' "$(docker port "$c" 8333/tcp | cut -d: -f2)" > "$tmp/$server"
-done
+}
+start_s3 source
+if [[ ${1:-} != --backup ]]; then start_s3 target; fi
 for ((i=0;i<60;i++)); do
   if docker exec "$pg" sh -ec 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q'; then break; fi
   sleep 1
@@ -48,6 +51,10 @@ for project in alpha beta; do
 done
 export PARADISE_STATE_TEST_DIR="$tmp"
 go test -tags=integration -count=1 -run '^TestPublish$' -timeout=3m ./integration/state
+if [[ ${1:-} == --backup ]]; then
+  source integration/state/project-backup-drill
+  exit 0
+fi
 docker exec "$pg" pg_dump -U postgres -Fc alpha_state > "$tmp/db.archive"
 sql -c 'CREATE DATABASE alpha_restore'
 sql -d alpha_restore -c 'REVOKE ALL ON DATABASE alpha_restore FROM PUBLIC; GRANT CONNECT ON DATABASE alpha_restore TO alpha_writer'

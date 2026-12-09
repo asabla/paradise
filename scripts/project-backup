@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# PostgreSQL and S3 backup for one Paradise project. Run on a trusted operator host.
+set -euo pipefail
+umask 077
+fail(){ echo "$*" >&2; exit 1; }
+[[ $# -ge 2 && $2 =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || fail "usage: project-backup save PROJECT | restore PROJECT SNAPSHOT_ID"
+mode=$1 project=$2
+case "$mode:$#" in save:2) ;; restore:3) [[ $3 =~ ^[0-9a-f]{64}$ ]] || fail "exact restic snapshot ID required";; *) fail "invalid arguments";; esac
+: "${PGSERVICE:?named database service required}" "${PGSERVICEFILE:?database service file required}"
+: "${RESTIC_REPOSITORY:?restic repository required}" "${RESTIC_PASSWORD_FILE:?repository password file required}"
+: "${BACKUP_S3_REMOTE:?rclone remote name required}" "${BACKUP_SCRATCH:?private encrypted scratch directory required}"
+[[ $PGSERVICE =~ ^[a-zA-Z0-9_-]+$ && $BACKUP_S3_REMOTE =~ ^[a-zA-Z0-9_-]+$ ]] || fail "invalid service or remote name"
+[[ -d $BACKUP_SCRATCH && -O $BACKUP_SCRATCH && $(stat -c %a "$BACKUP_SCRATCH") == 700 ]] || fail "scratch directory must belong to this user and have mode 0700"
+stage=$(mktemp -d "$BACKUP_SCRATCH/paradise.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+cd "$stage"
+sql=(psql -X -w -Aqt -v ON_ERROR_STOP=1)
+binding="SELECT p.name || E'\\t' || a.bucket FROM paradise_state.project p CROSS JOIN paradise_state.artifact_store a WHERE p.singleton AND a.singleton AND p.schema_version=1 AND a.binding_version=1"
+acl="SELECT json_build_array(CASE WHEN grantor=0 THEN 'PUBLIC' ELSE pg_get_userbyid(grantor) END, CASE WHEN grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(grantee) END, privilege_type, is_grantable)::text FROM pg_database d CROSS JOIN LATERAL aclexplode(coalesce(d.datacl,acldefault('d',d.datdba))) WHERE d.datname=current_database()"
+inventory="SELECT DISTINCT artifact_sha256 || E'\\t' || artifact_bytes::text FROM paradise_state.checkpoints WHERE artifact_sha256 IS NOT NULL"
+read_binding(){
+  local record
+  record=$(cat binding)
+  bucket=${record#*$'\t'}
+  [[ $bucket =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ && $record == "$project"$'\t'"$bucket" ]] || fail "project or bucket binding mismatch"
+}
+check_object(){
+  local digest=$1 size=$2
+  [[ $digest =~ ^[0-9a-f]{64}$ && $size =~ ^(0|[1-9][0-9]*)$ ]] || fail "invalid object inventory"
+  [[ -f objects/$digest && $(stat -c %s "objects/$digest") == "$size" ]] || fail "object length mismatch"
+  printf '%s  %s\n' "$digest" "objects/$digest" | sha256sum --status -c - || fail "object checksum mismatch"
+}
+if [[ $mode == save ]]; then
+  mkdir objects
+  # The exporting session holds its repeatable-read snapshot until all three
+  # readers have imported it. It never writes application data.
+  coproc SNAP { "${sql[@]}"; }
+  session=$SNAP_PID input=${SNAP[1]} output=${SNAP[0]}
+  printf '%s\n' 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;' 'SELECT pg_export_snapshot();' >&"$input"
+  IFS= read -r snapshot <&"$output"
+  [[ $snapshot =~ ^[0-9A-Fa-f-]+$ ]] || fail "invalid PostgreSQL snapshot"
+  query_snapshot(){
+    "${sql[@]}" -v snap="$snapshot" <<SQL
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET TRANSACTION SNAPSHOT :'snap';
+$1;
+COMMIT;
+SQL
+  }
+  query_snapshot "$binding" >binding
+  read_binding
+  query_snapshot "$acl" | LC_ALL=C sort >database.acl
+  query_snapshot "$inventory" | LC_ALL=C sort >inventory
+  pg_dump --no-password --format=custom --snapshot="$snapshot" >database.dump
+  printf '%s\n' 'ROLLBACK;' '\q' >&"$input"
+  wait "$session"
+  while IFS=$'\t' read -r digest size; do
+    [[ $digest =~ ^[0-9a-f]{64}$ ]] || fail "invalid object digest"
+    rclone copyto "$BACKUP_S3_REMOTE:$bucket/checkpoints/sha256/$digest" "objects/$digest"
+    check_object "$digest" "$size"
+  done <inventory
+  # restic abandons the snapshot if its producer fails. Keep the JSON summary
+  # with the exact snapshot ID in the site's protected backup ledger.
+  restic backup --json --tag "paradise-project-$project" --stdin-filename project.tar --stdin-from-command -- \
+    tar -cf - binding database.acl inventory database.dump objects
+  exit
+fi
+# The operator supplies a fresh, fenced target with the same database grants.
+empty=$("${sql[@]}" -c "SELECT current_database() NOT IN ('postgres','template0','template1') AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname NOT LIKE 'pg_%' AND nspname NOT IN ('public','information_schema')) AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace='public'::regnamespace) AND NOT EXISTS (SELECT FROM pg_proc WHERE pronamespace='public'::regnamespace)")
+[[ $empty == t ]] || fail "restore requires a fresh dedicated database"
+restic dump "$3" project.tar | tar --no-same-owner --no-same-permissions -xf -
+read_binding
+"${sql[@]}" -c "$acl" | LC_ALL=C sort | cmp - database.acl || fail "target database grants differ"
+rclone lsf --max-depth 1 "$BACKUP_S3_REMOTE:$bucket" >target-list
+[[ ! -s target-list ]] || fail "restore requires an empty destination bucket"
+while IFS=$'\t' read -r digest size; do check_object "$digest" "$size"; done <inventory
+while IFS=$'\t' read -r digest size; do
+  key="$BACKUP_S3_REMOTE:$bucket/checkpoints/sha256/$digest"
+  rclone copyto --immutable "objects/$digest" "$key"
+  actual=$(rclone cat "$key" | sha256sum)
+  [[ ${actual%% *} == "$digest" ]] || fail "destination object verification failed"
+done <inventory
+pg_restore --single-transaction --exit-on-error --no-password --dbname="service=$PGSERVICE" <database.dump
+"${sql[@]}" -c "$binding" | cmp - binding
+"${sql[@]}" -c "$inventory" | LC_ALL=C sort | cmp - inventory

@@ -15,6 +15,7 @@ import (
 
 	"github.com/asabla/paradise/state/checkpoint"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -154,5 +155,18 @@ func TestIndependentRestore(t *testing.T) {
 	r, err := s.Restore(t.Context(), "shared", 1)
 	if err != nil || r.Request != req || r.Revision != 1 || r.Format != "fixture" || r.FormatVersion != 2 || !bytes.Equal(r.Artifact, fixture) || !bytes.Equal(r.Payload, []byte{0, 13, 255}) {
 		t.Fatalf("restored checkpoint is inconsistent: %+v %v", r, err)
+	}
+}
+
+func TestEncryptedRestore(t *testing.T) {
+	s := store(t, database(t, "dr-dsn"), client(t, "recovery", "alpha"), "alpha")
+	r, err := s.Restore(t.Context(), "shared", 1)
+	if err != nil || r.Request != req || r.Format != "fixture" || r.FormatVersion != 2 || !bytes.Equal(r.Artifact, fixture) || !bytes.Equal(r.Payload, []byte{0, 13, 255}) {
+		t.Fatalf("recovered checkpoint does not match the source fixture: %v", err)
+	}
+	err = database(t, "dr-beta-dsn").Ping(t.Context())
+	var denied *pgconn.PgError
+	if !errors.As(err, &denied) || denied.Code != "42501" {
+		t.Fatalf("expected PostgreSQL to deny the other project access: %v", err)
 	}
 }

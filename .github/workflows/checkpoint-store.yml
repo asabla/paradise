@@ -13,6 +13,8 @@ on:
       - 'config/routing/**'
       - 'integration/routing/**'
       - 'scripts/test-checkpoint-store'
+      - 'scripts/project-backup'
+      - 'scripts/install-backup-test-tools'
       - 'scripts/test-artifact-store'
       - 'integration/state/**'
       - 'state/checkpoint/**'
@@ -32,3 +34,6 @@ jobs:
           go-version-file: .go-version
       - run: ./scripts/test-checkpoint-store --trace-ingress
       - run: ./scripts/test-artifact-store
+      - run: |
+          ./scripts/install-backup-test-tools "$RUNNER_TEMP/backup-tools"
+          PATH="$RUNNER_TEMP/backup-tools:$PATH" ./scripts/test-artifact-store --backup
