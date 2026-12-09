@@ -1,0 +1,8 @@
+{
+  "protocolVersion": "paradise.runtime/v1",
+  "profiles": [
+    {"name":"service","persistence":"process","streaming":true,"cancellation":true,"approvals":true},
+    {"name":"job","persistence":"process","streaming":true,"cancellation":true,"approvals":true},
+    {"name":"session","persistence":"process","streaming":true,"cancellation":true,"approvals":true}
+  ]
+}

@@ -1,0 +1,22 @@
+# Build an ordinary single-image workload using the same Go host as the custom reference.
+build_framework(){
+  local framework=$1
+  case "$framework" in crewai|llamaindex) ;; *) return 2 ;; esac
+  mkdir "$tmp/build"
+  cp -R examples/framework-workers/. "$tmp/build/"
+  cp "$tmp/paradise-reference-runtime" "$tmp/build/paradise-runtime"
+  docker build --build-arg "FRAMEWORK=$framework" -t "$repo:fixture" "$tmp/build"
+}
+configure_framework(){
+  jq '.spec.volumes += [{name:"framework-tmp",emptyDir:{sizeLimit:"128Mi"}}] |
+    .spec.containers[0].volumeMounts += [{name:"framework-tmp",mountPath:"/tmp"}] |
+    .spec.containers[0].resources={limits:{memory:"1Gi",cpu:"1"},requests:{memory:"128Mi",cpu:"100m"}}' \
+    "$tmp/pod" > "$tmp/framework-pod"
+  mv "$tmp/framework-pod" "$tmp/pod"
+  "${k[@]}" create -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: offline-runtime}
+spec: {podSelector: {}, policyTypes: [Egress], egress: []}
+YAML
+}
