@@ -398,6 +398,397 @@
           }
         }
       }
+    },
+    "/v1/projects/{project}/workspaces/{session}": {
+      "get": {
+        "operationId": "readWorkspace",
+        "summary": "Read the owner’s workspace request and observed state.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/project"
+          },
+          {
+            "$ref": "#/components/parameters/workspaceSession"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current request and observed state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid session or request body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "description": "The caller lacks the project operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The workspace is unavailable to this owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Audit or workspace storage is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "createWorkspace",
+        "summary": "Create or retrieve the owner’s workspace request.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/project"
+          },
+          {
+            "$ref": "#/components/parameters/workspaceSession"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current request and observed state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid session or request body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "description": "The caller lacks the project operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The workspace is unavailable to this owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Audit or workspace storage is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{project}/workspaces/{session}/stop": {
+      "post": {
+        "operationId": "stopWorkspace",
+        "summary": "Request that the owner’s workspace stop.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/project"
+          },
+          {
+            "$ref": "#/components/parameters/workspaceSession"
+          },
+          {
+            "$ref": "#/components/parameters/workspaceUID"
+          },
+          {
+            "$ref": "#/components/parameters/workspaceVersion"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current request and observed state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid session or request body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "description": "The caller lacks the project operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The workspace is unavailable to this owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Audit or workspace storage is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The target identity, revision or terminal state prevents this change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{project}/workspaces/{session}/resume": {
+      "post": {
+        "operationId": "resumeWorkspace",
+        "summary": "Request that the owner’s workspace resume.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/project"
+          },
+          {
+            "$ref": "#/components/parameters/workspaceSession"
+          },
+          {
+            "$ref": "#/components/parameters/workspaceUID"
+          },
+          {
+            "$ref": "#/components/parameters/workspaceVersion"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current request and observed state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid session or request body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "description": "The caller lacks the project operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The workspace is unavailable to this owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Audit or workspace storage is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The target identity, revision or terminal state prevents this change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{project}/workspaces/{session}/retire": {
+      "post": {
+        "operationId": "retireWorkspace",
+        "summary": "Retire the exact project workspace as an operator.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/project"
+          },
+          {
+            "$ref": "#/components/parameters/workspaceSession"
+          },
+          {
+            "$ref": "#/components/parameters/workspaceUID"
+          },
+          {
+            "$ref": "#/components/parameters/workspaceVersion"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current request and observed state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid session or request body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "description": "The caller lacks the project operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The workspace is unavailable to this owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Audit or workspace storage is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The target identity, revision or terminal state prevents this change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -455,6 +846,33 @@
         "schema": {
           "type": "string",
           "format": "uuid"
+        }
+      },
+      "workspaceSession": {
+        "name": "session",
+        "in": "path",
+        "required": true,
+        "description": "Canonical session UUID within the project.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "workspaceUID": {
+        "name": "X-Workspace-UID",
+        "in": "header",
+        "required": true,
+        "description": "Exact workspace request UID.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "workspaceVersion": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "description": "Quoted Kubernetes resource version from the last read.",
+        "schema": {
+          "type": "string"
         }
       }
     },
@@ -847,6 +1265,51 @@
           "protocolVersion",
           "agentGeneration"
         ]
+      },
+      "WorkspaceState": {
+        "type": "object",
+        "required": [
+          "uid",
+          "resourceVersion",
+          "generation",
+          "desired",
+          "phase"
+        ],
+        "properties": {
+          "uid": {
+            "type": "string"
+          },
+          "resourceVersion": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "desired": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkspaceError": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid",
+              "conflict",
+              "unavailable",
+              "denied",
+              "audit_unavailable"
+            ]
+          }
+        }
       }
     }
   }

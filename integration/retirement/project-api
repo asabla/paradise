@@ -15,6 +15,11 @@ cleanup() {
 }
 trap cleanup EXIT
 k=(kubectl -n "$ns")
+kubectl apply -f config/crd/agents.paradise.dev_agentworkspaces.yaml
+kubectl wait --for=condition=Established --timeout=60s crd/agentworkspaces.agents.paradise.dev
+"${k[@]}" apply -f config/workspace/requester-role.yaml
+"${k[@]}" create rolebinding workspace-api --role=paradise-workspace-requests --serviceaccount="$ns:retirement-operator"
+docker exec -i "$db" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < config/audit/workspaces-v1.sql
 go build -o "$tmp/api" ./cmd/paradise-api
 "${k[@]}" create token retirement-operator --duration=15m > "$tmp/kube-token"
 kubectl config view --minify --flatten --raw -o json |
@@ -33,7 +38,7 @@ curl -fsS --data-urlencode client_id=paradise-local-cli --data-urlencode grant_t
   jq -er '.access_token | "header = \"Authorization: Bearer "+.+"\""' > "$tmp/curl"
 printf '{"projects":{}}\n' > "$tmp/policy"
 "$tmp/api" --issuer "$issuer" --audience paradise-api --listen 127.0.0.1:13721 \
-  --project-policy "$tmp/policy" --kubeconfig "$tmp/kubeconfig" --enable-retirement --audit-dsn-file "$dsn" &
+  --project-policy "$tmp/policy" --kubeconfig "$tmp/kubeconfig" --enable-retirement --enable-workspaces --audit-dsn-file "$dsn" &
 pids+=($!)
 api=http://127.0.0.1:13721
 curl -fsS --retry 8 --retry-connrefused --config "$tmp/curl" "$api/v1/identity" > "$tmp/principal"
@@ -87,3 +92,6 @@ test "$("${k[@]}" get cm/"$agent" -o jsonpath='{.data.state}')" = known
 test "$(admin -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE request_id='$attempt' AND result='complete' AND target_uid='$uid' AND project='weather' AND issuer='$issuer'")" = 1
 subject=$(jq -er .subject "$tmp/principal")
 test "$(admin -c "SELECT DISTINCT subject FROM paradise_audit.lifecycle_events WHERE request_id='$attempt'")" = "$subject"
+
+source integration/sandbox/project-workspaces
+verify_project_workspaces

@@ -26,12 +26,13 @@ func main() {
 	policyFile := flag.String("project-policy", "", "administrator-controlled project assignments file")
 	kubeconfig := flag.String("kubeconfig", "", "explicit kubeconfig for project reads (default: in-cluster credentials)")
 	enableRetirement := flag.Bool("enable-retirement", false, "enable audited, project-scoped Agent retirement")
+	workspaces := flag.Bool("enable-workspaces", false, "enable audited project workspace requests")
 	auditDSN := flag.String("audit-dsn-file", "", "operator-controlled lifecycle audit database configuration")
 	flag.Parse()
 	var store *audit.Store
-	if *enableRetirement {
+	if *enableRetirement || *workspaces {
 		if *policyFile == "" || *auditDSN == "" {
-			log.Fatal("retirement requires --project-policy and --audit-dsn-file")
+			log.Fatal("mutations require --project-policy and --audit-dsn-file")
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		var err error
@@ -50,7 +51,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/identity", verifier.Handler())
 	if *policyFile != "" {
-		handler, err := projectHandler(*issuer, *policyFile, *kubeconfig, store)
+		handler, err := projectHandler(*issuer, *policyFile, *kubeconfig, store, *enableRetirement, *workspaces)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -60,7 +61,7 @@ func main() {
 	log.Fatal(server.ListenAndServe())
 }
 
-func projectHandler(issuer, path, kubeconfig string, store *audit.Store) (http.Handler, error) {
+func projectHandler(issuer, path, kubeconfig string, store *audit.Store, retire, workspaces bool) (http.Handler, error) {
 	policy, err := project.OpenPolicy(path, issuer)
 	if err != nil {
 		return nil, fmt.Errorf("load project policy: %w", err)
@@ -90,7 +91,12 @@ func projectHandler(issuer, path, kubeconfig string, store *audit.Store) (http.H
 		return reads, nil
 	}
 	mux := http.NewServeMux()
-	(project.Retirements{Policy: policy, Client: reader, Audit: store}).Register(mux)
+	if retire {
+		(project.Retirements{Policy: policy, Client: reader, Audit: store}).Register(mux)
+	}
+	if workspaces {
+		(project.Workspaces{Policy: policy, Client: reader, Audit: store}).Register(mux)
+	}
 	mux.Handle("/", reads)
 	return mux, nil
 }

@@ -1,0 +1,27 @@
+# Run inside the real project API, identity and audit fixture.
+verify_project_workspaces() {
+  local session=4b63902d-e6cc-433d-b281-3fb856a07cb5
+  local path="$api/v1/projects/weather/workspaces/$session"
+  local uid version
+  policy developer
+  curl -fsS --config "$tmp/curl" -X PUT "$path" > "$tmp/ws-a" & local a=$!
+  curl -fsS --config "$tmp/curl" -X PUT "$path" > "$tmp/ws-b" & local b=$!
+  wait "$a"; wait "$b"
+  uid=$(jq -er .uid "$tmp/ws-a")
+  test "$(jq -er .uid "$tmp/ws-b")" = "$uid"
+  version=$(jq -er .resourceVersion "$tmp/ws-a")
+  jq -e '.desired=="Running" and .phase=="Pending"' "$tmp/ws-a" >/dev/null
+  test "$(curl -sS --config "$tmp/curl" -o /dev/null -w '%{http_code}' "${path/weather/other-project}")" = 403
+  test "$(curl -sS --config "$tmp/curl" -X POST -H "X-Workspace-UID: $uid" -H 'If-Match: "stale"' -o /dev/null -w '%{http_code}' "$path/stop")" = 409
+  curl -fsS --config "$tmp/curl" -X POST -H "X-Workspace-UID: $uid" -H "If-Match: \"$version\"" "$path/stop" > "$tmp/stopped"
+  jq -e '.desired=="Stopped"' "$tmp/stopped" >/dev/null
+  if "${k[@]}" patch "agentworkspace/ws-$session" --type=merge -p '{"spec":{"owner":{"subject":"other"}}}' > "$tmp/ws-error" 2>&1; then return 1; fi
+  grep -F 'workspace ownership is immutable' "$tmp/ws-error" >/dev/null
+  version=$(jq -er .resourceVersion "$tmp/stopped")
+  test "$(curl -sS --config "$tmp/curl" -X POST -H "X-Workspace-UID: $uid" -H "If-Match: \"$version\"" -o /dev/null -w '%{http_code}' "$path/retire")" = 403
+  policy operator
+  curl -fsS --config "$tmp/curl" -X POST -H "X-Workspace-UID: $uid" -H "If-Match: \"$version\"" "$path/retire" > "$tmp/retired"
+  version=$(jq -er .resourceVersion "$tmp/retired")
+  test "$(curl -sS --config "$tmp/curl" -X POST -H "X-Workspace-UID: $uid" -H "If-Match: \"$version\"" -o /dev/null -w '%{http_code}' "$path/resume")" = 409
+  test "$(admin -c "SELECT DISTINCT operation FROM paradise_audit.lifecycle_events WHERE project='weather' AND target_uid='$uid' AND result='accepted' ORDER BY operation" | paste -sd,)" = workspace.create,workspace.retire,workspace.stop
+}

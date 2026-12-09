@@ -127,3 +127,102 @@ Read one Agent’s generation and recorded rollout status.
 | 403 | The caller has no project grant for this operation. |
 | 404 | The Agent does not exist in the authorized project. |
 | 503 | The project policy or storage is unavailable. |
+
+## `GET /v1/projects/{project}/workspaces/{session}`
+
+Read the owner’s workspace request and observed state.
+
+| Parameter | Location | Meaning |
+| --- | --- | --- |
+| `project` | path | Administrator-configured project name. |
+| `session` | path | Canonical session UUID within the project. |
+
+| HTTP status | Response |
+| --- | --- |
+| 200 | `WorkspaceState` Current request and observed state. |
+| 400 | `WorkspaceError` Invalid session or request body. |
+| 401 | A valid API access token is required. |
+| 403 | `WorkspaceError` The caller lacks the project operation. |
+| 404 | `WorkspaceError` The workspace is unavailable to this owner. |
+| 503 | `WorkspaceError` Audit or workspace storage is unavailable. |
+
+## `PUT /v1/projects/{project}/workspaces/{session}`
+
+Create or retrieve the owner’s workspace request.
+
+| Parameter | Location | Meaning |
+| --- | --- | --- |
+| `project` | path | Administrator-configured project name. |
+| `session` | path | Canonical session UUID within the project. |
+
+| HTTP status | Response |
+| --- | --- |
+| 200 | `WorkspaceState` Current request and observed state. |
+| 400 | `WorkspaceError` Invalid session or request body. |
+| 401 | A valid API access token is required. |
+| 403 | `WorkspaceError` The caller lacks the project operation. |
+| 404 | `WorkspaceError` The workspace is unavailable to this owner. |
+| 503 | `WorkspaceError` Audit or workspace storage is unavailable. |
+
+## `POST /v1/projects/{project}/workspaces/{session}/resume`
+
+Request that the owner’s workspace resume.
+
+| Parameter | Location | Meaning |
+| --- | --- | --- |
+| `project` | path | Administrator-configured project name. |
+| `session` | path | Canonical session UUID within the project. |
+| `X-Workspace-UID` | header | Exact workspace request UID. |
+| `If-Match` | header | Quoted Kubernetes resource version from the last read. |
+
+| HTTP status | Response |
+| --- | --- |
+| 200 | `WorkspaceState` Current request and observed state. |
+| 400 | `WorkspaceError` Invalid session or request body. |
+| 401 | A valid API access token is required. |
+| 403 | `WorkspaceError` The caller lacks the project operation. |
+| 404 | `WorkspaceError` The workspace is unavailable to this owner. |
+| 409 | `WorkspaceError` The target identity, revision or terminal state prevents this change. |
+| 503 | `WorkspaceError` Audit or workspace storage is unavailable. |
+
+## `POST /v1/projects/{project}/workspaces/{session}/retire`
+
+Retire the exact project workspace as an operator.
+
+| Parameter | Location | Meaning |
+| --- | --- | --- |
+| `project` | path | Administrator-configured project name. |
+| `session` | path | Canonical session UUID within the project. |
+| `X-Workspace-UID` | header | Exact workspace request UID. |
+| `If-Match` | header | Quoted Kubernetes resource version from the last read. |
+
+| HTTP status | Response |
+| --- | --- |
+| 200 | `WorkspaceState` Current request and observed state. |
+| 400 | `WorkspaceError` Invalid session or request body. |
+| 401 | A valid API access token is required. |
+| 403 | `WorkspaceError` The caller lacks the project operation. |
+| 404 | `WorkspaceError` The workspace is unavailable to this owner. |
+| 409 | `WorkspaceError` The target identity, revision or terminal state prevents this change. |
+| 503 | `WorkspaceError` Audit or workspace storage is unavailable. |
+
+## `POST /v1/projects/{project}/workspaces/{session}/stop`
+
+Request that the owner’s workspace stop.
+
+| Parameter | Location | Meaning |
+| --- | --- | --- |
+| `project` | path | Administrator-configured project name. |
+| `session` | path | Canonical session UUID within the project. |
+| `X-Workspace-UID` | header | Exact workspace request UID. |
+| `If-Match` | header | Quoted Kubernetes resource version from the last read. |
+
+| HTTP status | Response |
+| --- | --- |
+| 200 | `WorkspaceState` Current request and observed state. |
+| 400 | `WorkspaceError` Invalid session or request body. |
+| 401 | A valid API access token is required. |
+| 403 | `WorkspaceError` The caller lacks the project operation. |
+| 404 | `WorkspaceError` The workspace is unavailable to this owner. |
+| 409 | `WorkspaceError` The target identity, revision or terminal state prevents this change. |
+| 503 | `WorkspaceError` Audit or workspace storage is unavailable. |
