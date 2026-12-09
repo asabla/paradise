@@ -36,14 +36,16 @@ type ingress struct {
 }
 
 func New(c Config) (http.Handler, error) {
-	dest, err := url.Parse(c.Collector)
-	if err != nil || dest.Hostname() == "" || dest.User != nil || dest.RawQuery != "" || dest.Fragment != "" || dest.Path != "/v1/traces" || (dest.Scheme != "https" && !(dest.Scheme == "http" && net.ParseIP(dest.Hostname()).IsLoopback())) {
-		return nil, errors.New("configure an HTTPS collector OTLP trace endpoint or an explicit loopback test endpoint")
+	if !c.Inspect || c.Collector != "" {
+		dest, err := url.Parse(c.Collector)
+		if err != nil || dest.Hostname() == "" || dest.User != nil || dest.RawQuery != "" || dest.Fragment != "" || dest.Path != "/v1/traces" || (dest.Scheme != "https" && !(dest.Scheme == "http" && net.ParseIP(dest.Hostname()).IsLoopback())) {
+			return nil, errors.New("configure an HTTPS collector OTLP trace endpoint or an explicit loopback test endpoint")
+		}
 	}
 	if len(validation.IsDNS1123Subdomain(c.Domain)) != 0 || len(validation.IsDNS1123Label(c.Project)) != 0 || c.Policy == nil || c.Verifier == nil || c.Database == "" {
 		return nil, errors.New("invalid trace ingress configuration")
 	}
-	if _, err = c.Policy.ProvisioningNamespace(c.Project); err != nil {
+	if _, err := c.Policy.ProvisioningNamespace(c.Project); err != nil {
 		return nil, err
 	}
 	s := ingress{c, &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, make(chan struct{}, 16)}
@@ -161,9 +163,11 @@ func (s ingress) observe(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err = s.export(ctx, span); err != nil {
-		w.WriteHeader(503)
-		return
+	if s.Collector != "" {
+		if err := s.export(ctx, span); err != nil {
+			w.WriteHeader(503)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(telemetry.Link{TraceID: b.TraceID, SpanID: b.SpanID})

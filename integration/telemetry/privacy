@@ -4,6 +4,7 @@ exercise_privacy() (
   sql postgres postgres -c 'CREATE ROLE alpha_trace_reader LOGIN'
   sql alpha_owner alpha_state -v project_name=alpha -v project_database=alpha_state -v writer_role=alpha_writer \
     -v router_role=alpha_router -v reader_role=alpha_trace_reader -v ingress_role=alpha_ingress < config/telemetry/inspection-v1.sql
+  sql alpha_owner alpha_state -v project_database=alpha_state -v project_name=alpha -v ingress_role=alpha_ingress < config/telemetry/erasure-v1.sql
   admin(){ sql alpha_owner alpha_state -c "$1"; }
   issuer=https://identity.invalid
   root_span=$(cut -d'|' -f6 <<< "$registered_trace")

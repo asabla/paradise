@@ -21,7 +21,7 @@ func run() error {
 	flag.StringVar(&c.Project, "project", "", "project served by this ingress")
 	flag.StringVar(&c.Domain, "trust-domain", "", "expected SPIFFE trust domain")
 	flag.StringVar(&c.Database, "database", "", "project trace lookup database connection file")
-	flag.StringVar(&c.Collector, "collector", "", "private collector OTLP/HTTP trace URL")
+	flag.StringVar(&c.Collector, "collector", "", "private collector OTLP/HTTP trace URL (optional with --inspect)")
 	issuer := flag.String("issuer", "", "trusted Keycloak issuer")
 	audience := flag.String("audience", "", "required bearer audience")
 	policy := flag.String("project-policy", "", "project policy file")
