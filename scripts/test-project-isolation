@@ -26,10 +26,24 @@ echo '{"pods":"5","requests.cpu":"2","requests.memory":"2Gi","persistentvolumecl
 provision() {
  "$tmp/paradise" provision-project --project "$1" --project-policy "$tmp/projects" --issuer https://issuer.example.invalid --quota "$tmp/limits" --kubeconfig "$KUBECONFIG"
 }
+# Policy bindings are observed asynchronously by the API server. Exercise the
+# documented idempotent retry only while the first provisioning is fail-closed.
+provision_after_install() {
+  local ns=$1 deadline=$((SECONDS + 45)) ready
+  until provision "$ns" > "$tmp/provision" 2>&1; do
+    if (( SECONDS >= deadline )) || ! grep -Eq '^paradise: project (Pod|Secret) admission is not enforcing the token boundary$' "$tmp/provision"; then
+      cat "$tmp/provision" >&2
+      return 1
+    fi
+    ready=$(kubectl get ns "$ns" -o jsonpath='{.metadata.labels.agents\.paradise\.dev/provisioned}')
+    [[ $ready == false ]] || { echo 'namespace opened before admission enforcement' >&2; return 1; }
+    sleep 1
+  done
+}
 if provision foreign > "$tmp/foreign" 2>&1; then echo 'adopted existing namespace' >&2; exit 1; fi
 grep -F 'different owner' "$tmp/foreign" >/dev/null
 for ns in "$alpha" "$beta"; do
-  provision "$ns"
+  provision_after_install "$ns"
   old=$(kubectl -n "$ns" get netpol/paradise-default-deny -o jsonpath='{.metadata.uid}')
   provision "$ns"
   test "$(kubectl -n "$ns" get netpol/paradise-default-deny -o jsonpath='{.metadata.uid}')" = "$old"
