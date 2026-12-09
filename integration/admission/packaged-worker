@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+image=$1 root=$2 tmp=$3
+node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+tar -C "$tmp/layout" -cf - . | docker exec -i "$node" k3s ctr -n k8s.io images import --base-name "${image%@*}" --digests -
+docker exec "$node" k3s ctr -n k8s.io images list -q | grep -Fx "$image" >/dev/null
+k=(kubectl -n admission-test)
+jq '.spec.containers[0].imagePullPolicy="Never" | .spec.containers[0].securityContext.readOnlyRootFilesystem=true' "$tmp/pod.json" | "${k[@]}" create -f -
+"${k[@]}" wait pod/signed-probe --for=condition=Ready --timeout=90s
+"${k[@]}" port-forward pod/signed-probe 18273:8080 > "$tmp/discovery-forward" 2>&1 & forward=$!
+trap 'kill "$forward" 2>/dev/null || true; wait "$forward" || true' EXIT
+curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:18273/healthz >/dev/null
+"$tmp/discover" --url http://127.0.0.1:18273 --expect "$root/examples/reference-agent/capabilities.json"
+jq '.profiles=[{name:"service",persistence:"none"}]' "$root/examples/reference-agent/capabilities.json" > "$tmp/false-profile"
+if "$tmp/discover" --url http://127.0.0.1:18273 --expect "$tmp/false-profile" > "$tmp/mismatch" 2>&1; then exit 1; fi
+grep -F 'differ from expected' "$tmp/mismatch" >/dev/null
+"${k[@]}" delete pod signed-probe --timeout=60s

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Build a flat, standard-library Go package on a disposable project-free worker.
+set -euo pipefail
+umask 077
+if [[ $# != 3 || -z $1 || ! -d $2 || -e $3 || -L $3 ]]; then
+  echo 'usage: build-go-worker KUBE_CONTEXT SOURCE_DIRECTORY NEW_EXECUTABLE' >&2; exit 2
+fi
+root=$(cd "$(dirname "$0")/.." && pwd)
+context=$1
+source=$(cd "$2" && pwd)
+output=$3
+ns=$(kubectl --context "$context" create -f - -o jsonpath='{.metadata.name}' <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata:
+  generateName: paradise-build-
+  labels: {pod-security.kubernetes.io/enforce: restricted}
+YAML
+)
+k=(kubectl --context "$context" -n "$ns")
+tmp=$(mktemp "${output}.XXXXXXXX")
+cleanup() {
+  result=$?
+  rm -f -- "$tmp"
+  kubectl --context "$context" delete namespace "$ns" --timeout=2m >/dev/null || result=1
+  exit "$result"
+}
+trap cleanup EXIT
+files=()
+for file in "$source"/*.go "$source"/*.json; do
+  [[ -f $file && ! -L $file ]] || continue
+  files+=("--from-file=$file")
+done
+((${#files[@]})) || { echo 'no Go source or embedded JSON found' >&2; exit 1; }
+"${k[@]}" create configmap build-source "${files[@]}" >/dev/null
+"${k[@]}" create -f "$root/config/build/worker.yaml" >/dev/null
+"${k[@]}" wait --for=condition=Ready pod/build --timeout=225s
+"${k[@]}" exec build -c collect -- sh -ec 'test -f /out/agent && test ! -L /out/agent && head -c 268435457 /out/agent' > "$tmp"
+test "$(wc -c < "$tmp")" -le 268435456
+chmod 0555 "$tmp"
+ln -- "$tmp" "$output"
