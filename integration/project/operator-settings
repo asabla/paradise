@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+audit_dir=$1 container=$2 port=$3 access=$4 alpha=$5 beta=$6 issuer=$7
+admin() { docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -AtqU postgres "$@"; }
+for migration in workspaces-v1 read-v1 kubernetes-v1 approvals-v1 deployments-v1 settings-v1; do
+  admin -v writer_role=audit_writer < "config/audit/$migration.sql"
+done
+reader_password=$(openssl rand -hex 32)
+printf "CREATE ROLE settings_reader LOGIN PASSWORD '%s';\n" "$reader_password" | admin
+admin -v reader_role=settings_reader -v writer_role=audit_writer -v project_name=alpha < config/audit/grant-reader.sql
+admin -v reader_role=settings_reader -v project_name=alpha < config/audit/grant-settings-reader.sql
+printf 'postgres://settings_reader:%s@127.0.0.1:%s/postgres?sslmode=disable\n' "$reader_password" "$port" > "$audit_dir/reader"
+jq -er .subject "$access/alice.identity" > "$audit_dir/administrator"
+jq --argjson members '[]' '.projects.alpha.assignments=$members' "$access/policy.json" > "$audit_dir/projects.json"
+kubectl -n "$alpha" create configmap settings-policy --from-file="$audit_dir/projects.json"
+kubectl -n "$alpha" create configmap paradise-model-budget --from-literal=project=alpha --from-literal=model=internal-local --from-literal=dailyOutputTokens=2500
+kubectl apply -f config/crd/agents.paradise.dev_agentworkspaces.yaml
+kubectl wait --for=condition=Established crd/agentworkspaces.agents.paradise.dev
+kubectl -n "$alpha" create serviceaccount settings
+kubectl -n "$alpha" apply -f config/settings/role.yaml
+kubectl -n "$alpha" create rolebinding settings --role=paradise-settings --serviceaccount="$alpha:settings"
+kubectl -n "$alpha" create token settings --duration=20m > "$audit_dir/kube-token"
+kubectl config view --minify --flatten --raw -o json |
+  jq --rawfile token "$audit_dir/kube-token" '.users=[{name:"settings",user:{token:($token|rtrimstr("\n"))}}]|.contexts[0].context.user="settings"' > "$audit_dir/kubeconfig"
+for check in "get secrets $alpha" "get configmap/settings-policy $beta" "list configmaps $alpha"; do
+  read -r verb resource namespace <<< "$check"
+  test "$(kubectl --kubeconfig="$audit_dir/kubeconfig" auth can-i "$verb" "$resource" -n "$namespace")" = no
+done
+go build -o "$audit_dir/settings" ./cmd/paradise-settings
+origin=http://127.0.0.1:19361
+"$audit_dir/settings" --listen 127.0.0.1:19361 --origin "$origin" --project alpha --policy-namespace "$alpha" \
+  --policy-configmap settings-policy --issuer "$issuer" --audience paradise-api --admin-subject-file "$audit_dir/administrator" \
+  --audit-writer "$audit_dir/writer" --audit-reader "$audit_dir/reader" --kubeconfig "$audit_dir/kubeconfig" &
+server=$!
+trap 'kill "$server" 2>/dev/null || true' EXIT
+curl --fail --silent --show-error --retry 10 --retry-connrefused "$origin/frameworks" >/dev/null
+# Refresh the disposable identities after the database and Go build have finished.
+for user in alice bob; do
+  curl -fsS --data-urlencode client_id=paradise-local-cli --data-urlencode grant_type=password \
+    --data-urlencode "username=$user" --data-urlencode password@"$access/password" "$issuer/protocol/openid-connect/token" |
+    jq -erj .access_token > "$access/$user.token"
+done
+jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$access/alice.token" > "$access/alice.curl"
+(cd quality && PARADISE_SETTINGS_URL="$origin" PARADISE_SETTINGS_DIR="$access" PARADISE_SETTINGS_NS="$alpha" \
+ npx --no-install playwright test settings-live.spec.ts)
+subject=$(jq -er .subject "$access/bob.identity")
+actor=$(jq -er .subject "$access/alice.identity")
+test "$(admin -v subject="$subject" -v actor="$actor" <<'SQL'
+SELECT count(DISTINCT operation) FROM paradise_audit.lifecycle_events
+WHERE project='alpha' AND subject=:'actor' AND agent=:'subject' AND result='accepted'
+AND operation IN ('membership.set','membership.remove');
+SQL
+)" = 2
+# The initial write is mandatory. A fresh, correctly confirmed ticket still fails with audit offline.
+curl -fsS --config "$access/alice.curl" -H "Origin: $origin" --data-urlencode action=review \
+  --data-urlencode subject="$subject" --data-urlencode role=developer "$origin/settings/alpha" > "$audit_dir/review"
+python3 -c 'import re,sys; sys.stdout.write(re.search(r"name=\"ticket\" value=\"([^\"]+)\"",open(sys.argv[1]).read()).group(1))' "$audit_dir/review" > "$audit_dir/ticket"
+test -s "$audit_dir/ticket"
+admin -c 'REVOKE INSERT(subject) ON paradise_audit.lifecycle_events FROM audit_writer'
+before=$(kubectl -n "$alpha" get configmap settings-policy -o jsonpath='{.metadata.resourceVersion}')
+test "$(curl -s --config "$access/alice.curl" -H "Origin: $origin" -o /dev/null -w '%{http_code}' \
+  --data-urlencode action=apply --data-urlencode confirm="$subject" --data-urlencode ticket@"$audit_dir/ticket" "$origin/settings/alpha")" = 503
+test "$(kubectl -n "$alpha" get configmap settings-policy -o jsonpath='{.metadata.resourceVersion}')" = "$before"

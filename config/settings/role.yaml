@@ -1,0 +1,16 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: paradise-settings
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["settings-policy"]
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["paradise-model-budget"]
+    verbs: ["get"]
+  - apiGroups: ["agents.paradise.dev"]
+    resources: ["agentworkspaces"]
+    verbs: ["list"]

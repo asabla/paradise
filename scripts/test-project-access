@@ -133,6 +133,9 @@ replacement=$(read_revision)
 jq -e --argjson old "$changed" '.uid!=$old.uid and .resourceVersion!=$old.resourceVersion' <<< "$replacement" >/dev/null
 kubectl -n "$alpha" delete agent/snapshot-insert --timeout=60s
 
+if [[ ${PARADISE_SETTINGS_BROWSER:-} == 1 ]]; then
+  ./scripts/test-lifecycle-audit --settings "$tmp" "$alpha" "$beta" "$issuer"
+fi
 ./integration/project/revisions "$tmp" "$alpha" "$beta"
 integration/project/releases "$tmp" "$alpha" "$beta"
 if [[ ${PARADISE_PORTAL_BROWSER:-} == 1 ]]; then

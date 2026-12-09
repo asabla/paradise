@@ -90,7 +90,12 @@ func (p *Policy) read() (document, error) {
 	if err != nil {
 		return d, err
 	}
-	if len(data) > limit {
+	return decodePolicy(data, p.issuer)
+}
+
+func decodePolicy(data []byte, issuer string) (document, error) {
+	var d document
+	if len(data) > 1<<20 {
 		return d, errors.New("project policy exceeds 1 MiB")
 	}
 	problems, err := strictjson.UnmarshalStrict(data, &d)
@@ -111,7 +116,7 @@ func (p *Policy) read() (document, error) {
 		used[cfg.Namespace] = true
 		subjects := make(map[string]bool)
 		for _, a := range cfg.Assignments {
-			if a.Issuer != p.issuer || a.Subject == "" || subjects[a.Subject] || (a.Role != viewer && a.Role != developer && a.Role != operator) {
+			if a.Issuer != issuer || a.Subject == "" || subjects[a.Subject] || (a.Role != viewer && a.Role != developer && a.Role != operator) {
 				return d, fmt.Errorf("invalid or duplicate assignment in project %q", name)
 			}
 			subjects[a.Subject] = true
