@@ -8,7 +8,7 @@
 | Packaging | Helm 4.3.3. Linux amd64 control-plane and framework-host images. The Go 1.27.5 CLI is packaged for Linux amd64 and arm64. The cluster integration runner uses Linux amd64. |
 | Build environment | Dependency locks and container base digests are part of each starter. The checkout pins its development Go and Node versions. Framework images select their own interpreter and SDK. |
 
-See the [installation guide](../../docs/helm-install.md), [cluster qualification](https://github.com/asabla/paradise/pull/189) and [quickstarts](../../docs/quickstarts.md).
+See the [installation guide](https://github.com/asabla/paradise/blob/v0.5.0-rc.1/docs/helm-install.md), [cluster qualification](https://github.com/asabla/paradise/pull/189) and [quickstarts](https://github.com/asabla/paradise/blob/v0.5.0-rc.1/docs/quickstarts.md).
 
 ## Framework profiles
 
@@ -27,12 +27,12 @@ See the [installation guide](../../docs/helm-install.md), [cluster qualification
 | Eve | Node, Eve 1.10.0 with Workflow World Postgres 5.6.1 | The native application owns its session, schedule and deployment-specific workflow queues. The Paradise channel checks identity and project grant. An approved document tool uses its assigned OpenShell workspace. |
 | Custom OCI | Go reference and the versioned runtime protocol | The minimal starter provides health and discovery. A custom implementation advertises the operations and persistence modes it serves. |
 
-The framework host advertises service, job and session capabilities at runtime. Recovery of a completed checkpoint requires the configured project store. A process-only profile loses its run state when the host exits. Self-hosted Eve uses its own HTTP session and Workflow interfaces. Read the [runtime contract](../../docs/runtime-protocol.md), [framework host guide](../../docs/framework-worker.md), [Claude guide](../../docs/claude-worker.md) and [Eve guide](../../docs/eve-runtime.md).
+The framework host advertises service, job and session capabilities at runtime. Recovery of a completed checkpoint requires the configured project store. A process-only profile loses its run state when the host exits. Self-hosted Eve uses its own HTTP session and Workflow interfaces. Read the [runtime contract](https://github.com/asabla/paradise/blob/v0.5.0-rc.1/docs/runtime-protocol.md), [framework host guide](https://github.com/asabla/paradise/blob/v0.5.0-rc.1/docs/framework-worker.md), [Claude guide](https://github.com/asabla/paradise/blob/v0.5.0-rc.1/docs/claude-worker.md) and [Eve guide](https://github.com/asabla/paradise/blob/v0.5.0-rc.1/docs/eve-runtime.md).
 
 ## Inference, interoperability and site settings
 
-The in-cluster CPU qualification runs vLLM 0.35.0 with the pinned SmolLM2-135M-Instruct weights. Native adapter fixtures also use controlled provider responses to exercise cancellation, disconnects, invalid replies and known token counts. The external-provider path requires explicit credentials, endpoint, budget and site qualification. [Model gateway](../../docs/local-inference.md)
+The in-cluster CPU qualification runs vLLM 0.35.0 with the pinned SmolLM2-135M-Instruct weights. Native adapter fixtures also use controlled provider responses to exercise cancellation, disconnects, invalid replies and known token counts. The external-provider path requires explicit credentials, endpoint, budget and site qualification. [Model gateway](https://github.com/asabla/paradise/blob/v0.5.0-rc.1/docs/local-inference.md)
 
-A2A 1.0 supports the documented single-text-part HTTP+JSON task flow. AG-UI serves the documented user text and server-sent event flow. MCP connections use explicitly granted read-only operations. See the per-operation [protocol matrix](../../docs/protocol-clients.md) and [MCP configuration](../../docs/mcp-connections.md).
+A2A 1.0 supports the documented single-text-part HTTP+JSON task flow. AG-UI serves the documented user text and server-sent event flow. MCP connections use explicitly granted read-only operations. See the per-operation [protocol matrix](https://github.com/asabla/paradise/blob/v0.5.0-rc.1/docs/protocol-clients.md) and [MCP configuration](https://github.com/asabla/paradise/blob/v0.5.0-rc.1/docs/mcp-connections.md).
 
-Operators choose trusted issuers, project assignments, storage classes, retention periods, allowed external destinations, backup schedules and recovery objectives. Recovery drills use synthetic data on independent storage. Size those targets against the site's own workload and restore measurements. [Project recovery](../../docs/project-backups.md) · [Upgrade and rollback](../../docs/upgrade-runbook.md)
+Operators choose trusted issuers, project assignments, storage classes, retention periods, allowed external destinations, backup schedules and recovery objectives. Recovery drills use synthetic data on independent storage. Size those targets against the site's own workload and restore measurements. [Project recovery](https://github.com/asabla/paradise/blob/v0.5.0-rc.1/docs/project-backups.md) · [Upgrade and rollback](https://github.com/asabla/paradise/blob/v0.5.0-rc.1/docs/upgrade-runbook.md)
