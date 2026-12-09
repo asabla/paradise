@@ -1,0 +1,26 @@
+# Sourced by the routing conformance fixture in the scoped project database.
+trace_run=87bcff92-a44f-4f97-a74d-69b2fcf00eb3
+trace_register(){
+  sql alpha_router alpha_state -c "SELECT paradise_trace.record_run('$route_agent','$session2','$worker2','$1','$trace_run','https://identity.invalid','$2')"
+}
+trace_lookup(){
+  sql alpha_ingress "${2:-alpha_state}" -c "SELECT * FROM paradise_trace.lookup_run('$trace_run','https://identity.invalid','$1')"
+}
+install_trace_fixture(){
+  sql postgres postgres -c 'CREATE ROLE alpha_ingress LOGIN'
+  sql alpha_owner alpha_state -v project_name=alpha -v project_database=alpha_state -v writer_role=alpha_writer \
+    -v router_role=alpha_router -v ingress_role=alpha_ingress < config/telemetry/runs-v1.sql
+  expect_routing_error 'query returned no rows' trace_register container://replacement alice
+  trace_register container://first alice & local a=$!
+  trace_register container://first alice & local b=$!
+  wait "$a"; wait "$b"
+  expect_routing_error 'conflicts with original binding' trace_register container://first bob
+  test -z "$(trace_lookup bob)"
+  expect_routing_error 'permission denied for database' trace_lookup alice beta_state
+  expect_routing_error 'permission denied for schema' sql alpha_writer alpha_state -c 'SELECT * FROM paradise_trace.runs'
+  expect_routing_error 'permission denied for table' sql alpha_ingress alpha_state -c 'SELECT * FROM paradise_trace.runs'
+  expect_routing_error 'permission denied for function' sql alpha_ingress alpha_state -c "SELECT paradise_trace.record_run(NULL,NULL,NULL,NULL,NULL,NULL,NULL)"
+  registered_trace=$(trace_lookup alice)
+  test "$(cut -d'|' -f1-4 <<<"$registered_trace")" = "alpha|$route_agent|$release2|$session2"
+  grep -Eq '\|[0-9a-f]{32}\|[0-9a-f]{16}$' <<< "$registered_trace"
+}
