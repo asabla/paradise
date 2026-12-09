@@ -13,6 +13,13 @@ test('review an immutable image and publish a new project Agent', async ({page},
     headers: {...await route.request().allHeaders(), authorization: 'Bearer ' + token}
   }));
   await page.goto(origin + '/projects/alpha/new');
+  await page.getByText('Check a local build', {exact:true}).click();
+  const receipt = page.getByLabel('Local build receipt');
+  await receipt.setInputFiles(join(fixture!, 'build-failed.json'));
+  await expect(page.getByRole('status')).toContainText('Local build failed');
+  await receipt.setInputFiles(join(fixture!, 'build-ready.json'));
+  await expect(page.getByRole('status')).toContainText('Local image built');
+  await expect(page.getByLabel('Signed image digest')).toHaveValue('');
   await page.getByLabel('Agent name').fill('portal-example');
   await page.getByLabel('Framework').selectOption('custom');
   await page.getByLabel('Signed image digest').fill('failed-build:latest');

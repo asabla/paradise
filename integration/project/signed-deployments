@@ -84,6 +84,16 @@ verify_submissions() (
   "${k[@]}" rollout status deploy/submitted --timeout=2m
   test "$("${k[@]}" get deploy/submitted -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$image2"
   test "$(sql postgres deployment_audit -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE target_uid='$submitted_uid' AND result='accepted' AND operation IN ('agent.submit','agent.update')")" = 2
+  "$tmp/submit-cli" init --framework custom --name build-check "$tmp/build-check" >/dev/null
+  cp "$tmp/build-check/Dockerfile" "$tmp/build-check-original"
+  printf 'invalid_fixture_instruction\n' > "$tmp/build-check/Dockerfile"
+  local build_exit=0
+  "$tmp/submit-cli" build --framework custom --tag paradise-receipt:fixture --receipt "$tmp/build-failed.json" "$tmp/build-check" >/dev/null 2>"$tmp/build-errors" || build_exit=$?
+  test "$build_exit" = 5
+  jq -e '.status=="failed" and (has("imageID")|not)' "$tmp/build-failed.json" >/dev/null
+  mv "$tmp/build-check-original" "$tmp/build-check/Dockerfile"
+  "$tmp/submit-cli" build --framework custom --tag paradise-receipt:fixture --receipt "$tmp/build-ready.json" "$tmp/build-check" > "$tmp/build-ok"
+  jq -e --slurpfile ok "$tmp/build-ok" '.status=="built" and .imageID==$ok[0].imageID' "$tmp/build-ready.json" >/dev/null
   (cd quality && PARADISE_PUBLISH_FIXTURE="$tmp" PARADISE_PUBLISH_IMAGE="$image2" npx --no-install playwright test publish-live.spec.ts)
   "${k[@]}" wait --for=condition=Ready agent/portal-example --timeout=3m
   test "$("${k[@]}" get deploy/portal-example -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$image2"

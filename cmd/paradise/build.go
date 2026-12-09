@@ -21,6 +21,7 @@ func buildAgent(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("build", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	framework := flags.String("framework", "", "starter framework")
+	receiptFile := flags.String("receipt", "", "new JSON file for the local build result")
 	tag := flags.String("tag", "", "local image name and tag")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -49,15 +50,47 @@ func buildAgent(args []string, out io.Writer) error {
 	case "microsoft-python", "google-adk", "langgraph", "deep-agents":
 		params = append(params, "--build-arg", "PYTHON_BASE=python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e")
 	}
+	var receiptOutput *os.File
+	if *receiptFile != "" {
+		// Reserve the requested name before running Docker. Never replace a
+		// developer file or follow a destination symlink.
+		receiptOutput, err = os.OpenFile(*receiptFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		defer receiptOutput.Close()
+	}
+	record := func(status, id string) error {
+		if receiptOutput == nil {
+			return nil
+		}
+		result := map[string]string{"schema": "paradise.build/v1", "status": status, "framework": *framework, "tag": *tag}
+		if id != "" {
+			result["imageID"] = id
+		}
+		if err := writeJSON(receiptOutput, result); err != nil {
+			return err
+		}
+		return receiptOutput.Sync()
+	}
 	cmd := exec.Command("docker", append(params, directory)...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
+		if err := record("failed", ""); err != nil {
+			return err
+		}
 		return &devclient.Error{Code: "build_failed", Message: "Docker could not build the selected local project", Exit: 5}
 	}
 	raw, err := devclient.ReadFile(receipt, 128)
 	id := strings.TrimSpace(string(raw))
 	if err != nil || !imageID.MatchString(id) {
+		if err := record("failed", ""); err != nil {
+			return err
+		}
 		return &devclient.Error{Code: "build_failed", Message: "Docker returned an invalid image ID", Exit: 5}
+	}
+	if err := record("built", id); err != nil {
+		return err
 	}
 	return writeJSON(out, map[string]string{"framework": *framework, "tag": *tag, "imageID": id})
 }
