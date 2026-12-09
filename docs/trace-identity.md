@@ -52,3 +52,5 @@ Install `config/telemetry/origin-v1.sql` after the run binding migration. The ru
 Run `paradise-route register-run` with the same project, Agent, issuer, database, signing policy, public trust roots and Kubernetes context as `resolve`. Place flags before the operation. Supply `--audience` for the dispatcher's access-token audience, `--caller-token-file` for the owner's token and `--origin-receipt-file` for their private receipt. Keep both files out of logs. Grant only the trusted dispatcher namespaced `create` on `pods/proxy` in addition to its release-read permissions.
 
 The dispatcher verifies the owner locally and sends a fresh challenge to the observed Pod through the Kubernetes API. The Pod answers using its private run key and the original actor, run and session. The dispatcher checks the signature, the live Pod and container identity, readiness, current project grant and token lifetime before committing the binding. Loss of the original process prevents a new registration. The registered binding is still available for previously verified historical traces.
+
+[Configure project sampling, private trace reads and expiry](trace-inspection.md).

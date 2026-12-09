@@ -1,0 +1,37 @@
+# Database boundaries are tested with distinct project, reader and reporter logins.
+exercise_privacy() (
+  set -euo pipefail
+  sql postgres postgres -c 'CREATE ROLE alpha_trace_reader LOGIN'
+  sql alpha_owner alpha_state -v project_name=alpha -v project_database=alpha_state -v writer_role=alpha_writer \
+    -v router_role=alpha_router -v reader_role=alpha_trace_reader -v ingress_role=alpha_ingress < config/telemetry/inspection-v1.sql
+  admin(){ sql alpha_owner alpha_state -c "$1"; }
+  issuer=https://identity.invalid
+  root_span=$(cut -d'|' -f6 <<< "$registered_trace")
+  keep(){ sql alpha_ingress alpha_state -c "SELECT paradise_trace.keep_span('$trace_run','$issuer','alice','$1','$2',1,$3,'$4')"; }
+  inspect(){ sql alpha_trace_reader "${4:-alpha_state}" -c "SELECT paradise_trace.inspect('$trace_run','$issuer','$1',$2,gen_random_uuid(),'$3')"; }
+  expect_routing_error 'query returned no rows' keep "$root_span" runtime 2 neutral
+  admin "INSERT INTO paradise_trace.inspection_policy(span_seconds,audit_seconds,spans_per_minute) VALUES(3600,7200,10)"
+  test "$(keep "$root_span" runtime 2 neutral)" = t
+  test "$(keep "$root_span" runtime 2 neutral)" = t
+  expect_routing_error 'different interval' keep "$root_span" runtime 3 neutral
+  inspect alice true '' | jq -e '.result=="read" and (.observations|length)==1 and (.observations[0]|has("category")|not)' >/dev/null
+  admin "UPDATE paradise_trace.inspection_policy SET capture_labels=ARRAY['neutral'],spans_per_minute=2"
+  # A duplicate never consumes another budget slot. At most one concurrent new span fits.
+  keep c111111111111111 sandbox 3 neutral > "$tmp/sample-one" & one=$!
+  keep c222222222222222 inference 3 neutral > "$tmp/sample-two" & two=$!
+  wait "$one"; wait "$two"
+  test "$(sort "$tmp/sample-one" "$tmp/sample-two" | paste -sd,)" = f,t
+  inspect alice true '' | jq -e '(.observations|length)==2 and ([.observations[].category]|map(select(.=="neutral"))|length)==1' >/dev/null
+  inspect alice false '' | jq -e '.=={"result":"denied"}' >/dev/null
+  inspect bob true '' | jq -e '.=={"result":"missing"}' >/dev/null
+  expect_routing_error 'permission denied for database' inspect alice true '' beta_state
+  expect_routing_error 'permission denied for table' sql alpha_trace_reader alpha_state -c 'SELECT * FROM paradise_trace.inspections'
+  expect_routing_error 'permission denied for table' sql alpha_ingress alpha_state -c 'SELECT * FROM paradise_trace.observations'
+  expect_routing_error 'permission denied for schema' sql alpha_writer alpha_state -c 'TABLE paradise_trace.observations'
+  test "$(admin "SELECT count(DISTINCT result) FROM paradise_trace.inspections")" = 3
+  admin "UPDATE paradise_trace.inspection_policy SET capture_labels='{}'; UPDATE paradise_trace.observations SET recorded_at=now()-interval '2 hours' WHERE source='runtime';"
+  inspect alice true '' | jq -e '(.observations|length)==1 and (.observations[0]|has("category")|not)' >/dev/null
+  admin "UPDATE paradise_trace.inspections SET recorded_at=now()-interval '3 hours' WHERE result='denied'; SELECT paradise_trace.expire_inspections();"
+  test "$(admin "SELECT count(*) FROM paradise_trace.inspections WHERE result='denied'")" = 0
+  test "$(admin 'SELECT count(*) FROM paradise_trace.observations')" = 1
+)
