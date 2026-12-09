@@ -19,6 +19,8 @@ on:
       - 'config/audit/rollback-v1.sql'
       - 'config/project-reader/rollback-role.yaml'
       - 'integration/project/rollback'
+      - 'internal/portal/static/rollback.js'
+      - 'quality/rollback-live.spec.ts'
       - 'integration/project/signed-deployments'
       - 'config/audit/deployments-v1.sql'
       - 'cmd/paradise-route/**'
@@ -76,5 +78,6 @@ jobs:
       - run: ./scripts/test-artifact-trust
         env:
           PARADISE_ADMISSION_CLUSTER: 'true'
+          PARADISE_ROLLBACK_BROWSER: '1'
       - if: always()
         run: k3d cluster delete paradise-admission-test

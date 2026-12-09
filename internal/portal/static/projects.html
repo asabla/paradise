@@ -14,6 +14,16 @@
 {{else if .Agent}}
 <p><a href="/projects/{{.Project}}/agents/{{.Agent}}/releases" {{if eq .Tab "releases"}}aria-current="page"{{end}}>Releases</a> · <a href="/projects/{{.Project}}/agents/{{.Agent}}/revisions" {{if eq .Tab "revisions"}}aria-current="page"{{end}}>Workload revisions</a></p>
 {{if eq .Tab "releases"}}<h2>Releases</h2>
+<section hidden data-rollback="/v1/projects/{{.Project}}/agents/{{.Agent}}/rollback" aria-labelledby="rollback-title">
+<h3 id="rollback-title">Restore a previous release</h3><p data-route role="status"></p>
+<label for="rollback-target">Previous release and gate decision</label>
+<select id="rollback-target"></select> <button type="button" data-review>Review rollback</button>
+<div data-confirmation hidden><dl><dt>Target image</dt><dd data-image></dd><dt>Provenance</dt><dd data-proof></dd><dt>Gate decision</dt><dd data-decision></dd></dl>
+<p>New sessions will use this release. Existing sessions keep their assigned worker.</p>
+<label for="rollback-confirm">Confirm the target release UID</label><input id="rollback-confirm" autocomplete="off">
+<button type="button" data-apply>Apply rollback</button> <button type="button" data-back>Cancel review</button></div>
+<button type="button" data-refresh>Refresh routing</button></section>
+<script src="/static/rollback.js" defer></script>
 {{range .Items}}<details><summary>{{.Name}} · generation {{.AgentGeneration}}</summary><dl><dt>Release UID</dt><dd><code>{{.UID}}</code></dd><dt>Image</dt><dd><code>{{.Image}}</code></dd><dt>Provenance digest</dt><dd><code>{{.ProvenanceDigest}}</code></dd></dl></details>{{else}}<p>No releases on this page.</p>{{end}}
 {{else}}<h2>Workload revisions</h2>
 {{range .Items}}<details><summary>Revision {{if .Revision}}{{.Revision}}{{else}}unknown{{end}}</summary><dl><dt>Ready replicas</dt><dd>{{if .ReadyReplicas}}{{.ReadyReplicas}}{{else}}Awaiting status{{end}}</dd><dt>Image</dt><dd><code>{{.Image}}</code></dd><dt>ReplicaSet UID</dt><dd><code>{{.UID}}</code></dd></dl></details>{{else}}<p>No workload revisions on this page.</p>{{end}}
