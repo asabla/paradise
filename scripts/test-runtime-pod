@@ -62,12 +62,14 @@ jq --arg issuer "$issuer" '
  jq --arg image "$registry:5000/reference-runtime@$digest" '.spec.containers[0].image=$image | .spec.containers[0].args += ["--client-origin","https://client.example.invalid","--client-agent","text","--client-project","alpha"]' > "$tmp/pod"
 if [[ -n $framework ]]; then configure_framework; fi
 capabilities=examples/framework-workers/capabilities.json
+durable_sdk=false
+case "$framework" in openai-*|google-adk|microsoft-python) durable_sdk=true ;; esac
 code_first=false
-if [[ $framework == pydantic || $framework == vercel || $framework == openai-* ]]; then
+if [[ $framework == pydantic || $framework == vercel || $framework == google-adk || $framework == microsoft-python || $framework == openai-* ]]; then
   code_first=true
   source integration/runtime/model-pod
   configure_model
-  if [[ $framework == openai-* ]]; then
+  if $durable_sdk; then
     source integration/runtime/durable-pod
     configure_durable_session
   fi
@@ -103,7 +105,7 @@ go test -tags=integration -count=1 -timeout=90s ./integration/runtime
 ./integration/runtime/clients/verify
 runs="$PARADISE_RUNTIME_TEST_URL/runtime/v1/projects/alpha/runs"
 if $code_first; then check_model_errors; fi
-if [[ $framework == openai-* ]]; then
+if $durable_sdk; then
   seed_sdk_session
   continue_sdk_session
   seed_sdk_session
@@ -133,7 +135,7 @@ test "$("${k[@]}" get pod runtime -o jsonpath='{.metadata.uid}')" != "$uid"
 status=$(curl -sS --config "$tmp/bob.curl" -o "$tmp/result" -w '%{http_code}' "$runs/$id")
 test "$status" = 404
 jq -e '.code=="run_or_session_not_found"' "$tmp/result" >/dev/null
-if [[ $framework == openai-* ]]; then
+if $durable_sdk; then
   continue_sdk_session
   test "$("${k[@]}" exec runtime -c worker -- sh -c 'test ! -e /checkpoint/connection && test ! -e /policy/projects.json && echo isolated')" = isolated
 fi
