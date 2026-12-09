@@ -12,6 +12,9 @@ func TestIsolatedPod(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	image := "registry.invalid/candidate@" + digest
 	cfg := Config{Namespace: "eval", Observer: "registry.invalid/observer@" + digest, Proof: digest, Parallelism: 2, Deadline: time.Minute, CaseTimeout: 10 * time.Second}
+	if _, err := cfg.Job(evaluation.Receipt{Cases: 2, Candidate: image, BundleDigest: "sha256:a"}, admission.Evidence{Image: image, ProvenanceDigest: digest}); err == nil {
+		t.Fatal("accepted a truncated digest")
+	}
 	j, err := cfg.Job(evaluation.Receipt{Cases: 2, Candidate: image, BundleDigest: digest}, admission.Evidence{Image: image, ProvenanceDigest: digest})
 	if err != nil {
 		t.Fatal(err)
