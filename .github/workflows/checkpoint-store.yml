@@ -5,6 +5,11 @@ on:
       - '.github/workflows/checkpoint-store.yml'
       - 'config/state/**'
       - 'scripts/test-checkpoint-store'
+      - 'scripts/test-artifact-store'
+      - 'integration/state/**'
+      - 'state/checkpoint/**'
+      - 'go.mod'
+      - 'go.sum'
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,3 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - run: ./scripts/test-checkpoint-store
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: .go-version
+      - run: ./scripts/test-artifact-store

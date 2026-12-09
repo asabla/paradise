@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+containers=()
+cleanup() {
+  result=$?
+  for c in "${containers[@]}"; do docker rm -f "$c" >/dev/null || result=1; done
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+for role in admin alpha beta; do openssl rand -hex 32 | tr -d '\n' > "$tmp/$role"; done
+jq -n --rawfile admin "$tmp/admin" --rawfile a "$tmp/alpha" --rawfile b "$tmp/beta" '
+  {identities:[
+   {name:"admin",credentials:[{accessKey:"admin",secretKey:$admin}],actions:["Admin","Read","Write","List","Tagging"]},
+   {name:"alpha",credentials:[{accessKey:"alpha",secretKey:$a}],actions:["Read:alpha-artifacts","Write:alpha-artifacts","List:alpha-artifacts"]},
+   {name:"beta",credentials:[{accessKey:"beta",secretKey:$b}],actions:["Read:beta-artifacts","Write:beta-artifacts","List:beta-artifacts"]}]}' > "$tmp/s3.json"
+pgimage=postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241
+s3image=chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
+printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$tmp/env"
+pg=$(docker run -d --env-file "$tmp/env" -p 127.0.0.1::5432 "$pgimage")
+containers+=("$pg")
+for server in source target; do
+  c=$(docker run -d --user 0:0 --mount "type=bind,source=$tmp/s3.json,target=/etc/fixture.json,readonly" \
+    -p 127.0.0.1::8333 "$s3image" server -dir=/data -ip=127.0.0.1 -ip.bind=0.0.0.0 -s3 -s3.config=/etc/fixture.json -volume.max=32 -master.volumeSizeLimitMB=32)
+  containers+=("$c")
+  printf '127.0.0.1:%s' "$(docker port "$c" 8333/tcp | cut -d: -f2)" > "$tmp/$server"
+done
+for ((i=0;i<60;i++)); do
+  if docker exec "$pg" sh -ec 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q'; then break; fi
+  sleep 1
+done
+sql(){ docker exec -i "$pg" psql -X -AtqU postgres -v ON_ERROR_STOP=1 "$@"; }
+port=$(docker port "$pg" 5432/tcp | cut -d: -f2)
+for project in alpha beta; do
+  password=$(openssl rand -hex 32)
+  printf "CREATE ROLE %s_writer LOGIN PASSWORD '%s';\n" "$project" "$password" | sql
+  sql -c "CREATE DATABASE ${project}_state"
+  args=(-d "${project}_state" -v project_name="$project" -v project_database="${project}_state" -v writer_role="${project}_writer")
+  sql "${args[@]}" < config/state/v1.sql
+  sql "${args[@]}" -v project_bucket="$project-artifacts" < config/state/artifacts-v1.sql
+  printf 'postgres://%s_writer:%s@127.0.0.1:%s/%s_state?sslmode=disable' "$project" "$password" "$port" "$project" > "$tmp/$project-dsn"
+done
+export PARADISE_STATE_TEST_DIR="$tmp"
+go test -tags=integration -count=1 -run '^TestPublish$' -timeout=3m ./integration/state
+docker exec "$pg" pg_dump -U postgres -Fc alpha_state > "$tmp/db.archive"
+sql -c 'CREATE DATABASE alpha_restore'
+sql -d alpha_restore -c 'REVOKE ALL ON DATABASE alpha_restore FROM PUBLIC; GRANT CONNECT ON DATABASE alpha_restore TO alpha_writer'
+docker exec -i "$pg" pg_restore -U postgres --single-transaction -d alpha_restore < "$tmp/db.archive"
+sed 's@/alpha_state?@/alpha_restore?@' "$tmp/alpha-dsn" > "$tmp/restore-dsn"
+go test -tags=integration -count=1 -run '^TestIndependentRestore$' -timeout=3m ./integration/state
