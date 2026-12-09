@@ -789,6 +789,100 @@
           }
         }
       }
+    },
+    "/v1/projects/{project}/agents/{agent}/deployment": {
+      "put": {
+        "operationId": "submitDeployment",
+        "summary": "Validate or apply a signed source Agent manifest.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/project"
+          },
+          {
+            "$ref": "#/components/parameters/agent"
+          },
+          {
+            "$ref": "#/components/parameters/deploymentDryRun"
+          },
+          {
+            "$ref": "#/components/parameters/createOnly"
+          },
+          {
+            "$ref": "#/components/parameters/agentUID"
+          },
+          {
+            "$ref": "#/components/parameters/agentVersion"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Supply the complete manifest for the named source Agent. Use a create-only condition or current update preconditions.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentDefinition"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Applied to the API server or validated in dry-run mode. Rollout status is read separately.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploymentReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          },
+          "409": {
+            "description": "Name or preconditions changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Manifest exceeds the request limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Signature, provenance, policy or admission rejected the manifest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -871,6 +965,42 @@
         "in": "header",
         "required": true,
         "description": "Quoted Kubernetes resource version from the last read.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "deploymentDryRun": {
+        "name": "dryRun",
+        "in": "query",
+        "required": false,
+        "description": "Set true to verify the signature and submit a Kubernetes server-side dry run.",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      "agentUID": {
+        "name": "X-Agent-UID",
+        "in": "header",
+        "required": false,
+        "description": "Current immutable Agent UID for an update.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "agentVersion": {
+        "name": "If-Match",
+        "in": "header",
+        "required": false,
+        "description": "Quoted current Kubernetes resource version for an update.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "createOnly": {
+        "name": "If-None-Match",
+        "in": "header",
+        "required": false,
+        "description": "Set * to request a new Agent.",
         "schema": {
           "type": "string"
         }
@@ -1308,6 +1438,30 @@
               "denied",
               "audit_unavailable"
             ]
+          }
+        }
+      },
+      "DeploymentReceipt": {
+        "type": "object",
+        "required": [
+          "code",
+          "provenanceDigest"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "provenanceDigest": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "resourceVersion": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer"
           }
         }
       }

@@ -47,6 +47,33 @@ Read one Agent definition.
 | 404 | The Agent does not exist in the authorized project. |
 | 503 | The project policy or storage is unavailable. |
 
+## `PUT /v1/projects/{project}/agents/{agent}/deployment`
+
+Validate or apply a signed source Agent manifest.
+
+| Parameter | Location | Meaning |
+| --- | --- | --- |
+| `project` | path | Administrator-configured project name. |
+| `agent` | path | Name of the Agent in the authorized project. |
+| `dryRun` | query | Set true to verify the signature and submit a Kubernetes server-side dry run. |
+| `If-None-Match` | header | Set * to request a new Agent. |
+| `X-Agent-UID` | header | Current immutable Agent UID for an update. |
+| `If-Match` | header | Quoted current Kubernetes resource version for an update. |
+
+Send a `AgentDefinition` JSON body. Supply the complete manifest for the named source Agent. Use a create-only condition or current update preconditions.
+
+| HTTP status | Response |
+| --- | --- |
+| 200 | `DeploymentReceipt` Applied to the API server or validated in dry-run mode. Rollout status is read separately. |
+| 400 | The page request is invalid. |
+| 401 | A valid API access token is required. |
+| 403 | The caller has no project grant for this operation. |
+| 404 | The Agent does not exist in the authorized project. |
+| 409 | `Error` Name or preconditions changed. |
+| 413 | `Error` Manifest exceeds the request limit. |
+| 422 | `Error` Signature, provenance, policy or admission rejected the manifest. |
+| 503 | The project policy or storage is unavailable. |
+
 ## `GET /v1/projects/{project}/agents/{agent}/releases`
 
 List immutable release records for the current Agent UID in the authorized project.

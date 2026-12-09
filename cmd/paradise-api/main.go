@@ -10,6 +10,7 @@ import (
 	"time"
 
 	agents "github.com/asabla/paradise/api/v1alpha1"
+	"github.com/asabla/paradise/internal/admission"
 	"github.com/asabla/paradise/internal/audit"
 	"github.com/asabla/paradise/internal/identity"
 	"github.com/asabla/paradise/internal/portal"
@@ -28,6 +29,9 @@ func main() {
 	enablePortal := flag.Bool("portal", false, "serve the project portal with the project API")
 	policyFile := flag.String("project-policy", "", "administrator-controlled project assignments file")
 	kubeconfig := flag.String("kubeconfig", "", "explicit kubeconfig for project reads (default: in-cluster credentials)")
+	deploymentProject := flag.String("deployment-project", "", "enable signed source Agent writes for this named project")
+	trustPolicy := flag.String("deployment-trust-policy", "", "repository and signer policy for this project")
+	trustDirectory := flag.String("deployment-trust-dir", "", "Notation public trust directory for this project")
 	enableRetirement := flag.Bool("enable-retirement", false, "enable audited, project-scoped Agent retirement")
 	workspaces := flag.Bool("enable-workspaces", false, "enable audited project workspace requests")
 	auditDSN := flag.String("audit-dsn-file", "", "operator-controlled lifecycle audit database configuration")
@@ -38,7 +42,10 @@ func main() {
 		log.Fatal("configure both API TLS files")
 	}
 	var store *audit.Store
-	if *enableRetirement || *workspaces {
+	if (*deploymentProject != "" || *trustPolicy != "" || *trustDirectory != "") && (*deploymentProject == "" || *trustPolicy == "" || *trustDirectory == "") {
+		log.Fatal("deployments require a project, repository policy and public trust directory")
+	}
+	if *enableRetirement || *workspaces || *deploymentProject != "" {
 		if *policyFile == "" || *auditDSN == "" {
 			log.Fatal("mutations require --project-policy and --audit-dsn-file")
 		}
@@ -63,7 +70,7 @@ func main() {
 		log.Fatal("--portal requires --project-policy")
 	}
 	if *policyFile != "" {
-		handler, reads, err := projectHandler(*issuer, *policyFile, *kubeconfig, store, *enableRetirement, *workspaces)
+		handler, reads, err := projectHandler(*issuer, *policyFile, *kubeconfig, store, *enableRetirement, *workspaces, *deploymentProject, admission.Trust{PolicyFile: *trustPolicy, TrustDirectory: *trustDirectory})
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -80,7 +87,7 @@ func main() {
 	log.Fatal(server.ListenAndServe())
 }
 
-func projectHandler(issuer, path, kubeconfig string, store *audit.Store, retire, workspaces bool) (http.Handler, project.Agents, error) {
+func projectHandler(issuer, path, kubeconfig string, store *audit.Store, retire, workspaces bool, deployments string, trust admission.Trust) (http.Handler, project.Agents, error) {
 	policy, err := project.OpenPolicy(path, issuer)
 	if err != nil {
 		return nil, project.Agents{}, fmt.Errorf("load project policy: %w", err)
@@ -111,6 +118,12 @@ func projectHandler(issuer, path, kubeconfig string, store *audit.Store, retire,
 		return reads, service, nil
 	}
 	mux := http.NewServeMux()
+	if deployments != "" {
+		if _, err := policy.ProvisioningNamespace(deployments); err != nil {
+			return nil, project.Agents{}, err
+		}
+		(project.Deployments{Project: deployments, Policy: policy, Client: reader, Audit: store, Trust: trust}).Register(mux)
+	}
 	if retire {
 		(project.Retirements{Policy: policy, Client: reader, Audit: store}).Register(mux)
 	}

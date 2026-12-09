@@ -22,6 +22,7 @@ func TestDocumentedProjectRoutes(t *testing.T) {
 	mux := Agents{}.Handler().(*http.ServeMux)
 	Retirements{}.Register(mux)
 	Workspaces{}.Register(mux)
+	Deployments{}.Register(mux)
 	for _, p := range doc.Paths.Path {
 		if !strings.HasPrefix(p.Name, "/v1/projects/") {
 			continue

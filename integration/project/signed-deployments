@@ -1,0 +1,81 @@
+# Sourced at the end of the real two-release routing exercise.
+verify_submissions() (
+  set -euo pipefail
+  local realm_server="" server="" issuer pw port
+  cleanup_submission(){
+    if [[ -n $server ]]; then kill "$server" 2>/dev/null || true; fi
+    if [[ -n $realm_server ]]; then docker rm -fv "$realm_server" >/dev/null; fi
+  }
+  trap cleanup_submission EXIT
+  sql postgres postgres -c 'CREATE DATABASE deployment_audit'
+  pw=$(openssl rand -hex 32)
+  printf "CREATE ROLE submit_audit LOGIN PASSWORD '%s';\n" "$pw" | sql postgres postgres
+  port=$(docker port "$pg" 5432/tcp | cut -d: -f2)
+  printf 'postgres://submit_audit:%s@127.0.0.1:%s/deployment_audit?sslmode=disable\n' "$pw" "$port" > "$tmp/deploy-audit"
+  unset pw
+  for migration in v1 workspaces-v1 read-v1 kubernetes-v1 approvals-v1 deployments-v1; do
+    sql postgres deployment_audit -v writer_role=submit_audit -v retention_seconds=3600 < "config/audit/$migration.sql"
+  done
+  openssl rand -hex 32 | tr -d '\n' > "$tmp/submit-password"
+  jq --rawfile pw "$tmp/submit-password" '.users[0].credentials[0].value=$pw' dev/realm.json > "$tmp/submit-realm.json"
+  chmod 644 "$tmp/submit-realm.json"
+  realm_server=$(docker run -d -p 127.0.0.1::8080 --mount "type=bind,source=$tmp/submit-realm.json,target=/opt/keycloak/data/import/realm.json,readonly" \
+    quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43 start-dev --import-realm)
+  issuer="http://$(docker port "$realm_server" 8080/tcp)/realms/paradise-local"
+  curl -fsS --retry 90 --retry-all-errors --retry-delay 1 --max-time 3 "$issuer/.well-known/openid-configuration" >/dev/null
+  curl -fsS --data 'client_id=paradise-local-cli&grant_type=password&username=developer' --data-urlencode "password@$tmp/submit-password" \
+    "$issuer/protocol/openid-connect/token" | jq -er '"header = \"Authorization: Bearer "+.access_token+"\""' > "$tmp/submit-token.curl"
+  "${k[@]}" create serviceaccount source-api
+  "${k[@]}" apply -f config/project-reader/deployment-role.yaml
+  "${k[@]}" create rolebinding source-api --role=paradise-agent-submitter --serviceaccount="$ns:source-api"
+  "${k[@]}" create token source-api --duration=15m > "$tmp/submit-kube-token"
+  kubectl config view --flatten --minify --raw -o json | jq --rawfile t "$tmp/submit-kube-token" \
+    '.users=[{name:"submit",user:{token:($t|rtrimstr("\n"))}}]|.contexts[0].context.user="submit"' > "$tmp/submit-kubeconfig"
+  jq -n --arg ns "$ns" '{projects:{alpha:{namespace:$ns,assignments:[]}}}' > "$tmp/submit-policy"
+  go build -o "$tmp/submit-api" ./cmd/paradise-api
+  "$tmp/submit-api" --listen 127.0.0.1:13731 --issuer "$issuer" --audience paradise-api --project-policy "$tmp/submit-policy" \
+    --deployment-project alpha --deployment-trust-policy "$tmp/rules.json" --deployment-trust-dir "$trust" --audit-dsn-file "$tmp/deploy-audit" \
+    --kubeconfig "$tmp/submit-kubeconfig" > "$tmp/submit-api.log" 2>&1 &
+  server=$!
+  local base=http://127.0.0.1:13731/v1
+  curl -fsS --retry 8 --retry-connrefused --config "$tmp/submit-token.curl" "$base/identity" > "$tmp/submit-identity"
+  grant(){
+    jq -n --arg ns "$ns" --arg role "$1" --slurpfile id "$tmp/submit-identity" \
+      '{projects:{alpha:{namespace:$ns,assignments:[($id[0]+{role:$role})]}}}' > "$tmp/submit-policy.new"
+    mv "$tmp/submit-policy.new" "$tmp/submit-policy"
+  }
+  local endpoint="$base/projects/alpha/agents/submitted/deployment"
+  call(){ curl -sS -o "$tmp/submit-result" -w '%{http_code}' --config "$tmp/submit-token.curl" -X PUT --json "@$tmp/submit-manifest" "$@"; }
+  jq --arg image "$image1" '.metadata.name="submitted"|.spec.image=$image' examples/document-assistant.json > "$tmp/submit-manifest"
+  grant viewer
+  test "$(call -H 'If-None-Match: *' "$endpoint")" = 403
+  grant developer
+  test "$(call -H 'If-None-Match: *' "${endpoint/alpha/beta}")" = 403
+  test "$(call -H 'If-None-Match: *' "$endpoint?dryRun=true")" = 200
+  jq -e '.code=="validated" and (has("uid")|not)' "$tmp/submit-result" >/dev/null
+  test -z "$("${k[@]}" get agent/submitted --ignore-not-found -o name)"
+  test "$(call -H 'If-None-Match: *' "$endpoint")" = 200
+  jq -e --arg proof "$proof1" '.code=="applied" and .provenanceDigest==$proof' "$tmp/submit-result" >/dev/null
+  local submitted_uid version
+  submitted_uid=$(jq -er .uid "$tmp/submit-result")
+  test "$(call -H 'If-None-Match: *' "$endpoint")" = 409
+  "${k[@]}" wait --for=condition=Ready agent/submitted --timeout=3m
+  version=$("${k[@]}" get agent/submitted -o jsonpath='{.metadata.resourceVersion}')
+  local guards=(-H "X-Agent-UID: $submitted_uid" -H "If-Match: \"$version\"")
+  jq --arg image "$image2" '.spec.image=$image' "$tmp/submit-manifest" > "$tmp/submit-next"
+  jq '.spec.image="other.invalid/agent@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' "$tmp/submit-next" > "$tmp/submit-manifest"
+  test "$(call "${guards[@]}" "$endpoint")" = 422
+  jq '.spec.suspended=true' "$tmp/submit-next" > "$tmp/submit-manifest"
+  test "$(call "${guards[@]}" "$endpoint")" = 403
+  mv "$tmp/submit-next" "$tmp/submit-manifest"
+  test "$(call -H "X-Agent-UID: $submitted_uid" -H 'If-Match: "stale"' "$endpoint")" = 409
+  test "$(call "${guards[@]}" "$endpoint")" = 200
+  jq -e --arg uid "$submitted_uid" --arg proof "$proof2" '.uid==$uid and .provenanceDigest==$proof' "$tmp/submit-result" >/dev/null
+  "${k[@]}" wait --for=jsonpath='{.status.observedGeneration}'=2 agent/submitted --timeout=3m
+  "${k[@]}" rollout status deploy/submitted --timeout=2m
+  test "$("${k[@]}" get deploy/submitted -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$image2"
+  test "$(sql postgres deployment_audit -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE target_uid='$submitted_uid' AND result='accepted' AND operation IN ('agent.submit','agent.update')")" = 2
+  sql postgres deployment_audit -c 'REVOKE INSERT (issuer,subject,project,operation,agent,target_uid,resource_version,request_id,result) ON paradise_audit.lifecycle_events FROM submit_audit'
+  test "$(call -H 'If-None-Match: *' "$endpoint")" = 503
+  test "$("${k[@]}" get agent/submitted -o jsonpath='{.metadata.uid}')" = "$submitted_uid"
+)
