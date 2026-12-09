@@ -70,3 +70,47 @@ Secret. It checks the other project's access, the absence of cleartext in
 the client Pod specification and logs, and the mount failure for a new Pod
 that requires the missing credential. A deployment that must revoke active
 database sessions also needs to terminate them at the database.
+
+## Grant one service a credential and destination
+
+The operator can enable `--enable-credential-grants` on the namespaced
+controller. Restrict changes to NetworkPolicies, Pods, Deployments, Secrets and
+the controller to trusted operators. Project users submit Agents through the
+project interface. The destination namespace and its workload labels must also
+be under trusted administration. NetworkPolicy allows traffic when any
+applicable policy permits it. Use the provisioned default-deny project and an
+enforcing CNI, and review other policies before adding a grant.
+
+Read the Agent UID and image from its live definition. For example, an
+administrator can approve one Secret key in project namespace `team-one` for
+a TCP connection to Pods labelled `app.kubernetes.io/name=postgres` in
+namespace `storage`. Supply the actual image digest and UID for the deployment.
+
+```sh
+kubectl -n team-one get agent assistant -o json | jq '{
+  namespace:.metadata.namespace,agent:.metadata.name,uid:.metadata.uid,
+  image:.spec.image,secret:"state-login",key:"password",
+  destination:{namespace:"storage",app:"postgres",port:5432}
+}' > grant.json
+paradise render-credential-grant grant.json > policy.json
+kubectl create -f policy.json
+```
+
+The operator-owned policy binds the digest, workload UID, Secret key and
+destination to a Pod label. The controller checks the live policy on each
+reconciliation, including its periodic check on idle services. Only the matching
+service revision gets the label and the read-only file
+`/run/paradise/credential/value`. Reopen the file for each new login. A missing
+Secret or key prevents the new Pod from starting. Agent replacement or a new
+image requires a matching approval. Standalone Jobs and session Pods do not
+consume service credential grants.
+
+Rotate at the issuer first, then replace the one key in the project Secret.
+Use short-lived issuer credentials when available. For revocation, disable
+the credential at its issuer, delete the grant policy, and wait for every Pod
+selected by the deleted policy to terminate. Already-open connections follow
+the backing service's rules. PostgreSQL rejects new password logins after
+`NOLOGIN` and an operator must terminate existing sessions separately if
+immediate disconnection is required. A failed rollout can keep prior Pods
+alive. Check for these before declaring revocation complete. Record grants and
+issuer-side changes in the operator audit system without recording secret values.

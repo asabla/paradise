@@ -10,6 +10,7 @@ import (
 
 	agents "github.com/asabla/paradise/api/v1alpha1"
 	"github.com/asabla/paradise/internal/contract"
+	"github.com/asabla/paradise/internal/credential"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	networking "k8s.io/api/networking/v1"
@@ -31,19 +32,20 @@ const fieldManager = "paradise-controller"
 var errForeign = errors.New("dependent belongs to another owner")
 
 type reconciler struct {
-	client    client.Client
-	reader    client.Reader
-	namespace string
+	client           client.Client
+	reader           client.Reader
+	namespace        string
+	credentialGrants bool
 }
 
-func Register(mgr ctrl.Manager, namespace string) error {
+func Register(mgr ctrl.Manager, namespace string, credentialGrants bool) error {
 	return ctrl.NewControllerManagedBy(mgr).For(&agents.Agent{}).
 		Owns(&core.ServiceAccount{}).Owns(&networking.NetworkPolicy{}).
 		Owns(&apps.Deployment{}).Owns(&core.Service{}).
 		WithOptions(runtimecontroller.Options{
 			MaxConcurrentReconciles: 2,
 			RateLimiter:             workqueue.NewTypedItemExponentialFailureRateLimiter[ctrl.Request](time.Second, 30*time.Second),
-		}).Complete(&reconciler{mgr.GetClient(), mgr.GetAPIReader(), namespace})
+		}).Complete(&reconciler{mgr.GetClient(), mgr.GetAPIReader(), namespace, credentialGrants})
 }
 
 func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -59,7 +61,8 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	manifest := contract.Manifest{APIVersion: contract.APIVersion, Kind: "Agent", Metadata: contract.Metadata{Name: agent.Name}, Spec: agent.Spec}
-	desired, err := contract.RenderOwned(manifest, agent.Namespace, string(agent.UID))
+	grant, grantErr := r.credential(ctx, &agent)
+	desired, err := contract.RenderOwned(manifest, agent.Namespace, string(agent.UID), grant)
 	if err != nil {
 		return ctrl.Result{}, r.status(ctx, &agent, "", false, "InvalidSpec", err.Error())
 	}
@@ -100,6 +103,10 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			}
 		}
 	}
+	if grantErr != nil {
+		// Reconcile the unprivileged Pod template even if the policy cannot be verified.
+		return ctrl.Result{}, errors.Join(grantErr, r.status(ctx, &agent, account.UID, false, "CredentialGrantInvalid", "Cannot verify the operator credential grant"))
+	}
 	replicas := int32(agent.Spec.ServiceReplicas())
 	settled := controlledBy(&deployment, *owner) && deployment.DeletionTimestamp.IsZero() &&
 		deployment.Spec.Replicas != nil && *deployment.Spec.Replicas == replicas &&
@@ -116,6 +123,22 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, r.status(ctx, &agent, account.UID, false, "Progressing", "Waiting for the current workload generation to become ready")
 	}
 	return ctrl.Result{RequeueAfter: time.Minute}, r.status(ctx, &agent, account.UID, true, "Available", "All requested replicas passed the health probe")
+}
+
+func (r *reconciler) credential(ctx context.Context, agent *agents.Agent) (*contract.CredentialMount, error) {
+	if !r.credentialGrants {
+		return nil, nil
+	}
+	var policy networking.NetworkPolicy
+	uid := string(agent.UID)
+	err := r.reader.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: credential.PolicyName(uid)}, &policy)
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return credential.Mount(&policy, agent.Namespace, agent.Name, uid, agent.Spec.Image)
 }
 
 func controlledBy(obj metav1.Object, owner metav1.OwnerReference) bool {

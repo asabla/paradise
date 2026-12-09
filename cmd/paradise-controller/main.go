@@ -21,7 +21,7 @@ import (
 	metrics "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 )
 
-func run(namespace string, retirement bool) error {
+func run(namespace string, retirement, credentialGrants bool) error {
 	if namespace == "" || len(validation.IsDNS1123Label(namespace)) != 0 {
 		return errors.New("a valid --namespace is required")
 	}
@@ -44,7 +44,7 @@ func run(namespace string, retirement bool) error {
 	if err != nil {
 		return fmt.Errorf("create manager: %w", err)
 	}
-	if err := controller.Register(manager, namespace); err != nil {
+	if err := controller.Register(manager, namespace, credentialGrants); err != nil {
 		return err
 	}
 	if retirement {
@@ -58,9 +58,10 @@ func run(namespace string, retirement bool) error {
 func main() {
 	namespace := flag.String("namespace", "", "the single namespace to reconcile")
 	retirement := flag.Bool("enable-retirement", false, "process operator-authorized AgentRetirement requests in the watched namespace")
+	credentialGrants := flag.Bool("enable-credential-grants", false, "deliver credentials from administrator-owned workload grant policies")
 	flag.Parse()
 	ctrl.SetLogger(logr.FromSlogHandler(slog.NewJSONHandler(os.Stderr, nil)))
-	if err := run(*namespace, *retirement); err != nil {
+	if err := run(*namespace, *retirement, *credentialGrants); err != nil {
 		log.Fatal(err)
 	}
 }

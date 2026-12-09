@@ -36,7 +36,8 @@ docker build -q -t "$repo:test" -f config/controller/Dockerfile "$tmp"
 docker push "$repo:test" >/dev/null
 digest=$(docker inspect "$repo:test" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
 "${k[@]}" apply -f config/controller/rbac.yaml
-kubectl set image -f config/controller/deployment.yaml --local "controller=$registry:5000/paradise-controller@$digest" -o yaml | "${k[@]}" apply -f -
+kubectl set image -f config/controller/deployment.yaml --local "controller=$registry:5000/paradise-controller@$digest" -o json |
+ jq '.spec.template.spec.containers[0].args+=["--enable-credential-grants"]' | "${k[@]}" apply -f -
 "${k[@]}" scale deploy/paradise-controller --replicas=2
 "${k[@]}" rollout status deploy/paradise-controller --timeout=2m
 test "$(kubectl auth can-i get secrets --as="system:serviceaccount:$ns:paradise-controller" -n "$ns" || true)" = no
@@ -85,6 +86,7 @@ for job in "${jobs[@]}"; do wait "$job"; done
 "${k[@]}" rollout status "deploy/$agent" --timeout=2m
 observed 1 True
 test "$(children)" = "$original"
+integration/credential/verify "$ns" "$agent" "$image" "$tmp"
 # An immutable reference to an absent manifest forces a real failed rollout.
 bad="${image%@*}@sha256:$(printf '%064d' 0)"
 "${k[@]}" patch "agent/$agent" --type=merge -p "$(jq -nc --arg i "$bad" '{spec:{image:$i}}')"

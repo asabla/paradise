@@ -19,6 +19,8 @@ on:
       - 'config/crd/**'
       - 'cmd/paradise-controller/**'
       - 'internal/controller/**'
+      - 'internal/credential/**'
+      - 'integration/credential/**'
       - 'config/controller/**'
       - 'scripts/test-network-policy'
       - 'config/retirement/**'

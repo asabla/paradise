@@ -24,6 +24,8 @@ var (
 	imageRef = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]+)?/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}$`)
 )
 
+func ValidImage(image string) bool { return imageRef.MatchString(image) }
+
 func Frameworks() map[string]string {
 	out := make(map[string]string, len(profiles))
 	for name, category := range profiles {
@@ -73,7 +75,7 @@ func (m Manifest) Validate() error {
 	if _, ok := profiles[s.Framework]; !ok {
 		return errors.New("unknown framework")
 	}
-	if !imageRef.MatchString(s.Image) {
+	if !ValidImage(s.Image) {
 		return errors.New("image must include a registry/repository and SHA-256 digest")
 	}
 	for _, field := range []struct {
