@@ -3,7 +3,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 HOME=/tmp LANGSMITH_TRACING=false OTEL_SDK_DISABLE
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
-COPY --chmod=0444 application.py whole_session.py ./
-RUN printf '#!/bin/sh\nexec /usr/local/bin/python -I /app/start.py "$@"\n' > /usr/local/bin/paradise-document && chmod 0555 /usr/local/bin/paradise-document
-COPY --chmod=0444 start.py .
+COPY --chmod=0444 application.py whole_session.py /usr/local/lib/python3.15/site-packages/paradise_deep_session/
+RUN printf '#!/bin/sh\nexec /usr/local/bin/python -I -m paradise_deep_session.whole_session "$@"\n' > /usr/local/bin/paradise-document && chmod 0555 /usr/local/bin/paradise-document
 USER 10001:10001
+RUN --network=none /usr/local/bin/python -I -c "import paradise_deep_session.whole_session"
