@@ -27,3 +27,19 @@ The decoder accepts additive optional fields and rejects ambiguous duplicate
 fields, duplicate profiles, unknown versions and inconsistent recovery claims.
 Clients can use the [language-neutral cases](../api/runtime/v1/testdata/discovery.json)
 as compatibility fixtures. The reference fixture is exercised on Kubernetes.
+
+## Check a running adapter
+
+Point the conformance command at the adapter and provide its expected discovery
+document. For the reference image with its port forwarded to local port 18080:
+
+```sh
+go run ./quality/runtime-discovery -url http://127.0.0.1:18080 \
+  -expect examples/reference-agent/capabilities.json
+```
+
+The check requires successful liveness and readiness responses from that
+origin, a JSON discovery document, and matching profiles and optional
+capabilities. Profile ordering and additive metadata may vary. Each request
+has a five-second timeout. Invocation and checkpoint restore require separate
+behavioral tests for each adapter.
