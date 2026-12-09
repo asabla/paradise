@@ -14,13 +14,16 @@ import (
 type reference struct {
 	Ref string `json:"$ref"`
 }
+type message struct {
+	Ref         string `json:"$ref"`
+	Description string
+	Content     map[string]struct{ Schema reference }
+}
 type operation struct {
-	Summary    string
-	Parameters []reference
-	Responses  map[string]struct {
-		Ref     string `json:"$ref"`
-		Content map[string]struct{ Schema reference }
-	}
+	RequestBody *message
+	Summary     string
+	Parameters  []reference
+	Responses   map[string]message
 }
 type spec struct {
 	Paths      map[string]map[string]operation
@@ -59,15 +62,22 @@ func render(in io.Reader, out io.Writer) error {
 					fmt.Fprintf(&b, "| `%s` | %s | %s |\n", p.Name, p.In, p.Description)
 				}
 			}
+			if op.RequestBody != nil {
+				schema := op.RequestBody.Content["application/json"].Schema.Ref
+				if schema == "" {
+					return fmt.Errorf("missing request schema for %s", path)
+				}
+				fmt.Fprintf(&b, "\nSend a `%s` JSON body. %s\n", strings.TrimPrefix(schema, "#/components/schemas/"), op.RequestBody.Description)
+			}
 			b.WriteString("\n| HTTP status | Response |\n| --- | --- |\n")
 			for _, code := range keys(op.Responses) {
 				r := op.Responses[code]
-				if code == "200" {
+				if r.Ref == "" {
 					body := strings.TrimPrefix(r.Content["application/json"].Schema.Ref, "#/components/schemas/")
 					if body == "" {
-						return fmt.Errorf("missing success response for %s", path)
+						return fmt.Errorf("missing response schema for %s", path)
 					}
-					fmt.Fprintf(&b, "| 200 | `%s` |\n", body)
+					fmt.Fprintf(&b, "| %s | `%s` %s |\n", code, body, r.Description)
 				} else {
 					resp, ok := d.Components.Responses[strings.TrimPrefix(r.Ref, "#/components/responses/")]
 					if !ok {

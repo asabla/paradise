@@ -86,7 +86,7 @@ func projectHandler(issuer, path, kubeconfig string, store *audit.Store) (http.H
 		return reads, nil
 	}
 	mux := http.NewServeMux()
-	mux.Handle("POST /v1/projects/{project}/agents/{agent}/retirements", project.Retirements{Policy: policy, Client: reader, Audit: store})
+	(project.Retirements{Policy: policy, Client: reader, Audit: store}).Register(mux)
 	mux.Handle("/", reads)
 	return mux, nil
 }

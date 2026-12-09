@@ -8,7 +8,7 @@ Read the authenticated issuer and subject.
 
 | HTTP status | Response |
 | --- | --- |
-| 200 | `Principal` |
+| 200 | `Principal` Successful read. |
 | 401 | A valid API access token is required. |
 
 ## `GET /v1/projects/{project}/agents`
@@ -23,7 +23,7 @@ Page through the project’s Agent definitions and rollout observations.
 
 | HTTP status | Response |
 | --- | --- |
-| 200 | `CatalogPage` |
+| 200 | `CatalogPage` Successful read. |
 | 400 | The page request is invalid. |
 | 401 | A valid API access token is required. |
 | 403 | The caller has no project grant for this operation. |
@@ -41,11 +41,33 @@ Read one Agent definition.
 
 | HTTP status | Response |
 | --- | --- |
-| 200 | `AgentDefinition` |
+| 200 | `AgentDefinition` Successful read. |
 | 401 | A valid API access token is required. |
 | 403 | The caller has no project grant for this operation. |
 | 404 | The Agent does not exist in the authorized project. |
 | 503 | The project policy or storage is unavailable. |
+
+## `POST /v1/projects/{project}/agents/{agent}/retirements`
+
+Submit or poll an audited Agent retirement. Requires the opt-in retirement endpoint and an operator grant. Persistent data is retained.
+
+| Parameter | Location | Meaning |
+| --- | --- | --- |
+| `project` | path | Administrator-configured project name. |
+| `agent` | path | Name of the Agent in the authorized project. |
+| `Idempotency-Key` | header | Canonical lowercase nonzero UUID. Reuse it with the original project, identity, target and preconditions to poll or retry. |
+
+Send a `RetirementPreconditions` JSON body. Send the exact uid and resourceVersion from an authorized rollout status read. The body limit is 4096 bytes.
+
+| HTTP status | Response |
+| --- | --- |
+| 200 | `RetirementReceipt` Retirement completed. |
+| 202 | `RetirementReceipt` Retirement queued or in progress. |
+| 400 | `RetirementError` Invalid request body, target or idempotency key. |
+| 401 | A valid API access token is required. |
+| 403 | `RetirementError` The caller lacks the project operator grant. |
+| 409 | `RetirementError` Target precondition failed, the key was reused with different input, or the worker rejected the retirement. |
+| 503 | `RetirementError` Audit or project backend unavailable. Retry with the same key and preconditions. |
 
 ## `GET /v1/projects/{project}/agents/{agent}/status`
 
@@ -58,7 +80,7 @@ Read one Agent’s generation and recorded rollout status.
 
 | HTTP status | Response |
 | --- | --- |
-| 200 | `RolloutStatus` |
+| 200 | `RolloutStatus` Successful read. |
 | 401 | A valid API access token is required. |
 | 403 | The caller has no project grant for this operation. |
 | 404 | The Agent does not exist in the authorized project. |
