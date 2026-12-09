@@ -1,0 +1,11 @@
+# Supply the published or internally mirrored control plane by immutable digest.
+image: ""
+# Pre-provision with the project's Pod Security, network policy and quota.
+projectNamespace: ""
+api:
+  issuer: ""
+  audience: paradise-api
+  projectPolicyConfigMap: ""
+  tlsSecret: ""
+  # Supply ca.crt for an issuer using a private CA.
+  issuerCAConfigMap: ""

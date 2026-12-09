@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"flag"
 	"fmt"
 	"log"
@@ -28,7 +29,12 @@ func main() {
 	enableRetirement := flag.Bool("enable-retirement", false, "enable audited, project-scoped Agent retirement")
 	workspaces := flag.Bool("enable-workspaces", false, "enable audited project workspace requests")
 	auditDSN := flag.String("audit-dsn-file", "", "operator-controlled lifecycle audit database configuration")
+	cert := flag.String("tls-cert-file", "", "PEM server certificate and chain")
+	key := flag.String("tls-key-file", "", "PEM server key")
 	flag.Parse()
+	if (*cert == "") != (*key == "") {
+		log.Fatal("configure both API TLS files")
+	}
 	var store *audit.Store
 	if *enableRetirement || *workspaces {
 		if *policyFile == "" || *auditDSN == "" {
@@ -49,6 +55,7 @@ func main() {
 		log.Fatal(err)
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.Handle("/v1/identity", verifier.Handler())
 	if *policyFile != "" {
 		handler, err := projectHandler(*issuer, *policyFile, *kubeconfig, store, *enableRetirement, *workspaces)
@@ -58,6 +65,10 @@ func main() {
 		mux.Handle("/v1/projects/", verifier.Authenticated(handler))
 	}
 	server := http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}
+	if *cert != "" {
+		server.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		log.Fatal(server.ListenAndServeTLS(*cert, *key))
+	}
 	log.Fatal(server.ListenAndServe())
 }
 

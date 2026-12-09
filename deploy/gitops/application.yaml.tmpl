@@ -1,0 +1,25 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: paradise-core
+  namespace: argocd
+spec:
+  project: ${ARGO_PROJECT}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ${CONTROL_NAMESPACE}
+  source:
+    repoURL: https://github.com/asabla/paradise.git
+    targetRevision: ${PARADISE_GIT_REVISION}
+    path: deploy/charts/paradise
+    helm:
+      releaseName: core
+      valuesObject:
+        image: ${CONTROL_IMAGE_DIGEST}
+        projectNamespace: ${PROJECT_NAMESPACE}
+        api:
+          issuer: ${OIDC_ISSUER}
+          audience: paradise-api
+          projectPolicyConfigMap: project-policy
+          tlsSecret: public-api-tls
+          issuerCAConfigMap: ${ISSUER_CA_CONFIGMAP}
