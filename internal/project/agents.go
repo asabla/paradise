@@ -9,6 +9,7 @@ import (
 	agents "github.com/asabla/paradise/api/v1alpha1"
 	"github.com/asabla/paradise/internal/contract"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -34,9 +35,10 @@ func (s Agents) read(ctx context.Context, project, name string, op Operation) (a
 	}
 	if op == ReadStatus {
 		return struct {
-			Generation int64              `json:"generation"`
-			Status     agents.AgentStatus `json:"status"`
-		}{agent.Generation, agent.Status}, nil
+			Generation    int64                `json:"generation"`
+			Status        agents.AgentStatus   `json:"status"`
+			Preconditions metav1.Preconditions `json:"preconditions"`
+		}{agent.Generation, agent.Status, metav1.Preconditions{UID: &agent.UID, ResourceVersion: &agent.ResourceVersion}}, nil
 	}
 	return contract.Manifest{APIVersion: agents.GroupVersion.String(), Kind: "Agent", Metadata: contract.Metadata{Name: agent.Name}, Spec: agent.Spec}, nil
 }

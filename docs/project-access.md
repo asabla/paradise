@@ -85,3 +85,9 @@ cursors return `invalid_request` (400), a denied project returns
 Backend or policy failures return `service_unavailable` (503).
 
 [Versioned API reference](project-api.md)
+
+An authorized Agent status read includes `preconditions.uid` and
+`preconditions.resourceVersion` from the same Kubernetes observation as the
+status. Treat both strings as opaque. A metadata or status write can change
+resourceVersion while generation stays the same. Recreating an Agent under
+the same name gives it a new UID.
