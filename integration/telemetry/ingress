@@ -150,3 +150,5 @@ mv "$tmp/revoked" "$tmp/projects.json"
 test "$(post runtime alice "$root")" = 403
 test "$(read_trace alice alpha)" = 403
 sql alpha_owner alpha_state -c "SELECT DISTINCT result FROM paradise_trace.inspections WHERE run_id='$run' ORDER BY result" | paste -sd, | grep -Fx 'denied,missing,read'
+# The framework completed this session. Release its routing pin before testing release retirement.
+routing_call router "finish_session('$route_agent','$observed_session','$release2')"
