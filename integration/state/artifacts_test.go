@@ -36,7 +36,7 @@ func config(t *testing.T, name string) string {
 }
 func client(t *testing.T, server, role string) *minio.Client {
 	t.Helper()
-	c, err := minio.New(config(t, server), &minio.Options{Creds: credentials.NewStaticV4(role, config(t, role), ""), Region: "us-east-1", BucketLookup: minio.BucketLookupPath})
+	c, err := minio.New(config(t, server), &minio.Options{Creds: credentials.NewStaticV4(role, config(t, role), ""), Region: "us-east-1", MaxRetries: 1, BucketLookup: minio.BucketLookupPath})
 	if err != nil {
 		t.Fatal(err)
 	}

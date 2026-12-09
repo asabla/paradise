@@ -17,6 +17,9 @@ jq -n --rawfile admin "$tmp/admin" --rawfile a "$tmp/alpha" --rawfile b "$tmp/be
    {name:"admin",credentials:[{accessKey:"admin",secretKey:$admin}],actions:["Admin","Read","Write","List","Tagging"]},
    {name:"alpha",credentials:[{accessKey:"alpha",secretKey:$a}],actions:["Read:alpha-artifacts","Write:alpha-artifacts","List:alpha-artifacts"]},
    {name:"beta",credentials:[{accessKey:"beta",secretKey:$b}],actions:["Read:beta-artifacts","Write:beta-artifacts","List:beta-artifacts"]}]}' > "$tmp/s3.json"
+# The parent directory is owner-only. The process drops to the image UID
+# before reading the read-only mount. Runner UIDs differ across Docker hosts.
+chmod 0444 "$tmp/s3.json"
 pgimage=postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241
 s3image=chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
 printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$tmp/env"
