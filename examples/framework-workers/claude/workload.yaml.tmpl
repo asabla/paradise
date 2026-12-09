@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: WORKLOAD_NAME}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: WORKLOAD_NAME}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: WORKLOAD_NAME}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: private-state
+          image: "WORKER_IMAGE"
+          command: [node, -e, "require('node:fs').mkdirSync('/state/claude',{recursive:true,mode:0o700})"]
+          securityContext: &restricted {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 200m, memory: 128Mi}}
+          volumeMounts: [{name: transcript, mountPath: /state}]
+      containers:
+        - name: host
+          image: "HOST_IMAGE"
+          args: [--listen, "0.0.0.0:8081", --framework-socket, /socket/worker.sock, --issuer, "$(ISSUER)", --audience, "$(AUDIENCE)", --project-policy, /policy/projects.json, --session-database-file, /checkpoint/connection, --session-project, "$(PROJECT)", --session-release-uid, "$(RELEASE_UID)", --approval-project, "$(PROJECT)", --approval-audit-dsn-file, /approval/connection]
+          env:
+            - {name: ISSUER, valueFrom: {configMapKeyRef: {name: WORKLOAD_NAME-host, key: issuer}}}
+            - {name: AUDIENCE, valueFrom: {configMapKeyRef: {name: WORKLOAD_NAME-host, key: audience}}}
+            - {name: PROJECT, valueFrom: {configMapKeyRef: {name: WORKLOAD_NAME-host, key: project}}}
+            - {name: RELEASE_UID, valueFrom: {configMapKeyRef: {name: WORKLOAD_NAME-host, key: releaseUID}}}
+          ports: [{name: http, containerPort: 8081}]
+          readinessProbe: {httpGet: {path: /readyz, port: http}}
+          securityContext: *restricted
+          resources: {requests: {cpu: 100m, memory: 96Mi}, limits: {cpu: 500m, memory: 256Mi}}
+          volumeMounts:
+            - {name: socket, mountPath: /socket}
+            - {name: policy, mountPath: /policy, readOnly: true}
+            - {name: checkpoint, mountPath: /checkpoint, readOnly: true}
+            - {name: approval, mountPath: /approval, readOnly: true}
+            - {name: database-ca, mountPath: /database-ca, readOnly: true}
+        - name: worker
+          image: "WORKER_IMAGE"
+          env:
+            - {name: PARADISE_FRAMEWORK_SOCKET, value: /socket/worker.sock}
+            - {name: PARADISE_CLAUDE_STATE, value: /state/claude}
+            - {name: PARADISE_CLAUDE_KEY_FILE, value: /provider/key}
+            - {name: PARADISE_CLAUDE_CA, value: /gateway-ca/ca.crt}
+            - {name: PARADISE_CLAUDE_ORIGIN, valueFrom: {configMapKeyRef: {name: WORKLOAD_NAME-model, key: origin}}}
+            - {name: PARADISE_CLAUDE_MODEL, valueFrom: {configMapKeyRef: {name: WORKLOAD_NAME-model, key: model}}}
+            - {name: PARADISE_CLAUDE_MAX_USD, valueFrom: {configMapKeyRef: {name: WORKLOAD_NAME-model, key: maxUSD}}}
+          readinessProbe: {exec: {command: [sh, -ec, "test -S /socket/worker.sock"]}}
+          securityContext: *restricted
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: '2', memory: 1Gi}}
+          volumeMounts:
+            - {name: socket, mountPath: /socket}
+            - {name: transcript, mountPath: /state}
+            - {name: private-tmp, mountPath: /tmp}
+            - {name: provider, mountPath: /provider, readOnly: true}
+            - {name: gateway-ca, mountPath: /gateway-ca, readOnly: true}
+      volumes:
+        - {name: socket, emptyDir: {sizeLimit: 1Mi}}
+        - {name: private-tmp, emptyDir: {sizeLimit: 128Mi}}
+        - {name: transcript, persistentVolumeClaim: {claimName: WORKLOAD_NAME-transcripts}}
+        - {name: policy, configMap: {name: WORKLOAD_NAME-policy}}
+        - {name: provider, secret: {secretName: WORKLOAD_NAME-provider}}
+        - {name: checkpoint, secret: {secretName: WORKLOAD_NAME-checkpoint}}
+        - {name: approval, secret: {secretName: WORKLOAD_NAME-approval}}
+        - {name: database-ca, configMap: {name: WORKLOAD_NAME-database-ca}}
+        - {name: gateway-ca, configMap: {name: WORKLOAD_NAME-gateway-ca}}

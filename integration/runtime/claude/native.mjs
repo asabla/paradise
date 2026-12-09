@@ -73,9 +73,9 @@ async function verify() {
   const state = await mkdtemp(join(tmpdir(), "claude-conformance-"));
   const root = join(state, "sessions");
   await mkdir(root, { mode: 0o700 });
-  const key = join(state, "provider-key");
+  const key = process.env.TEST_MOUNTED_PROVIDER_KEY ?? join(state, "provider-key");
   const document = join(state, "document");
-  await writeFile(key, "synthetic-private-connector", { mode: 0o600 });
+  if (!process.env.TEST_MOUNTED_PROVIDER_KEY) await writeFile(key, "synthetic-private-connector", { mode: 0o600 });
   await writeFile(document, "office hours", { mode: 0o600 });
   const digest = createHash("sha256").update("office hours").digest("hex");
   let onPending;

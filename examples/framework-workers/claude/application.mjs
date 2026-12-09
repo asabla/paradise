@@ -5,12 +5,13 @@ import {
   mkdtemp,
   open,
   readdir,
+  readlink,
   rename,
   rm,
   writeFile,
 } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import {
   createSdkMcpServer,
   query,
@@ -43,6 +44,23 @@ async function regularFile(path, maximum) {
   } finally {
     await f.close();
   }
+}
+
+// The provider mount is operator-controlled and read-only. Kubernetes rotates
+// projected Secrets by atomically replacing ..data inside that mount.
+async function providerKey(path) {
+  if ((await lstat(path)).isSymbolicLink()) {
+    const dir = dirname(path);
+    const key = basename(path);
+    const revision = await readlink(join(dir, "..data"));
+    if (
+      (await readlink(path)) !== `..data/${key}` ||
+      !/^\.\.[0-9][a-zA-Z0-9_.-]*$/.test(revision) ||
+      !(await lstat(join(dir, revision))).isDirectory()
+    ) throw new Error("Invalid projected provider key");
+    path = join(dir, revision, key);
+  }
+  return (await regularFile(path, 16384)).toString().trim();
 }
 
 export async function configuration(env = process.env) {
@@ -78,9 +96,7 @@ export async function configuration(env = process.env) {
   }
   if (service && !env.PARADISE_CLAUDE_CA)
     throw new Error("Configure the private provider gateway CA");
-  const key = (await regularFile(env.PARADISE_CLAUDE_KEY_FILE, 16384))
-    .toString()
-    .trim();
+  const key = await providerKey(env.PARADISE_CLAUDE_KEY_FILE);
   if (!key || /\s/.test(key))
     throw new Error("Approved provider credential unavailable");
   const rootStat = await lstat(root);

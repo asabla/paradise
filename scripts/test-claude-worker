@@ -6,7 +6,10 @@ export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
 registry="paradise-$(cut -c1-8 .paradise-local/id)-registry"
 port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).HostPort}}' "$registry")
 repo="127.0.0.1:$port/claude-worker"
-docker build -t "$repo:conformance" examples/framework-workers/claude
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+go run ./cmd/paradise init --framework claude-agent-sdk --name claude-document "$tmp/project"
+docker build -t "$repo:conformance" "$tmp/project"
 docker push "$repo:conformance" >/dev/null
 digest=$(docker inspect "$repo:conformance" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
 ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
@@ -22,6 +25,7 @@ cleanup(){
   result=$?
   "${k[@]}" logs native-claude || true
   if ((result)); then "${k[@]}" describe pod native-claude || true; fi
+  rm -rf "$tmp"
   kubectl delete namespace "$ns" --timeout=2m || result=1
   exit "$result"
 }
@@ -32,6 +36,13 @@ kind: NetworkPolicy
 metadata: {name: isolated}
 spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
 YAML
+worker_image="$registry:5000/claude-worker@$digest"
+go run ./cmd/paradise init --framework claude-agent-sdk --name checked --image "$worker_image" --host-image "registry.example.invalid/host@sha256:$(printf '%064d' 1)" "$tmp/checked"
+"${k[@]}" create --dry-run=server -f "$tmp/checked/deployment.yaml" -o json |
+ jq -e '.spec.template.spec as $pod | $pod.automountServiceAccountToken==false and
+   ([$pod.containers[] | select(.name=="worker") | .volumeMounts[].name] | index("checkpoint")==null and index("approval")==null) and
+   ([$pod.containers[] | select(.name=="host") | .volumeMounts[].name] | index("provider")==null and index("transcript")==null)' >/dev/null
+"${k[@]}" create secret generic test-provider --from-literal=key=synthetic-private-connector
 "${k[@]}" create configmap native-claude --from-file=integration/runtime/claude/native.mjs
 "${k[@]}" create --dry-run=client -f integration/runtime/claude/pod.yaml -o json |
   jq --arg image "$registry:5000/claude-worker@$digest" '.spec.containers[0].image=$image' |

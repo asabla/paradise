@@ -17,6 +17,7 @@ spec:
       image: claude-worker
       command: [node, /conformance/native.mjs]
       env:
+        - {name: TEST_MOUNTED_PROVIDER_KEY, value: /provider/key}
         - {name: TEST_CLAUDE_APPLICATION, value: 'file:///app/application.mjs'}
       resources:
         requests: {memory: 256Mi, cpu: 100m}
@@ -26,9 +27,11 @@ spec:
         readOnlyRootFilesystem: true
         capabilities: {drop: [ALL]}
       volumeMounts:
+        - {name: provider, mountPath: /provider, readOnly: true}
         - {name: conformance, mountPath: /conformance, readOnly: true}
         - {name: state, mountPath: /tmp}
   volumes:
+    - {name: provider, secret: {secretName: test-provider}}
     - name: conformance
       configMap: {name: native-claude}
     - name: state
