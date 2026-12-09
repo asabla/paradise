@@ -99,10 +99,11 @@ func Inspect(r io.Reader) (Receipt, error) {
 }
 
 type inputs struct {
-	receipt   Receipt
-	dataset   Dataset
-	evaluator Evaluator
-	rubric    json.RawMessage
+	receipt     Receipt
+	dataset     Dataset
+	evaluator   Evaluator
+	rubric      json.RawMessage
+	environment json.RawMessage
 }
 
 func readDocument(r io.Reader) ([]byte, error) {
@@ -165,5 +166,5 @@ func parseInputs(r io.Reader) (*inputs, error) {
 		}
 		*part.out = rev
 	}
-	return &inputs{receipt: receipt, dataset: dataset, evaluator: e, rubric: b.Rubric}, nil
+	return &inputs{receipt: receipt, dataset: dataset, evaluator: e, rubric: b.Rubric, environment: b.Environment}, nil
 }
