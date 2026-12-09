@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Called with the two live namespaces created by test-project-isolation.
+set -euo pipefail
+umask 077
+alpha=${1:?}
+beta=${2:?}
+tmp=$(mktemp -d)
+storage=''
+cleanup() {
+  result=$?
+  if [[ -n $storage ]]; then kubectl delete ns "$storage" --timeout=2m || result=1; fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+storage=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata: {generateName: project-data-fixture-}
+YAML
+)
+pg=(kubectl -n "$storage")
+openssl rand -hex 32 > "$tmp/password"
+"${pg[@]}" create secret generic postgres-login --from-file=password="$tmp/password"
+# Use the existing restricted fixture, with one disposable server listening on TCP.
+kubectl create --dry-run=client -n "$storage" -f dev/state/postgres-restore.yaml -o json |
+ jq '(.items[]|select(.kind=="StatefulSet")|.spec) |= (.replicas=1 | .template.spec.containers[0].args=["postgres","-c","listen_addresses=*"])' |
+ "${pg[@]}" create -f -
+"${pg[@]}" rollout status statefulset/postgres-fixture --timeout=4m
+pod=postgres-fixture-0
+ip=$("${pg[@]}" get pod "$pod" -o jsonpath='{.status.podIP}')
+image=$("${pg[@]}" get pod "$pod" -o jsonpath='{.spec.containers[0].image}')
+sql(){ "${pg[@]}" exec -i "$pod" -- psql -X -AtqU postgres -v ON_ERROR_STOP=1 "$@"; }
+# The data service accepts connections only from the two labelled fixture clients.
+jq -n --arg a "$alpha" --arg b "$beta" '{
+ apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",metadata:{name:"project-data"},
+ spec:{podSelector:{matchLabels:{app:"postgres-fixture"}},policyTypes:["Ingress"],
+ ingress:[{from:[{namespaceSelector:{matchExpressions:[{key:"kubernetes.io/metadata.name",operator:"In",values:[$a,$b]}]},podSelector:{matchLabels:{app:"project-data-client"}}}],ports:[{port:5432,protocol:"TCP"}]}]}}' |
+ "${pg[@]}" create -f -
+for name in alpha beta; do
+  ns=$alpha
+  [[ $name == alpha ]] || ns=$beta
+  role=${name}_writer
+  db=${name}_state
+  openssl rand -hex 32 | tr -d '\n' > "$tmp/$role"
+  password=$(cat "$tmp/$role")
+  printf "CREATE ROLE %s LOGIN PASSWORD '%s';\n" "$role" "$password" | sql
+  sql -c "CREATE DATABASE $db"
+  sql -d "$db" -v project_name="$name" -v project_database="$db" -v writer_role="$role" < config/state/v1.sql
+  kubectl -n "$ns" create secret generic scoped-data-login --from-file=password="$tmp/$role"
+  kubectl -n "$ns" create --dry-run=client -f dev/network/peer.yaml -o json |
+   jq --arg image "$image" --arg ip "$ip" --arg role "$role" --arg db "$db" '
+   .metadata.name="data-client" | .metadata.labels.app="project-data-client" |
+   .spec.containers[0] |= (.image=$image|.command=["sleep","600"]|del(.readinessProbe)|
+    .resources={requests:{cpu:"10m",memory:"16Mi"},limits:{cpu:"100m",memory:"64Mi"}}|
+    .env=[{name:"PGHOST",value:$ip},{name:"PGUSER",value:$role},{name:"PGDATABASE",value:$db},
+    {name:"PGCONNECT_TIMEOUT",value:"2"},{name:"PGPASSWORD",valueFrom:{secretKeyRef:{name:"scoped-data-login",key:"password"}}}])' |
+   kubectl -n "$ns" create -f -
+  kubectl -n "$ns" wait --for=condition=Ready pod/data-client --timeout=2m
+  if kubectl -n "$ns" exec data-client -- pg_isready -t 2; then echo 'ungranted database egress' >&2; exit 1; fi
+  jq -n --arg ns "$storage" '{
+   apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",metadata:{name:"approved-checkpoint-store"},
+   spec:{podSelector:{matchLabels:{app:"project-data-client"}},policyTypes:["Egress"],
+   egress:[{to:[{namespaceSelector:{matchLabels:{"kubernetes.io/metadata.name":$ns}},podSelector:{matchLabels:{app:"postgres-fixture"}}}],ports:[{port:5432,protocol:"TCP"}]}]}}' |
+   kubectl -n "$ns" create -f -
+  for ((i=0;i<20;i++)); do
+    if kubectl -n "$ns" exec data-client -- pg_isready -t 2; then break; fi
+    sleep 1
+  done
+  # The same session key in both projects must restore different bytes.
+  stmt="SELECT paradise_state.append_checkpoint('shared','32100000-0000-4000-8000-000000000001',0,'fixture',1,convert_to('$name','UTF8'),NULL,NULL)"
+  [[ $(kubectl -n "$ns" exec data-client -- psql -XAtqc "$stmt") == 1 ]]
+done
+for name in alpha beta; do
+  ns=$alpha; other=beta
+  if [[ $name == beta ]]; then ns=$beta; other=alpha; fi
+  client=(kubectl -n "$ns" exec data-client -- psql -XAtq)
+  stmt="SELECT convert_from(payload,'UTF8') FROM paradise_state.checkpoints WHERE session_id='shared' AND revision=1"
+  [[ $("${client[@]}" -c "$stmt") == "$name" ]]
+  if "${client[@]}" -d "${other}_state" -c "$stmt" > "$tmp/denial" 2>&1; then echo 'read another project database' >&2; exit 1; fi
+  grep -F "permission denied for database \"${other}_state\"" "$tmp/denial" >/dev/null
+done

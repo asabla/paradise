@@ -52,3 +52,9 @@ approved volumes and per-project database and object-store identities.
 Run `./scripts/test-project-isolation` on a checkout cluster to provision two
 projects and verify token and storage denial, ingress, egress, grant revocation
 and idempotent provisioning with real Pods.
+
+The same check starts a separate PostgreSQL fixture and gives each project Pod
+its own database writer credential. It first verifies that TCP access requires
+an explicit egress grant. Both clients then write the same session ID, restore
+their own checkpoint bytes and receive a database permission denial when they
+try to read the other project's database.
