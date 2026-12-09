@@ -1,0 +1,115 @@
+# Run inside the real signing fixture with its disposable registry and cluster.
+exercise_offline_jobs() (
+  set -euo pipefail
+  evaldir="$tmp/evaluation"
+  mkdir "$evaldir"
+  cd "$source_dir"
+  CGO_ENABLED=0 go build -trimpath -o "$evaldir/candidate" ./cmd/paradise-reference-runtime
+  CGO_ENABLED=0 go build -trimpath -o "$evaldir/paradise-eval-case" ./cmd/paradise-eval-case
+  go build -o "$evaldir/controller" ./cmd/paradise-eval-job
+  build_revision=$(git rev-parse HEAD)
+  jq -n '{protocolVersion:"paradise.runtime/v1",profiles:["service","session","job"]|map({name:.,persistence:"process",streaming:true,cancellation:true,approvals:true})}' > "$evaldir/capabilities"
+  digest=$("$tmp/package" --binary "$evaldir/candidate" --capabilities "$evaldir/capabilities" --output "$evaldir/layout")
+  image="$repo@$digest"
+  oras cp --from-oci-layout "$evaldir/layout:worker" "$repo:evaluation" >/dev/null
+  cd "$tmp"
+  sign "$image"
+  # Identify the actual revision and built executable in this fixture proof.
+  cp build-dependencies.json "$evaldir/previous-dependencies"
+  jq -n --arg rev "$build_revision" --arg exe "$(sha256sum "$evaldir/candidate" | cut -d' ' -f1)" \
+    '[{uri:"git+https://github.com/asabla/paradise",digest:{gitCommit:$rev}},{uri:"paradise-reference-runtime",digest:{sha256:$exe}}]' > build-dependencies.json
+  proof=$(publish_statement "${digest#sha256:}" "$builder")
+  mv "$evaldir/previous-dependencies" build-dependencies.json
+  sign "$proof"
+  "$source_dir/integration/admission/import-layout" "$image" "$evaldir/layout"
+  cd "$source_dir"
+  local_registry="paradise-$(cut -c1-8 .paradise-local/id)-registry"
+  local_port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).HostPort}}' "$local_registry")
+  observer_repo="127.0.0.1:$local_port/eval-observer"
+  mkdir "$evaldir/observer"
+  cp "$evaldir/paradise-eval-case" "$evaldir/observer/"
+  docker build -q -t "$observer_repo:fixture" -f - "$evaldir/observer" <<'DOCKER'
+FROM scratch
+COPY --chmod=0555 paradise-eval-case /paradise-eval-case
+USER 10001:10001
+DOCKER
+  docker push "$observer_repo:fixture" >/dev/null
+  observer_digest=$(docker inspect "$observer_repo:fixture" | jq -er --arg repo "$observer_repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
+  observer="$local_registry:5000/eval-observer@$observer_digest"
+  ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata:
+  generateName: evaluation-
+  labels: {agents.paradise.dev/evaluation: offline, pod-security.kubernetes.io/enforce: restricted}
+YAML
+)
+  k=(kubectl -n "$ns")
+  cleanup_eval(){
+    result=$?
+    if [[ $result != 0 ]]; then
+      "${k[@]}" get job,pod -o wide || true
+      "${k[@]}" get events --field-selector type=Warning | tail -16 || true
+      "${k[@]}" get pods -o json | jq '[.items[]|{name:.metadata.name,state:[.status.containerStatuses[]?|.state|del(.terminated.message)]}]' || true
+    fi
+    kubectl delete ns "$ns" --timeout=2m || result=1
+    exit "$result"
+  }
+  trap cleanup_eval EXIT
+  "${k[@]}" create sa paradise-eval
+  "${k[@]}" patch sa paradise-eval --type=merge -p '{"automountServiceAccountToken":false}'
+  "${k[@]}" create quota evaluation-capacity --hard='count/jobs.batch=5,pods=4'
+  "${k[@]}" wait --for='jsonpath={.status.hard.pods}=4' resourcequota/evaluation-capacity --timeout=1m
+  "${k[@]}" create -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: offline}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress], ingress: [], egress: []}
+YAML
+  openssl rand -hex 32 | tr -d '\n' > "$evaldir/password"
+  subject=c0112c46-4c85-4be3-a2d9-341645882d75
+  jq --arg id "$subject" --rawfile pw "$evaldir/password" '.realm="paradise-eval"|.users[0] |= (.username="fixture"|.id=$id|.credentials[0].value=$pw)' dev/realm.json > "$evaldir/base-realm"
+  jq '.clients[0].clientId="paradise-eval"|.clients[0].protocolMappers[0].config["included.custom.audience"]="paradise-eval"' "$evaldir/base-realm" > "$evaldir/realm.json"
+  jq -n --arg s "$subject" '{projects:{offline:{namespace:"offline",assignments:[{issuer:"http://127.0.0.1:8080/realms/paradise-eval",subject:$s,role:"developer"}]}}}' > "$evaldir/projects.json"
+  "${k[@]}" create secret generic paradise-eval-fixture --from-file="$evaldir/realm.json" --from-file="$evaldir/password" --from-file="$evaldir/projects.json"
+  jq --arg image "$image" '.candidate=$image|.environment.definition.resultField="value"|.dataset.cases=[
+    {id:"match",input:{value:"Monday"},expected:"Monday"},
+    {id:"mismatch",input:{value:"Thursday"},expected:"Friday"},
+    {id:"approval",input:{value:"unapproved",requireApproval:true},expected:"unapproved"}]' examples/evaluation/weekday.json > "$evaldir/bundle.json"
+  hash=$(sha256sum "$evaldir/bundle.json" | cut -d' ' -f1)
+  "${k[@]}" create secret generic "eval-${hash:0:40}" --from-file="$evaldir/bundle.json" --dry-run=client -o json |
+    jq '.immutable=true' | "${k[@]}" create -f -
+  job=("$evaldir/controller" --context "$(kubectl config current-context)" --namespace "$ns" --observer-image "$observer" --bundle "$evaldir/bundle.json")
+  submit=("${job[@]}" --artifact-policy "$tmp/rules.json" --trust-dir "$verifier/notation" --provenance-digest "${proof##*@}")
+  "${submit[@]}" --parallelism 2 submit > "$evaldir/submitted"
+  read -r name uid < <(jq -r '[.job,.uid]|@tsv' "$evaldir/submitted")
+  for ((i=0;i<60;i++)); do
+    first=$("${k[@]}" get pods -l "batch.kubernetes.io/controller-uid=$uid" -o json | jq -r '.items[0].metadata.name // ""')
+    [[ -n $first ]] && break
+    sleep 1
+  done
+  "${k[@]}" delete pod "$first" --wait=false
+  "${k[@]}" wait --for=condition=Complete "job/$name" --timeout=8m
+  "${job[@]}" --job "$name" --uid "$uid" results > "$evaldir/report"
+  jq -e --arg image "$image" --arg proof "${proof##*@}" '
+    .state=="completed" and .artifact.image==$image and .artifact.provenanceDigest==$proof and
+    ([.results.cases[].status]==["pass","fail","error"]) and
+    ([.attempts[]|select(.exitCode==0 and .candidateImageID!="" and .observerImageID!="")]|length>=3)' "$evaldir/report"
+  reject "${job[@]}" --job "$name" --uid 69c5dbb4-3341-4fb8-80cb-e35631d37b5e results
+  "${submit[@]}" --deadline 2s --case-timeout 1s submit > "$evaldir/timed"
+  read -r name uid < <(jq -r '[.job,.uid]|@tsv' "$evaldir/timed")
+  "${k[@]}" wait --for=condition=Failed "job/$name" --timeout=3m
+  "${job[@]}" --job "$name" --uid "$uid" results | jq -e '.state=="failed" and all(.results.cases[];.status=="unknown")'
+  "${submit[@]}" submit > "$evaldir/cancel"
+  read -r name uid < <(jq -r '[.job,.uid]|@tsv' "$evaldir/cancel")
+  "${job[@]}" --job "$name" --uid "$uid" cancel
+  "${job[@]}" --job "$name" --uid "$uid" results | jq -e '.state=="cancelled" and all(.results.cases[];.status=="unknown")'
+  "${k[@]}" create -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: disallowed-in-offline-namespace}
+spec: {podSelector: {}, policyTypes: [Ingress], ingress: [{from: [{podSelector: {matchLabels: {fixture: unassigned}}}]}]}
+YAML
+  reject "${submit[@]}" submit
+  test "$("${k[@]}" get jobs -o json | jq '.items|length')" = 3
+)

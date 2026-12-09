@@ -1,0 +1,49 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: paradise-eval-
+spec:
+  completionMode: Indexed
+  template:
+    metadata:
+      labels: {agents.paradise.dev/evaluation: offline}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      serviceAccountName: paradise-eval
+      restartPolicy: Never
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: identity
+          restartPolicy: Always
+          image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
+          args: [start-dev, --import-realm, --hostname=http://127.0.0.1:8080, --http-host=127.0.0.1]
+          securityContext: {runAsUser: 1000, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          startupProbe: {exec: {command: ["/bin/bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/8080; printf 'GET /realms/paradise-eval/.well-known/openid-configuration HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3; read -r line <&3; [[ $line == *' 200 '* ]]"]}, periodSeconds: 2, failureThreshold: 120}
+          resources: {requests: {cpu: 100m, memory: 384Mi}, limits: {cpu: "2", memory: 768Mi}}
+          volumeMounts: [{name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}]
+        - name: candidate
+          image: candidate
+          restartPolicy: Always
+          args: [--issuer, http://127.0.0.1:8080/realms/paradise-eval, --audience, paradise-eval, --project-policy, /run/policy/projects.json, --listen, "0.0.0.0:8081", --runs-per-project, "2", --events-per-run, "4"]
+          securityContext: {runAsUser: 10001, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: "1", memory: 512Mi}}
+          startupProbe: {httpGet: {port: 8081, path: /readyz}, periodSeconds: 2, failureThreshold: 60}
+          volumeMounts:
+            - {name: scratch, mountPath: /tmp}
+            - {name: policy, mountPath: /run/policy, readOnly: true}
+      containers:
+        - name: observer
+          image: observer
+          command: [/paradise-eval-case]
+          securityContext: {runAsUser: 10001, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {cpu: 250m, memory: 128Mi}}
+          volumeMounts:
+            - {name: bundle, mountPath: /run/eval-bundle, readOnly: true}
+            - {name: login, mountPath: /run/eval-auth, readOnly: true}
+      volumes:
+        - {name: scratch, emptyDir: {sizeLimit: 128Mi}}
+        - {name: realm, secret: {secretName: paradise-eval-fixture, items: [{key: realm.json, path: realm.json}]}}
+        - {name: policy, secret: {secretName: paradise-eval-fixture, items: [{key: projects.json, path: projects.json}]}}
+        - {name: login, secret: {secretName: paradise-eval-fixture, items: [{key: password, path: password}]}}
+        - {name: bundle, secret: {secretName: paradise-eval-bundle, items: [{key: bundle.json, path: bundle.json}]}}

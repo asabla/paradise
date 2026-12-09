@@ -121,6 +121,8 @@ evidence --provenance-digest "${valid##*@}" >/dev/null
 check_admission "$image" true ""
 if [[ ${PARADISE_ADMISSION_CLUSTER:-} == true ]]; then
   "$source_dir/integration/admission/packaged-worker" "$image" "$source_dir" "$tmp"
+  source "$source_dir/integration/evaluation/signed-job"
+  exercise_offline_jobs
   source "$source_dir/integration/releases/signed-routing"
   exercise_signed_routing
 fi
