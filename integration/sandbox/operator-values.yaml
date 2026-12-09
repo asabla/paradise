@@ -1,0 +1,14 @@
+# Only the disposable cluster's certificate issuer supplies this test identity.
+certManager:
+  enabled: true
+gatewayConfig:
+  openshell.gateway.mtls_auth:
+    operator_enabled: true
+server:
+  extraVolumes:
+    - name: database-ca
+      configMap: {name: database-ca}
+  extraVolumeMounts:
+    - name: database-ca
+      mountPath: /run/database-ca
+      readOnly: true
