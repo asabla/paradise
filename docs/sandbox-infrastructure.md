@@ -13,3 +13,22 @@ for the Pod to disappear before deleting the Sandbox. The controller stays
 installed for the lifetime of the checkout cluster.
 
 [Agent Sandbox release](https://github.com/kubernetes-sigs/agent-sandbox/releases/tag/v1.0.13)
+
+## OpenShell gateway
+
+`./scripts/test-openshell-gateway` adds OpenShell 0.1.12 to the checkout
+cluster after the Agent Sandbox check. It verifies the upstream Helm package
+checksum, mirrors the pinned Linux amd64 gateway, trusted sandbox runtime
+and supervisor, and configures the native Kubernetes driver for
+operator-provisioned workspaces. The gateway runs in its own infrastructure
+namespace with a ClusterIP service, TLS and client certificates. The PostgreSQL
+login owns only its dedicated database. The test checks readiness, the native
+migration and the server certificate over a loopback port-forward.
+
+The TLS keys and database credential are generated for the disposable
+environment and removed with it. Application workloads receive neither.
+The gateway installation creates no user memberships or provider credentials.
+Tenants need a separately authorized lifecycle service and a provisioned
+sandbox workspace before using the gateway.
+
+[OpenShell release](https://github.com/ai-openshell/openshell/releases/tag/v0.1.12)
