@@ -1,15 +1,24 @@
 (() => {
-  const panel = document.querySelector('[data-rollback]');
-  if (!panel) return;
-  const endpoint = panel.dataset.rollback;
-  const status = panel.querySelector('[data-route]');
-  const select = panel.querySelector('select');
-  const review = panel.querySelector('[data-review]');
-  const confirm = panel.querySelector('[data-confirmation]');
-  const input = panel.querySelector('input');
-  const apply = panel.querySelector('[data-apply]');
-  const refresh = panel.querySelector('[data-refresh]');
+  const candidate = document.querySelector('[data-rollback]');
+  if (!(candidate instanceof HTMLElement)) return;
+  const panel = candidate;
+  const endpoint = panel.dataset.rollback || '';
+  if (!endpoint) return;
+  const status = /** @type {HTMLElement} */ (panel.querySelector('[data-route]'));
+  const select = /** @type {HTMLSelectElement} */ (panel.querySelector('select'));
+  const review = /** @type {HTMLButtonElement} */ (panel.querySelector('[data-review]'));
+  const confirm = /** @type {HTMLElement} */ (panel.querySelector('[data-confirmation]'));
+  const input = /** @type {HTMLInputElement} */ (panel.querySelector('input'));
+  const apply = /** @type {HTMLButtonElement} */ (panel.querySelector('[data-apply]'));
+  const refresh = /** @type {HTMLButtonElement} */ (panel.querySelector('[data-refresh]'));
+  const backElement = /** @type {HTMLElement} */ (panel.querySelector('[data-back]'));
+  const imageElement = /** @type {HTMLElement} */ (panel.querySelector('[data-image]'));
+  const proofElement = /** @type {HTMLElement} */ (panel.querySelector('[data-proof]'));
+  const decisionElement = /** @type {HTMLElement} */ (panel.querySelector('[data-decision]'));
+  /** @typedef {{releaseUID:string, workerUID:string, image:string, provenance:string, decision:string, state:string, reason:string}} RollbackOption */
+  /** @type {{agentUID:string, currentReleaseUID:string, revision:number, options:RollbackOption[]}|undefined} */
   let plan;
+  /** @type {RollbackOption|undefined} */
   let choice;
   async function load(message = '') {
     choice = undefined;
@@ -61,11 +70,11 @@
     select.disabled = false;
   }
   review.addEventListener('click', () => {
-    choice = plan.options.find(c => c.decision === select.value);
+    choice = plan?.options.find(c => c.decision === select.value);
     if (!choice) return;
-    panel.querySelector('[data-image]').textContent = choice.image;
-    panel.querySelector('[data-proof]').textContent = choice.provenance;
-    panel.querySelector('[data-decision]').textContent = choice.decision;
+    imageElement.textContent = choice.image;
+    proofElement.textContent = choice.provenance;
+    decisionElement.textContent = choice.decision;
     apply.disabled = true;
     select.disabled = true;
     review.disabled = true;
@@ -74,13 +83,13 @@
     input.focus();
   });
   input.addEventListener('input', () => { apply.disabled = !choice || input.value !== choice.releaseUID; });
-  panel.querySelector('[data-back]').addEventListener('click', () => {
+  backElement.addEventListener('click', () => {
     cancel();
     review.disabled = false;
     review.focus();
   });
   apply.addEventListener('click', async () => {
-    if (!choice || input.value !== choice.releaseUID || apply.disabled) return;
+    if (!plan || !choice || input.value !== choice.releaseUID || apply.disabled) return;
     const submission = {agentUID:plan.agentUID,releaseUID:choice.releaseUID,workerUID:choice.workerUID,decision:choice.decision,revision:plan.revision};
     cancel();
     refresh.disabled = true;
