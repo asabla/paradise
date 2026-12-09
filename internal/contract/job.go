@@ -4,11 +4,27 @@ import (
 	"errors"
 	"math"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // RenderJob snapshots an image and its resource limits into a single batch
 // request. Project administrators provision the job account and network policy.
 func RenderJob(m Manifest, namespace, name string, deadline int64) (Object, error) {
+	return renderBatch(m, namespace, name, deadline, "")
+}
+
+// RenderSession binds one bounded workload to its previously allocated session
+// and checkpoint claim. Only administrators can provision or replace the claim.
+func RenderSession(m Manifest, namespace, session string, deadline int64) (Object, error) {
+	id, err := uuid.Parse(session)
+	if err != nil || id == uuid.Nil || id.String() != session {
+		return nil, errors.New("session must be a canonical nonzero UUID")
+	}
+	return renderBatch(m, namespace, "s-"+session, deadline, session)
+}
+
+func renderBatch(m Manifest, namespace, name string, deadline int64, session string) (Object, error) {
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}
@@ -23,7 +39,16 @@ func RenderJob(m Manifest, namespace, name string, deadline int64) (Object, erro
 		"agents.paradise.dev/agent":            m.Metadata.Name,
 		"agents.paradise.dev/workload-profile": "job",
 	}
-	pod := workloadPod("paradise-job", workloadContainer(m.Spec))
+	container := workloadContainer(m.Spec)
+	pod := workloadPod("paradise-job", container)
+	if session != "" {
+		labels["agents.paradise.dev/workload-profile"] = "session"
+		labels["agents.paradise.dev/session"] = session
+		container["env"] = []Object{{"name": "PARADISE_SESSION_ID", "value": session}, {"name": "PARADISE_CHECKPOINT_DIR", "value": "/var/lib/paradise/checkpoint"}}
+		container["volumeMounts"] = append(container["volumeMounts"].([]Object), Object{"name": "checkpoint", "mountPath": "/var/lib/paradise/checkpoint"})
+		pod["volumes"] = append(pod["volumes"].([]Object), Object{"name": "checkpoint", "persistentVolumeClaim": Object{"claimName": "session-" + session}})
+		pod["securityContext"].(Object)["fsGroup"] = 10001
+	}
 	pod["restartPolicy"] = "Never"
 	return Object{
 		"apiVersion": "batch/v1", "kind": "Job",
