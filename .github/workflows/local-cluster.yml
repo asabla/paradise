@@ -29,6 +29,7 @@ on:
       - 'scripts/test-network-policy'
       - 'config/retirement/**'
       - 'integration/retirement/**'
+      - 'integration/sandbox/project-workspaces'
       - 'scripts/test-controller'
       - 'scripts/test-agent-api'
       - 'integration/releases/**'
