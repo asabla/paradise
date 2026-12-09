@@ -4,7 +4,16 @@ Paradise is a Kubernetes-native platform for developing, deploying, evaluating a
 
 ## Development status
 
-This first milestone implements a local deployment contract and manifest renderer in Go. It is not an installed platform, Kubernetes operator, or integrated agent runtime. Framework names are recognized profiles, not implemented adapters. No cluster changes occur when you use the CLI.
+The v0.5 milestone is in development. On a disposable Kubernetes cluster you can
+submit a namespaced Agent, observe its rollout and read its definition or status
+through the authenticated project API. The CLI renders manifests locally.
+Framework profiles describe packaging targets; adapter support is tracked in
+the [v0.5 milestone](https://github.com/asabla/paradise/milestone/1).
+
+- [Start a local cluster and sign in](docs/local-development.md)
+- [Install the Agent controller and inspect rollout conditions](docs/controller.md)
+- [Configure project roles](docs/project-access.md) and [query the API](docs/project-api.md)
+- [Trace a synthetic execution through the observability stack](docs/local-observability.md)
 
 ## Get started
 
@@ -51,5 +60,3 @@ Run `go run ./cmd/paradise-portal` and open `http://127.0.0.1:3000`.
 Browse and filter the CLI's actual framework profiles or read the local
 deployment contract. The portal serves these public reference views from
 embedded assets. Operational views depend on the platform API.
-
-[Disposable Kubernetes development environment](docs/local-development.md)
