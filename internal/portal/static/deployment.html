@@ -1,11 +1,17 @@
 {{define "deployment"}}
 {{with .Items}}{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}{{end}}
 {{if eq .Tab "new"}}
+<details><summary>Check a local build</summary>
+  <p>Save a receipt with <code>paradise build --receipt build.json</code>. Open it here to check the result before entering a signed image digest.</p>
+  <label for="build-receipt">Local build receipt</label><input id="build-receipt" type="file" accept=".json,application/json">
+  <p id="build-result" role="status" aria-live="polite"></p>
+</details>
+<script defer src="/static/build.js"></script>
 <form method="post" class="deployment-form">
   <label>Agent name<input name="name" value="{{.Items.Name}}" required minlength="1" maxlength="40" autocomplete="off"></label>
   <label>Framework<select name="framework">{{range $name, $group := .Items.Frameworks}}<option value="{{$name}}" {{if eq $name $.Items.Framework}}selected{{end}}>{{$name}} · {{$group}}</option>{{end}}</select></label>
   <label>Signed image digest<input name="image" value="{{.Items.Image}}" required aria-describedby="image-hint"></label>
-  <p id="image-hint">Use the immutable registry reference from your build.</p>
+  <p id="image-hint">Use the signed digest from the registry after publishing your build.</p>
   <details><summary>Workload settings</summary>
     <label>Replicas<input name="replicas" type="number" value="{{.Items.Replicas}}" min="1" max="5" required></label>
     <label>CPU (millicores)<input name="cpu" type="number" value="{{.Items.CPU}}" min="100" max="4000" required></label>

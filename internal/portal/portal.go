@@ -42,7 +42,7 @@ func reference(projects bool) http.Handler {
 		_ = json.NewEncoder(w).Encode(contract.Frameworks())
 	})
 	mux.Handle("GET /design/", http.StripPrefix("/design/", http.FileServerFS(design.Assets)))
-	for _, path := range []string{"shell.css", "shell.js", "rollback.js", "workspace.js"} {
+	for _, path := range []string{"shell.css", "shell.js", "build.js", "rollback.js", "workspace.js"} {
 		mux.HandleFunc("GET /static/"+path, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, assets, "static/"+path)
 		})
