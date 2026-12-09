@@ -46,7 +46,7 @@ project_model_token(){
   local hash
   hash=$(sha256sum "$tmp/bob.token" | cut -d' ' -f1)
   for ((i=0;i<100;i++)); do
-    if [[ $("${k[@]}" exec runtime -c runtime -- sha256sum /model-credential/token | cut -d' ' -f1) == "$hash" ]]; then return; fi
+    if [[ $("${k[@]}" exec runtime -c "${model_worker:-runtime}" -- sha256sum /model-credential/token | cut -d' ' -f1) == "$hash" ]]; then return; fi
     sleep 1
   done
   echo 'model identity projection unavailable' >&2
@@ -71,7 +71,7 @@ check_model_errors(){
   done
   test "$("${k[@]}" get configmap paradise-model-budget -o jsonpath='{.data.reserved}')" -ge 128
 }
-check_sdk_session(){
+seed_sdk_session(){
   local id session state
   curl -fsS --config "$tmp/bob.curl" --json '{"profile":"session","input":{"value":"retained-turn"}}' "$runs" > "$tmp/session-one"
   read -r id session < <(jq -r '[.id,.session]|@tsv' "$tmp/session-one")
@@ -81,6 +81,11 @@ check_sdk_session(){
     sleep .2
   done
   test "$state" = completed
+  printf '%s' "$session" > "$tmp/sdk-session"
+}
+continue_sdk_session(){
+  local id state session
+  session=$(cat "$tmp/sdk-session")
   id=$(curl -fsS --config "$tmp/bob.curl" --json "$(jq -nc --arg s "$session" '{profile:"session",session:$s,input:{value:"fixture-history"}}')" "$runs" | jq -er .id)
   for ((i=0;i<60;i++)); do
     curl -fsS --config "$tmp/bob.curl" "$runs/$id" > "$tmp/session-two"
