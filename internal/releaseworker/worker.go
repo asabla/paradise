@@ -102,3 +102,19 @@ func (t Target) Ready(ctx context.Context, expected types.UID) (Identity, error)
 	}
 	return identity(r, &w), nil
 }
+
+// Remove deletes only the exact, separately staged worker. Callers must commit
+// its retirement in the routing store first. A retry after deletion is safe.
+func (t Target) Remove(ctx context.Context, uid types.UID) error {
+	if uid == "" {
+		return errors.New("retirement requires an exact worker UID")
+	}
+	var w agents.Agent
+	if err := t.Client.Get(ctx, client.ObjectKey{Namespace: t.Namespace, Name: workerName(t.ReleaseUID)}, &w); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if w.UID != uid || w.Labels[releaseLabel] != string(t.ReleaseUID) {
+		return errors.New("retired worker was replaced")
+	}
+	return client.IgnoreNotFound(t.Client.Delete(ctx, &w, client.Preconditions{UID: &w.UID, ResourceVersion: &w.ResourceVersion}))
+}

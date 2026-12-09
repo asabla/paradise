@@ -24,6 +24,8 @@ install_routing_fixture() {
   for role in operator router; do sql postgres postgres -c "CREATE ROLE alpha_${role} LOGIN"; done
   sql alpha_owner alpha_state -v project_name=alpha -v project_database=alpha_state -v writer_role=alpha_writer \
     -v operator_role=alpha_operator -v router_role=alpha_router < config/routing/v1.sql
+  sql alpha_owner alpha_state -v project_name=alpha -v project_database=alpha_state -v operator_role=alpha_operator -v router_role=alpha_router < config/routing/instances-v1.sql
+  test "$(routing_call router 'project_name()')" = alpha
   expect_routing_error 'permission denied for schema' routing_call writer "bind_session('$route_agent','$session1')"
   expect_routing_error 'permission denied for function' routing_call router "promote('$route_agent','$release1','$worker1',0)"
   expect_routing_error 'permission denied for database' sql alpha_router beta_state -c 'SELECT 1'
@@ -37,8 +39,10 @@ install_routing_fixture() {
   expect_routing_error 'worker is unavailable' routing_call operator "promote('$route_agent','$release2','$worker1',1)"
   test "$(routing_call operator "promote('$route_agent','$release2','$worker2',1)")" = 2
   test "$(routing_call router "bind_session('$route_agent','$session2')")" = "$release2|$worker2"
+  test "$(routing_call router "pin_instance('$route_agent','$session2','$release2','$worker2','container://first')")" = "$worker2|container://first"
 }
 verify_restarted_routes() {
+  test "$(routing_call router "pin_instance('$route_agent','$session2','$release2','$worker1','container://replacement')")" = "$worker2|container://first"
   test "$(routing_call router "bind_session('$route_agent','$session1')")" = "$release1|$worker1"
   test "$(routing_call operator "promote('$route_agent','$release1','$worker1',2)")" = 3
   test "$(routing_call router "bind_session('$route_agent','$session3')")" = "$release1|$worker1"
