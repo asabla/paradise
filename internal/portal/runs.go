@@ -32,7 +32,7 @@ type runView struct {
 	Observations                                                                                                        []observedSpan
 	Evaluation                                                                                                          *struct {
 		Verdict, Reason, Baseline, Judge string
-		Revision, ThresholdMs             int64
+		Revision, ThresholdMs            int64
 		Passed                           bool
 	}
 }
