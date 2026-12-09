@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+pg='' realm=''
+cleanup(){
+  result=$?
+  if [[ -n $realm ]]; then docker rm -fv "$realm" >/dev/null || result=1; fi
+  if [[ -n $pg ]]; then docker rm -fv "$pg" >/dev/null || result=1; fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+postgres_pw=$(openssl rand -hex 32)
+printf 'POSTGRES_PASSWORD=%s\n' "$postgres_pw" > "$tmp/pg-env"
+pg=$(docker run -d --env-file "$tmp/pg-env" -p 127.0.0.1::5432 postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241)
+for ((i=0;i<50;i++)); do
+  if docker exec "$pg" sh -ec 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q'; then break; fi
+  sleep 1
+done
+port=$(docker port "$pg" 5432/tcp | cut -d: -f2)
+writer_pw=$(openssl rand -hex 32)
+printf 'postgres://postgres:%s@127.0.0.1:%s/postgres?sslmode=disable\n' "$postgres_pw" "$port" > "$tmp/admin"
+printf 'postgres://connector:%s@127.0.0.1:%s/postgres?sslmode=disable\n' "$writer_pw" "$port" > "$tmp/writer"
+sql(){ docker exec -i "$pg" psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"; }
+printf "CREATE ROLE connector LOGIN PASSWORD '%s';\n" "$writer_pw" | sql
+sql -v project=alpha -v writer_role=connector -v retention_seconds=3600 < config/connections/v1.sql
+openssl rand -hex 32 | tr -d '\n' > "$tmp/password"
+jq --rawfile pw "$tmp/password" '.users=[.users[0] as $u | ["owner","other","viewer"]|to_entries[] as $p | $u |
+  .id=("00000000-0000-4000-8000-00000000000"+($p.key|tostring)) | .username=$p.value | .email=($p.value+"@example.invalid") | .credentials[0].value=$pw]' dev/realm.json > "$tmp/realm.json"
+chmod 644 "$tmp/realm.json"
+realm=$(docker run -d -p 127.0.0.1::8080 --mount "type=bind,source=$tmp/realm.json,target=/opt/keycloak/data/import/realm.json,readonly" \
+  quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43 start-dev --import-realm)
+issuer=http://$(docker port "$realm" 8080/tcp)/realms/paradise-local
+printf '%s' "$issuer" > "$tmp/issuer"
+curl -fsS --retry 90 --retry-all-errors --retry-delay 1 --max-time 3 "$issuer/.well-known/openid-configuration" >/dev/null
+for name in owner other viewer; do
+  curl -fsS --data 'grant_type=password&client_id=paradise-local-cli' --data-urlencode "username=$name" --data-urlencode "password@$tmp/password" \
+    "$issuer/protocol/openid-connect/token" | jq -erj .access_token > "$tmp/$name.token"
+  jq -r --arg name "$name" '.users[]|select(.username==$name)|.id' "$tmp/realm.json" > "$tmp/$name.id"
+done
+jq --arg issuer "$issuer" '{projects:{alpha:{namespace:"alpha",assignments:[.users[]|{issuer:$issuer,subject:.id,role:(if .username=="viewer" then "viewer" else "developer" end)}]}}}' "$tmp/realm.json" > "$tmp/policy"
+PARADISE_CONNECTION_TEST_DIR="$tmp" go test -tags=integration -count=1 -timeout=90s ./internal/connections
