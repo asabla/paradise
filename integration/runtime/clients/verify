@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cp integration/runtime/clients/{package.json,package-lock.json,check.mjs} "$tmp/"
+npm ci --prefix "$tmp" --ignore-scripts --no-audit --no-fund
+node "$tmp/check.mjs"

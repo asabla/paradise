@@ -69,7 +69,14 @@ func main() {
 	sessionDB := flag.String("session-database-file", "", "optional project checkpoint writer connection file")
 	sessionProject := flag.String("session-project", "", "checkpoint project")
 	sessionRelease := flag.String("session-release-uid", "", "immutable release for session continuation")
+	var clients runtimehost.Protocols
+	flag.StringVar(&clients.Origin, "client-origin", "", "published HTTPS origin for protocol clients")
+	flag.StringVar(&clients.Agent, "client-agent", "", "advertised Agent name")
+	flag.StringVar(&clients.Project, "client-project", "", "project bound to protocol clients")
 	flag.Parse()
+	if err := clients.Validate(); err != nil {
+		log.Fatal(err)
+	}
 	var approvals *audit.ApprovalStore
 	if *auditDSN != "" || *auditProject != "" {
 		if *fixtureApprovals || *auditDSN == "" || *auditProject == "" {
@@ -111,6 +118,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	srv := http.Server{Addr: *listen, Handler: runtimehost.Handler(e, v, p, approvals, *fixtureApprovals), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
+	srv := http.Server{Addr: *listen, Handler: runtimehost.Handler(e, v, p, approvals, *fixtureApprovals, clients), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }
