@@ -135,17 +135,21 @@ def main():
                 for row in api(langfuse + "/api/public/v2/observations?" + params, authorization=auth)["data"]
             ))
 
+        def healthy():
+            return query('up{job="paradise-collector"} == 1') and not query(
+                'ALERTS{alertname="ParadiseCollectorUnavailable"}')
+
         signals()
+        eventually("Collector healthy before interruption", healthy)
         kubectl("scale", "deployment/collector", "--replicas=0")
         try:
-            eventually("Collector outage alert fired", lambda: query(
-                'ALERTS{alertname="ParadiseCollectorUnavailable",alertstate="firing"}'))
+            eventually("Collector outage alert fired", lambda: query('up{job="paradise-collector"} == 0')
+                       and query('ALERTS{alertname="ParadiseCollectorUnavailable",alertstate="firing"}'))
         finally:
             kubectl("scale", "deployment/collector", "--replicas=1")
             kubectl("rollout", "status", "deployment/collector", "--timeout=3m")
         signals()
-        eventually("Collector alert cleared", lambda: query('up{job="paradise-collector"} == 1')
-                   and not query('ALERTS{alertname="ParadiseCollectorUnavailable"}'))
+        eventually("Collector alert cleared", healthy)
 
 
 if __name__ == "__main__":
