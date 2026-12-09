@@ -5,6 +5,7 @@ on:
       - '.github/workflows/sandbox.yml'
       - 'dev/sandbox/**'
       - 'scripts/test-agent-sandbox'
+      - 'scripts/install-agent-sandbox'
       - 'scripts/test-openshell-gateway'
       - 'scripts/install-openshell-gateway'
       - 'integration/sandbox/**'

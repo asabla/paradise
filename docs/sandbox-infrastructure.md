@@ -14,6 +14,23 @@ installed for the lifetime of the checkout cluster.
 
 [Agent Sandbox release](https://github.com/kubernetes-sigs/agent-sandbox/releases/tag/v1.0.13)
 
+## Install the controller in an existing cluster
+
+Use an administrator context. The release bundle creates cluster-wide RBAC and
+the Sandbox CRD and installs the controller in `agent-sandbox-system`. Mirror
+the pinned v1.0.13 controller image from `scripts/test-agent-sandbox` into an
+approved registry and record its destination digest. The tested platform is
+Linux amd64. Download the matching upstream manifest and run the installer.
+
+```sh
+curl -fLO https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.13/sandbox.yaml
+./scripts/install-agent-sandbox "$KUBE_CONTEXT" ./sandbox.yaml "$CONTROLLER_IMAGE"
+```
+
+The installer verifies the release bundle checksum before applying it, waits
+for the CRD and controller rollout, and checks the live image against the
+supplied digest. Use the same context to install the gateway.
+
 ## OpenShell gateway
 
 `./scripts/test-openshell-gateway` adds OpenShell 0.1.12 to the checkout
