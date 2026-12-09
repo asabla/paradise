@@ -1,0 +1,61 @@
+# Sourced by the artifact trust fixture in its private directory.
+start_admission() {
+  local bind=127.0.0.1
+  if [[ ${PARADISE_ADMISSION_CLUSTER:-} == true ]]; then
+    bind=$(docker network inspect k3d-paradise-admission-test -f '{{(index .IPAM.Config 0).Gateway}}')
+  fi
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=fixture-webhook' \
+    -addext "subjectAltName=IP:$bind" -keyout webhook.key -out webhook.crt 2>/dev/null
+  jq -n --arg r "$repo" --arg s "x509.subject: ${dn#subject=}" --arg b "$builder" \
+    '{rules:[{repository:$r,trustStore:"fixture",signer:$s,builder:$b}]}' > rules.json
+  "$tmp/admission" --listen "$bind:18443" --policy "$tmp/rules.json" --trust-dir "$verifier/notation" \
+    --tls-cert webhook.crt --tls-key webhook.key > "$tmp/webhook.log" 2>&1 &
+  admission_pid=$!
+  admission_url="https://$bind:18443/validate"
+  for ((i=0;i<60;i++)); do
+    if curl --noproxy '*' -s --cacert webhook.crt "$admission_url" >/dev/null; then break; fi
+    sleep 1
+  done
+  kill -0 "$admission_pid"
+  if [[ ${PARADISE_ADMISSION_CLUSTER:-} == true ]]; then
+    kubectl create ns admission-test
+    kubectl label ns admission-test agents.paradise.dev/project=fixture pod-security.kubernetes.io/enforce=restricted
+    kubectl create --dry-run=client -f "$source_dir/config/admission/webhook.yaml" -o json |
+      jq --arg url "$admission_url" --arg ca "$(base64 -w0 webhook.crt)" \
+        '.webhooks[0].clientConfig={url:$url,caBundle:$ca}' | kubectl create -f -
+  fi
+}
+
+check_admission() {
+  local image=$1 allowed=$2 reason=$3
+  jq -n --arg image "$image" '{
+    apiVersion:"v1",kind:"Pod",metadata:{name:"signed-probe",namespace:"admission-test"},
+    spec:{automountServiceAccountToken:false,securityContext:{runAsNonRoot:true,seccompProfile:{type:"RuntimeDefault"}},
+    containers:[{name:"probe",image:$image,securityContext:{allowPrivilegeEscalation:false,capabilities:{drop:["ALL"]}}}]}}' > pod.json
+  jq -n --slurpfile p pod.json '{apiVersion:"admission.k8s.io/v1",kind:"AdmissionReview",request:{
+    uid:"admission-fixture",operation:"CREATE",resource:{group:"",version:"v1",resource:"pods"},object:$p[0]}}' > review.json
+  curl --noproxy '*' -fsS --cacert webhook.crt --data-binary @review.json -H 'Content-Type: application/json' "$admission_url" |
+    jq -e --argjson ok "$allowed" --arg reason "$reason" \
+      '.response.uid=="admission-fixture" and .response.allowed==$ok and ((.response.status.message // "")|contains($reason))' >/dev/null
+  if [[ ${PARADISE_ADMISSION_CLUSTER:-} == true ]]; then
+    for ((i=0;i<20;i++)); do
+      if kubectl create --dry-run=server -f pod.json > kube-result 2>&1; then
+        [[ $allowed == true ]] && return 0
+      elif [[ $allowed == false ]] && grep -Fq "$reason" kube-result; then return 0
+      fi
+      sleep 1
+    done
+    cat kube-result >&2
+    return 1
+  fi
+}
+
+check_webhook_outage() {
+  kill "$admission_pid"
+  wait "$admission_pid" || true
+  admission_pid=''
+  if [[ ${PARADISE_ADMISSION_CLUSTER:-} == true ]]; then
+    if kubectl create --dry-run=server -f pod.json > kube-result 2>&1; then return 1; fi
+    grep -F 'failed calling webhook "artifacts.agents.paradise.dev"' kube-result >/dev/null
+  fi
+}

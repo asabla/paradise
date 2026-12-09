@@ -4,6 +4,12 @@ on:
     paths:
       - '.github/workflows/artifact-trust.yml'
       - 'examples/reference-agent/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'cmd/paradise-admission/**'
+      - 'internal/admission/**'
+      - 'integration/admission/**'
+      - 'config/admission/**'
       - 'scripts/test-artifact-trust'
   workflow_dispatch:
 permissions:
@@ -11,7 +17,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
@@ -31,4 +37,13 @@ jobs:
           tar -xzf oras.tgz oras
           tar -xzf notation.tgz notation
           echo "$PWD" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/local-tools
+      - name: Start an isolated admission test cluster
+        run: |
+          k3d cluster create paradise-admission-test --no-lb --api-port 127.0.0.1:0 \
+            --image rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956 --wait
       - run: ./scripts/test-artifact-trust
+        env:
+          PARADISE_ADMISSION_CLUSTER: 'true'
+      - if: always()
+        run: k3d cluster delete paradise-admission-test
