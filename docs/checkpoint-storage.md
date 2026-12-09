@@ -122,3 +122,5 @@ an archive of the project database. For rollback, restore that archive into a
 fresh database using the original package lock and compare the native records
 before routing sessions. This evidence covers checkpoint reads. Resuming live
 graph execution is a separate adapter test.
+
+[Configure and restore the native Workflow PostgreSQL store](workflow-storage.md).

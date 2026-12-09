@@ -1,0 +1,8 @@
+{
+  "name": "paradise-workflow-store",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@workflow/world-postgres": "5.6.1"
+  }
+}
