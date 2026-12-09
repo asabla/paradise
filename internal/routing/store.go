@@ -18,7 +18,7 @@ func secure(host string, cfg *tls.Config) bool {
 	return strings.HasPrefix(host, "/") || net.ParseIP(host).IsLoopback() || host == "localhost" || (cfg != nil && !cfg.InsecureSkipVerify)
 }
 
-func Open(ctx context.Context, file, project string) (*Store, error) {
+func connect(ctx context.Context, file string) (*pgx.Conn, error) {
 	data, err := os.ReadFile(file)
 	if err != nil || strings.TrimSpace(string(data)) == "" {
 		return nil, errors.New("missing routing database connection")
@@ -38,6 +38,14 @@ func Open(ctx context.Context, file, project string) (*Store, error) {
 	c, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		return nil, errors.New("routing database unavailable")
+	}
+	return c, nil
+}
+
+func Open(ctx context.Context, file, project string) (*Store, error) {
+	c, err := connect(ctx, file)
+	if err != nil {
+		return nil, err
 	}
 	var name string
 	if err = c.QueryRow(ctx, "SELECT paradise_routing.project_name()").Scan(&name); err != nil || name != project {

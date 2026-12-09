@@ -12,7 +12,13 @@ cleanup() {
 }
 trap cleanup EXIT
 printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$tmp/env"
-container=$(docker run -d --env-file "$tmp/env" postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241)
+ports=()
+case ${1:-} in
+  --trace-ingress) ports=(-p 127.0.0.1::5432) ;;
+  '') ;;
+  *) exit 2 ;;
+esac
+container=$(docker run -d "${ports[@]}" --env-file "$tmp/env" postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241)
 sql() {
   local role=$1 db=$2
   shift 2
@@ -32,6 +38,7 @@ source integration/routing/verify
 install_routing_fixture
 source integration/routing/trace-records
 install_trace_fixture
+if [[ ${1:-} == --trace-ingress ]]; then (source integration/telemetry/ingress); fi
 # Reinstalling into a live database must fail without changing its schema.
 if sql alpha_owner alpha_state -v project_name=wrong -v project_database=alpha_state -v writer_role=alpha_writer < config/state/v1.sql > "$tmp/migration" 2>&1; then exit 1; fi
 grep -F 'expected the named empty project database' "$tmp/migration" >/dev/null
