@@ -12,6 +12,7 @@ import (
 	"github.com/asabla/paradise/internal/audit"
 	"github.com/asabla/paradise/internal/identity"
 	"github.com/asabla/paradise/internal/project"
+	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -75,6 +76,9 @@ func projectHandler(issuer, path, kubeconfig string, store *audit.Store) (http.H
 	}
 	scheme := runtime.NewScheme()
 	if err := agents.AddToScheme(scheme); err != nil {
+		return nil, err
+	}
+	if err := appsv1.AddToScheme(scheme); err != nil {
 		return nil, err
 	}
 	reader, err := client.New(config, client.Options{Scheme: scheme})
