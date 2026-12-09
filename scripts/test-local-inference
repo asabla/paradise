@@ -27,7 +27,11 @@ mkdir "$tmp/weights"
 tar -C "$tmp/weights" -cf - . | "${k[@]}" exec -i model-loader -- tar -C /model -xf -
 "${k[@]}" exec -i model-loader -- sh -ec 'cd /model && sha256sum -c -' < dev/inference/smollm2.sha256
 "${k[@]}" delete pod/model-loader --wait=true --timeout=90s
-"${k[@]}" apply -f dev/inference/vllm.yaml
+if [[ ${1:-} == --eve ]]; then
+ sed "s/'256'/'2048'/g" dev/inference/vllm.yaml | "${k[@]}" apply -f -
+else
+ "${k[@]}" apply -f dev/inference/vllm.yaml
+fi
 "${k[@]}" rollout status deploy/local-model --timeout=14m
 "${k[@]}" port-forward service/local-model 18240:8000 > "$tmp/forward" 2>&1 & forward=$!
 endpoint=http://127.0.0.1:18240
@@ -37,4 +41,8 @@ curl -fsS --max-time 90 "$endpoint/v1/chat/completions" -H 'Content-Type: applic
 jq -e '.model=="smollm2-local" and (.choices[0].message.content|type=="string" and length>0) and .usage.completion_tokens>0' "$tmp/result"
 test "$(curl -sS -o /dev/null -w '%{http_code}' "$endpoint/v1/chat/completions" -H 'Content-Type: application/json' \
    -d '{"model":"unregistered","messages":[{"role":"user","content":"hello"}]}')" = 404
-integration/inference/gateway "$ns" "$endpoint" "$tmp"
+if [[ ${1:-} == --eve ]]; then
+ integration/eve/native "$ns" "$tmp"
+else
+ integration/inference/gateway "$ns" "$endpoint" "$tmp"
+fi

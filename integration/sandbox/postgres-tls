@@ -16,6 +16,7 @@ openssl x509 -req -days 1 -in "$tmp/db-server.csr" -CA "$tmp/db-ca.crt" -CAkey "
   -CAcreateserial -extfile "$tmp/db-server.ext" -out "$tmp/db-server.crt" 2>/dev/null
 # Administrative fixture checks connect over the Pod-local Unix socket.
 case ${3:-gateway} in
+  eve) hba='hostssl eve_world eve_workflow all scram-sha-256' ;;
   gateway) hba='hostssl gateway gateway all scram-sha-256' ;;
   session) hba='hostssl alpha_state alpha_writer all scram-sha-256' ;;
   audit) hba='hostssl postgres audit_writer all scram-sha-256' ;;
