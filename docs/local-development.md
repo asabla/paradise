@@ -41,6 +41,14 @@ existing directory to select its parent. CI retains failure logs. The scope
 of the restore check is the Kubernetes fixture. Database migrations, object
 storage and production recovery objectives have separate acceptance criteria.
 
+With the checkout cluster running, execute `./scripts/test-postgres-restore` to
+test PostgreSQL backup and recovery. The suite seeds two revisions with binary
+payloads, takes a logical archive, replaces the source Pod and restores the
+archive to an independently initialized server. It checks row contents and
+ownership after restore. Both servers listen on Unix sockets in a temporary
+namespace. The suite removes its volumes and archive on exit. The fixture
+schema is internal to the test. Framework state compatibility is tracked in #45.
+
 ## Authenticated identity
 
 With the realm forwarded on port 9080, start the API in a separate terminal:
