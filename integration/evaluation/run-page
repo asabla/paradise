@@ -37,12 +37,13 @@ explorer_pid=$!
 curl -fsS --retry 8 --retry-connrefused --config "$tmp/alice.curl" "http://127.0.0.1:19359/projects/alpha/runs/$run" > "$tmp/rendered-run"
 grep -F latency-trial "$tmp/rendered-run" >/dev/null
 for user in alice bob; do sed -nE 's/^header = "Authorization: Bearer ([^"]+)"$/\1/p' "$tmp/$user.curl" | tr -d '\n' > "$tmp/explorer-$user"; done
-ws="http://127.0.0.1:19359/v1/projects/alpha/workspaces/$session2"
+grep -F "data-workspace=\"/v1/projects/alpha/workspaces/$observed_session\"" "$tmp/rendered-run" >/dev/null
+ws="http://127.0.0.1:19359/v1/projects/alpha/workspaces/$observed_session"
 curl -fsS --config "$tmp/alice.curl" -X PUT "$ws" | jq -e '.desired=="Running" and .phase=="Pending"' >/dev/null
-printf '%s' "$session2" > "$tmp/explorer-session"
+printf '%s' "$observed_session" > "$tmp/explorer-session"
 go build -o "$tmp/explorer-cli" ./cmd/paradise
 jq -n '{currentContext:"test",contexts:{test:{project:"alpha",api:{url:"http://127.0.0.1:19359",tokenFile:"explorer-alice"}}}}' > "$tmp/explorer-context"
 "$tmp/explorer-cli" evaluation --config "$tmp/explorer-context" "$run" | jq -e --arg run "$run" '.run==$run and .evaluation.baseline=="latency-trial" and .evaluation.passed==true' >/dev/null
 (cd quality && PARADISE_EXPLORER_FIXTURE="$tmp" PARADISE_EXPLORER_RUN="$run" npx --no-install playwright test run-live.spec.ts)
-test "$(kubectl -n "$ns" get "agentworkspace/ws-$session2" -o jsonpath='{.spec.desired}')" = Running
+test "$(kubectl -n "$ns" get "agentworkspace/ws-$observed_session" -o jsonpath='{.spec.desired}')" = Running
 test "$(sql postgres explorer_audit -c "SELECT count(DISTINCT operation) FROM paradise_audit.lifecycle_events WHERE project='alpha' AND operation IN ('workspace.stop','workspace.resume') AND result='accepted'")" = 2
