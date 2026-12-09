@@ -81,3 +81,20 @@ Before dropping or reusing an investigator login, remove the binding. During
 restore, provision dedicated roles under the intended identities before
 restoring their grants or issuing new credentials. Check both an authorized
 login and one whose binding was revoked.
+
+### Kubernetes policy and credential access
+
+Configure an administrator-owned API server audit sink for Metadata events. The sample `config/audit/kubernetes-policy.yaml` selects Secrets, ConfigMaps and namespaced RBAC. Merge these rules into the site's existing policy in the intended order. Preserve existing audit requirements and restrict access to log segments. The importer accepts the Kubernetes API server log as its identity source. Keep its file and namespace mapping outside tenant control.
+
+Install `config/audit/kubernetes-v1.sql` after the workspace operations and reader migrations. Give the existing append-only writer the additional insert fields through the migration. Configure the source and import each closed, rotated segment.
+
+```json
+{"cluster":"cluster-a","namespaces":{"alpha-runtime":"alpha"},"policyNames":["project-policy","credential-grants"]}
+```
+
+```sh
+paradise-audit-import --source /etc/paradise/audit-source.json \
+  --audit-dsn-file /run/paradise/audit-writer /var/log/kubernetes/audit.log.1
+```
+
+The importer records the original authenticated user, the effective user for impersonation, project, operation, object identity, audit ID, outcome and event time. Watch initiation and completion are separate stages. It discards request URLs, headers, response text and object content and rejects body-bearing log records. Mapping and object selection happen before database insertion. Project readers get the same access and retention window as for lifecycle events. Replaying a rotated segment is idempotent, including after retention expiry. Monitor importer failures and retain source segments until ingestion succeeds. Local reads from an already-mounted file do not generate Kubernetes API events.

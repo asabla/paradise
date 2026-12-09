@@ -46,6 +46,9 @@ test "$(admin -c "SELECT count(DISTINCT result) FROM paradise_audit.lifecycle_ev
 
 case "${1:-}" in
   '') ;;
+  --kubernetes)
+    integration/audit/kubernetes "$tmp" "$container" "$tmp/writer"
+    ;;
   --restore)
     [[ $# == 1 ]] || exit 2
     integration/audit/readers "$container" "$tmp"
