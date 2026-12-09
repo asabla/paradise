@@ -1,0 +1,24 @@
+name: Lifecycle audit
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/lifecycle-audit.yml'
+      - '.go-version'
+      - 'go.mod'
+      - 'go.sum'
+      - 'config/audit/**'
+      - 'internal/audit/**'
+      - 'scripts/test-lifecycle-audit'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: .go-version
+      - run: ./scripts/test-lifecycle-audit

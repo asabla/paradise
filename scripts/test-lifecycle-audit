@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Runs against a new PostgreSQL container with checkout-local credentials.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+container=''
+cleanup() {
+  result=$?
+  if [[ -n $container ]]; then docker rm -f "$container" >/dev/null || result=1; fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+password=$(openssl rand -hex 32)
+printf 'POSTGRES_PASSWORD=%s\n' "$password" > "$tmp/env"
+container=$(docker run -d --env-file "$tmp/env" -p 127.0.0.1::5432 \
+  postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241)
+admin() { docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -AtqU postgres -d postgres "$@"; }
+for ((i=0;i<60;i++)); do
+  if docker exec "$container" sh -ec 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q'; then break; fi
+  sleep 1
+done
+# This login belongs only to the generated database.
+writer_password=$(openssl rand -hex 32)
+printf "CREATE ROLE audit_writer LOGIN PASSWORD '%s';\n" "$writer_password" | admin
+if admin -v writer_role=audit_writer -v retention_seconds=0 < config/audit/v1.sql > "$tmp/invalid" 2>&1; then
+  echo 'accepted an invalid retention setting' >&2
+  exit 1
+fi
+test "$(admin -c "SELECT to_regnamespace('paradise_audit') IS NULL")" = t
+admin -v writer_role=audit_writer -v retention_seconds=3600 < config/audit/v1.sql
+admin <<'SQL'
+INSERT INTO paradise_audit.lifecycle_events
+(recorded_at,issuer,subject,project,operation,agent,target_uid,resource_version,request_id,result)
+VALUES (now()-interval '2 hours','old','old','old','agent.retire','old','old','1','578e7b6e-2887-4ab9-9300-4c81654d7657','received');
+SQL
+port=$(docker port "$container" 5432/tcp | cut -d: -f2)
+printf 'postgres://audit_writer:%s@127.0.0.1:%s/postgres?sslmode=disable\n' "$writer_password" "$port" > "$tmp/writer"
+PARADISE_AUDIT_TEST_CONFIG="$tmp/writer" go test -tags=integration -count=1 -race ./internal/audit
+test "$(admin -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE issuer='old'")" = 0
+test "$(admin -c "SELECT count(DISTINCT result) FROM paradise_audit.lifecycle_events
+ WHERE issuer='https://issuer.example.invalid' AND subject='fixture-user' AND project='weather' AND agent='forecast'
+ AND target_uid='fixture-uid' AND resource_version='203' AND request_id='1531f97e-8ced-4da5-8af1-f45e95fcbde2'")" = 7
