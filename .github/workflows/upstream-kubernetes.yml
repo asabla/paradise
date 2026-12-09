@@ -1,0 +1,32 @@
+name: Upstream Kubernetes compatibility
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/upstream-kubernetes.yml'
+      - 'scripts/test-upstream-kubernetes'
+      - 'api/v1alpha1/**'
+      - 'internal/controller/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upstream:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install pinned upstream tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 -o kind
+          curl -fsSL --retry 3 https://dl.k8s.io/release/v1.37.4/bin/linux/amd64/kubectl -o kubectl
+          echo 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind' | sha256sum -c
+          echo 'dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8  kubectl' | sha256sum -c
+          chmod +x kind kubectl
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: scripts/test-upstream-kubernetes "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: upstream-kubernetes
+          path: ${{ runner.temp }}/upstream-kubernetes.json
+          if-no-files-found: error
