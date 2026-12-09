@@ -55,6 +55,10 @@ func (s Agents) Handler() http.Handler {
 		page, err := s.catalog(r.Context(), r.PathValue("project"), r.URL.RawQuery)
 		respond(w, page, err)
 	})
+	mux.HandleFunc("GET /v1/projects/{project}/agents/{agent}/releases", func(w http.ResponseWriter, r *http.Request) {
+		page, err := s.releases(r.Context(), r.PathValue("project"), r.PathValue("agent"), r.URL.RawQuery)
+		respond(w, page, err)
+	})
 	mux.HandleFunc("GET /v1/projects/{project}/agents/{agent}", handler(ReadDefinition))
 	mux.HandleFunc("GET /v1/projects/{project}/agents/{agent}/status", handler(ReadStatus))
 	mux.HandleFunc("GET /v1/projects/{project}/agents/{agent}/revisions", func(w http.ResponseWriter, r *http.Request) {

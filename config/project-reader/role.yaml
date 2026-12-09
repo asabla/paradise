@@ -12,3 +12,6 @@ rules:
   - apiGroups: [apps]
     resources: [replicasets]
     verbs: [list]
+  - apiGroups: [agents.paradise.dev]
+    resources: [agentreleases]
+    verbs: [list]

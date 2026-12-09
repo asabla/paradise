@@ -69,6 +69,8 @@ curl -fsS --data-urlencode client_id=access-worker --data-urlencode grant_type=c
  --data-urlencode client_secret@"$tmp/client-secret" "$issuer/protocol/openid-connect/token" |
  jq -erj .access_token > "$tmp/worker.token"
 
+kubectl apply -f config/crd/agents.paradise.dev_agentreleases.yaml
+kubectl wait --for=condition=Established --timeout=60s crd/agentreleases.agents.paradise.dev
 kubectl apply -f config/crd/agents.paradise.dev_agents.yaml
 kubectl wait --for=condition=Established --timeout=60s crd/agents.agents.paradise.dev
 for index in 0 1; do
@@ -132,6 +134,7 @@ jq -e --argjson old "$changed" '.uid!=$old.uid and .resourceVersion!=$old.resour
 kubectl -n "$alpha" delete agent/snapshot-insert --timeout=60s
 
 ./integration/project/revisions "$tmp" "$alpha" "$beta"
+integration/project/releases "$tmp" "$alpha" "$beta"
 export PARADISE_PROJECT_TEST_DIR="$tmp" PARADISE_PROJECT_TEST_ISSUER="$issuer"
 ./integration/runtime/verify
 go test -tags=integration -count=1 -v -timeout=90s ./integration/project
