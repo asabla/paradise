@@ -9,6 +9,7 @@ Set `PARADISE_CONFIG` to a private context JSON file. Choose `--context NAME` or
     "development": {
       "project": "weather",
       "api": {"url": "https://api.example.test", "tokenFile": "project.token"},
+      "inspection": {"weather": {"url": "https://traces.example.test", "tokenFile": "inspection.token"}},
       "runtimes": {
         "weather": {
           "forecast": {"url": "https://forecast.example.test", "tokenFile": "runtime.token"}
@@ -30,6 +31,7 @@ printf '%s\n' '{"value":"tomorrow"}' >input.json
 run=$(paradise invoke --profile job --input input.json forecast | jq -er .id)
 paradise run forecast "$run"
 paradise events forecast "$run"
+paradise logs "$run"
 paradise cancel forecast "$run"
 ```
 
@@ -40,3 +42,5 @@ Remote commands report JSON errors on standard error. Exit 2 means invalid confi
 ## Validate and deploy an Agent
 
 Run `paradise deploy --dry-run forecast/agent.json` to verify its signed artifact and run Kubernetes admission under the selected context. Run `paradise deploy forecast/agent.json` to create the Agent. Creation uses a create-only precondition. Check `paradise status forecast` for the observed generation and Ready condition. To update, pass `--uid UUID --resource-version VERSION` with the exact values from that read. Review a new status and preview if the API reports a conflict. The CLI does not retry mutations.
+
+The logs command returns a JSON page of retained operation intervals for a run you own. To continue, pass the final span ID with `--after`. Sampling, expiry and erasure can produce an empty page. Streaming output is available from `paradise events`. [Inspection fields and access](trace-inspection.md)
