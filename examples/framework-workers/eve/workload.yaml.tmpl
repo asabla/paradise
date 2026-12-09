@@ -1,0 +1,38 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: WORKLOAD_NAME}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: WORKLOAD_NAME}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: WORKLOAD_NAME}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: eve
+          image: "WORKER_IMAGE"
+          resources: {requests: {cpu: 200m, memory: 256Mi}, limits: {cpu: '2', memory: 1Gi}}
+          securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          ports: [{name: http, containerPort: 8081}]
+          readinessProbe: {httpGet: {path: /eve/v1/health, port: http}}
+          envFrom: [{configMapRef: {name: WORKLOAD_NAME-runtime}}]
+          env:
+            - {name: PARADISE_EVE_DATABASE_FILE, value: /world/dsn}
+            - {name: PARADISE_MODEL_TOKEN_FILE, value: /model/token}
+            - {name: NODE_EXTRA_CA_CERTS, value: /trust/ca.crt}
+            - {name: PARADISE_EVE_BINDING_FILE, value: /workspace/binding}
+            - {name: PARADISE_EVE_WORKSPACE_TOKEN_FILE, value: /workspace/token}
+          volumeMounts:
+            - {name: world, mountPath: /world, readOnly: true}
+            - {name: model, mountPath: /model, readOnly: true}
+            - {name: trust, mountPath: /trust, readOnly: true}
+            - {name: workspace, mountPath: /workspace, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: world, secret: {secretName: WORKLOAD_NAME-world}}
+        - {name: model, secret: {secretName: WORKLOAD_NAME-model}}
+        - {name: trust, configMap: {name: WORKLOAD_NAME-trust}}
+        - {name: workspace, secret: {secretName: WORKLOAD_NAME-workspace, optional: true}}
+        - {name: tmp, emptyDir: {sizeLimit: 128Mi}}

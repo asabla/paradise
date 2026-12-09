@@ -2,6 +2,8 @@ name: Self-hosted Eve
 on:
   pull_request:
     paths:
+      - 'cmd/paradise/init.go'
+      - 'examples/starters.go'
       - '.github/workflows/eve-runtime.yml'
       - 'examples/framework-workers/eve/**'
       - 'integration/eve/**'
