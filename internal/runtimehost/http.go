@@ -11,18 +11,22 @@ import (
 	"time"
 
 	runtimev1 "github.com/asabla/paradise/api/runtime/v1"
+	"github.com/asabla/paradise/internal/audit"
 	"github.com/asabla/paradise/internal/identity"
 	"github.com/asabla/paradise/internal/project"
+	"github.com/google/uuid"
 	strictjson "sigs.k8s.io/json"
 )
 
 type host struct {
-	engine *Engine
-	policy *project.Policy
+	engine    *Engine
+	policy    *project.Policy
+	approvals *audit.ApprovalStore
 }
 
-func Handler(e *Engine, verifier *identity.Verifier, policy *project.Policy) http.Handler {
-	h := host{e, policy}
+func Handler(e *Engine, verifier *identity.Verifier, policy *project.Policy, approvals *audit.ApprovalStore, fixtureApprovals bool) http.Handler {
+	e.disableApprovals = approvals == nil && !fixtureApprovals
+	h := host{e, policy, approvals}
 	public := http.NewServeMux()
 	for _, path := range []string{"GET /healthz", "GET /readyz"} {
 		public.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -30,7 +34,7 @@ func Handler(e *Engine, verifier *identity.Verifier, policy *project.Policy) htt
 	public.HandleFunc("GET "+runtimev1.DiscoveryPath, func(w http.ResponseWriter, _ *http.Request) {
 		d := runtimev1.Description{ProtocolVersion: runtimev1.ProtocolVersion}
 		for _, name := range []string{"service", "job", "session"} {
-			d.Profiles = append(d.Profiles, runtimev1.Profile{Name: name, Persistence: "process", Streaming: true, Cancellation: true, Approvals: true})
+			d.Profiles = append(d.Profiles, runtimev1.Profile{Name: name, Persistence: "process", Streaming: true, Cancellation: true, Approvals: !e.disableApprovals})
 		}
 		respond(w, http.StatusOK, d)
 	})
@@ -72,6 +76,10 @@ func runError(w http.ResponseWriter, err error) {
 func (h host) caller(w http.ResponseWriter, r *http.Request, op project.Operation) (scope, bool) {
 	s := scope{project: r.PathValue("project")}
 	s.principal, _ = identity.Caller(r.Context())
+	if h.approvals != nil && s.project != h.approvals.Project() {
+		problem(w, 403, "project_access_denied")
+		return scope{}, false
+	}
 	_, err := h.policy.Authorize(r.Context(), s.project, op)
 	if errors.Is(err, project.ErrDenied) {
 		problem(w, 403, "project_access_denied")
@@ -141,22 +149,77 @@ func (h host) cancel(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 func (h host) decide(w http.ResponseWriter, r *http.Request) {
-	caller, ok := h.caller(w, r, project.ApproveRun)
-	if !ok {
+	if h.engine.disableApprovals {
+		problem(w, 503, "approval_audit_unconfigured")
+		return
+	}
+	id, approval := r.PathValue("id"), r.PathValue("approval")
+	request := uuid.NewString()
+	w.Header().Set("X-Request-ID", request)
+	w.Header().Set("Cache-Control", "no-store")
+	operation := "run.approval"
+	record := func(result string) bool {
+		if h.approvals == nil {
+			return true
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
+		defer cancel()
+		if err := h.approvals.Record(ctx, id, approval, request, operation, result); err != nil {
+			problem(w, 503, "audit_unavailable")
+			return false
+		}
+		return true
+	}
+	caller := scope{project: r.PathValue("project")}
+	caller.principal, _ = identity.Caller(r.Context())
+	_, err := h.policy.Authorize(r.Context(), caller.project, project.ApproveRun)
+	if errors.Is(err, project.ErrDenied) || (h.approvals != nil && caller.project != h.approvals.Project()) {
+		if record("denied") {
+			problem(w, 403, "project_access_denied")
+		}
+		return
+	}
+	if err != nil {
+		if record("unavailable") {
+			problem(w, 503, "service_unavailable")
+		}
 		return
 	}
 	var decision struct {
 		Allow *bool `json:"allow"`
 	}
-	if !body(w, r, &decision) {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
+		if record("invalid") {
+			problem(w, 413, "request_too_large")
+		}
 		return
 	}
-	if decision.Allow == nil {
-		problem(w, 400, "invalid_request")
+	issues, err := strictjson.UnmarshalStrict(raw, &decision)
+	if err != nil || len(issues) != 0 || decision.Allow == nil {
+		if record("invalid") {
+			problem(w, 400, "invalid_request")
+		}
 		return
 	}
-	if err := h.engine.decide(caller, r.PathValue("id"), r.PathValue("approval"), *decision.Allow); err != nil {
-		runError(w, err)
+	operation = "run.approval.deny"
+	if *decision.Allow {
+		operation = "run.approval.allow"
+	}
+	if !record("received") {
+		return
+	}
+	if err := h.engine.decide(caller, id, approval, *decision.Allow); err != nil {
+		result := "conflict"
+		if errors.Is(err, errMissing) {
+			result = "denied"
+		}
+		if record(result) {
+			runError(w, err)
+		}
+		return
+	}
+	if !record("accepted") {
 		return
 	}
 	w.WriteHeader(204)

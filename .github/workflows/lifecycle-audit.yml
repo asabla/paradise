@@ -8,6 +8,8 @@ on:
       - 'go.sum'
       - 'config/audit/**'
       - 'cmd/paradise-audit-import/**'
+      - 'cmd/paradise-reference-runtime/**'
+      - 'internal/runtimehost/**'
       - 'internal/audit/**'
       - 'integration/audit/**'
       - 'scripts/test-lifecycle-audit'
@@ -24,5 +26,6 @@ jobs:
         with:
           go-version-file: .go-version
       - run: ./scripts/test-lifecycle-audit --restore
+      - run: ./scripts/test-lifecycle-audit --approvals
       - uses: ./.github/actions/local-tools
       - run: ./scripts/test-lifecycle-audit --kubernetes

@@ -27,7 +27,7 @@ spec:
       image: runtime-fixture
       args: [--issuer, http://127.0.0.1:8080/realms/paradise-local,
         --audience, paradise-runtime, --project-policy, /policy/projects.json,
-        --listen, "0.0.0.0:8081", --runs-per-project, "8", --events-per-run, "3"]
+        --listen, "0.0.0.0:8081", --fixture-approvals, --runs-per-project, "8", --events-per-run, "3"]
       readinessProbe:
         httpGet: {path: /readyz, port: 8081}
       securityContext:

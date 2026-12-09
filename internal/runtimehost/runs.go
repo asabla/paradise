@@ -63,11 +63,12 @@ type projectRuns struct {
 	sessions map[string]string // session ID to its latest run
 }
 type Engine struct {
-	mu       sync.Mutex
-	projects map[string]*projectRuns
-	capacity int
-	history  int
-	execute  Executor
+	disableApprovals bool
+	mu               sync.Mutex
+	projects         map[string]*projectRuns
+	capacity         int
+	history          int
+	execute          Executor
 }
 
 // Executor receives only application input, the previous completed session
@@ -177,6 +178,9 @@ func (c *Control) Emit(data json.RawMessage) error {
 }
 func (c *Control) AwaitApproval(ctx context.Context) (bool, error) {
 	e, r := c.engine, c.run
+	if e.disableApprovals {
+		return false, errors.New("approval capability unavailable")
+	}
 	e.mu.Lock()
 	if r.State != "running" {
 		e.mu.Unlock()

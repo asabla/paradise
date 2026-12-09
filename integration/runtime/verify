@@ -7,7 +7,7 @@ issuer=${PARADISE_PROJECT_TEST_ISSUER:?}
 jq '.projects.alpha.assignments[0].runtimeApprover=true' "$dir/policy.json" > "$dir/runtime-policy.json"
 go build -o "$dir/runtime" ./cmd/paradise-reference-runtime
 "$dir/runtime" --project-policy "$dir/runtime-policy.json" --issuer "$issuer" --audience paradise-api \
- --runs-per-project 8 --events-per-run 3 --listen 127.0.0.1:13223 &
+ --fixture-approvals --runs-per-project 8 --events-per-run 3 --listen 127.0.0.1:13223 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
 export PARADISE_RUNTIME_TEST_URL=http://127.0.0.1:13223
