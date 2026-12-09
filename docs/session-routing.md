@@ -95,3 +95,7 @@ cleanup after a process interruption. Grant the control-plane identities only
 the database functions and namespaced Kubernetes access each operation needs.
 These commands take trusted platform inputs. They are intended for operators
 and authenticated platform services.
+
+## Restore a previous promotion
+
+After installing the release gates, apply `config/routing/rollback-v1.sql` with the project database, project name and a new dedicated `rollback_role` login. The login can inspect historical rollback targets and request a rollback through the gate. The previously promoted worker must still be staged, and a new decision must match the current routing revision, policy epoch, image and provenance. The caller must independently recheck the live worker, signed evidence and project operator identity before requesting the change. A transaction records the verified actor and previous release together with the new routing revision. Existing sessions keep their original binding.

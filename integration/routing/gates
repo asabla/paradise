@@ -74,4 +74,5 @@ SQL
  admin -c "SELECT paradise_gate.set_policy('$base'); SELECT paradise_gate.set_policy('$hash');"
  deny promote "$release1" "$session1" 2 "$stale"
  test "$(admin -c "SELECT current_release FROM paradise_routing.agents WHERE agent='$ag'")" = "$release2"
+ source integration/routing/rollback
 )

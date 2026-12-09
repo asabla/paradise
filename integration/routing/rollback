@@ -1,0 +1,19 @@
+# Runs after two distinct releases have been promoted through real evaluation gates.
+sql postgres postgres -c "CREATE ROLE alpha_rollback LOGIN"
+admin -v project_name=alpha -v project_database=alpha_state -v rollback_role=alpha_rollback < config/routing/rollback-v1.sql
+options(){ sql alpha_rollback alpha_state -c "SELECT paradise_gate.rollback_options('$ag')"; }
+roll(){ sql alpha_rollback alpha_state -c "SELECT paradise_gate.rollback('$ag','$release1','$session1',2,'$img','$hash','$1','$issue','$2')"; }
+options | jq -e --arg release "$release1" '.revision==2 and (.options | map(.releaseUID) | unique)==[$release]' >/dev/null
+deny sql alpha_rollback alpha_state -c 'TABLE paradise_gate.decisions'
+deny sql alpha_rollback beta_state -c 'SELECT 1'
+deny sql alpha_rollback alpha_state -c "SELECT paradise_gate.promote('$ag','$release1','$session1',2,'$img','$hash','$first')"
+deny roll "$first" "$reviewer"
+pending=$(record "$release1" "$session1" 2 "$base" review_required policy_requires_review)
+deny roll "$pending" "$reviewer"
+review "$pending" approve
+options | jq -e --arg d "$pending" 'any(.options[];.decision==$d)' >/dev/null
+test "$(roll "$pending" "$reviewer")" = 3
+test "$(roll "$pending" "$reviewer")" = 3
+deny roll "$pending" another-user
+test "$(admin -c "SELECT count(*) FROM paradise_gate.rollbacks WHERE decision='$pending' AND previous_release='$release2'")" = 1
+test "$(routing_call router "bind_session('$ag','$session3')")" = "$before"
