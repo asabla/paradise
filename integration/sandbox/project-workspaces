@@ -24,4 +24,30 @@ verify_project_workspaces() {
   version=$(jq -er .resourceVersion "$tmp/retired")
   test "$(curl -sS --config "$tmp/curl" -X POST -H "X-Workspace-UID: $uid" -H "If-Match: \"$version\"" -o /dev/null -w '%{http_code}' "$path/resume")" = 409
   test "$(admin -c "SELECT DISTINCT operation FROM paradise_audit.lifecycle_events WHERE project='weather' AND target_uid='$uid' AND result='accepted' ORDER BY operation" | paste -sd,)" = workspace.create,workspace.retire,workspace.stop
+  # Both mutations start from one observed Stopped version. At most one wins.
+  path="$api/v1/projects/weather/workspaces/5c311133-e52c-459d-a958-3cff352b8dad"
+  curl -fsS --config "$tmp/curl" -X PUT "$path" > "$tmp/race-workspace"
+  uid=$(jq -er .uid "$tmp/race-workspace")
+  version=$(jq -er .resourceVersion "$tmp/race-workspace")
+  ws_action(){
+    curl -sS --config "$tmp/curl" -X POST -H "X-Workspace-UID: $uid" -H "If-Match: \"$version\"" \
+      -o "$tmp/race-$1" -w '%{http_code}' "$path/$1"
+  }
+  test "$(ws_action stop)" = 200
+  version=$(jq -er .resourceVersion "$tmp/race-stop")
+  ws_action resume > "$tmp/resume-code" & local resumed=$!
+  ws_action retire > "$tmp/retire-code" & local retired=$!
+  wait "$resumed"; wait "$retired"
+  local resume_code retire_code
+  resume_code=$(cat "$tmp/resume-code"); retire_code=$(cat "$tmp/retire-code")
+  case "$resume_code/$retire_code" in
+    200/409) version=$(jq -er .resourceVersion "$tmp/race-resume"); test "$(ws_action retire)" = 200 ;;
+    409/200) ;;
+    *) echo "unexpected concurrent workspace outcomes $resume_code/$retire_code" >&2; return 1 ;;
+  esac
+  version=$(jq -er .resourceVersion "$tmp/race-retire")
+  test "$(ws_action retire)" = 200
+  test "$(ws_action resume)" = 409
+  curl -fsS --config "$tmp/curl" "$path" | jq -e --arg uid "$uid" '.uid==$uid and .desired=="Retired"' >/dev/null
+
 }
