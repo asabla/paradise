@@ -7,7 +7,7 @@ tmp=$(mktemp -d)
 container=''
 cleanup() {
   result=$?
-  if [[ -n $container ]]; then docker rm -f "$container" >/dev/null || result=1; fi
+  if [[ -n $container ]]; then docker rm -fv "$container" >/dev/null || result=1; fi
   rm -rf "$tmp"
   exit "$result"
 }
