@@ -63,6 +63,10 @@ flags=(--namespace "$ns" -f dev/sandbox/gateway-values.yaml
  --set-string "sandboxRuntime.image.repository=openshell-runtime" --set-string "sandboxRuntime.image.digest=${runtime#*@}"
  --set-string "supervisor.image.repository=openshell-supervisor" --set-string "supervisor.image.digest=${supervisor#*@}"
  --set-string "sandbox.image.repository=${fixture%@*}" --set-string "sandbox.image.digest=${fixture#*@}")
+helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 \
+  -n cert-manager --create-namespace --set crds.enabled=true --wait --timeout 6m
+kubectl wait --for=condition=Established --timeout=90s crd/certificates.cert-manager.io
+flags+=(-f integration/sandbox/operator-values.yaml)
 installed=true
 helm install openshell "$chart" "${flags[@]}" --wait --timeout 7m
 "${k[@]}" rollout status deploy/openshell --timeout=2m
@@ -78,3 +82,5 @@ curl -fsS --retry 8 --retry-delay 1 --max-time 5 --retry-connrefused http://127.
 openssl s_client -connect 127.0.0.1:14443 -verify_return_error -verify_ip 127.0.0.1 -CAfile "$tmp/ca.crt" \
   -cert "$tmp/client.crt" -key "$tmp/client.key" -alpn h2 < /dev/null > "$tmp/session" 2>&1
 grep -F 'Verify return code: 0 (ok)' "$tmp/session" >/dev/null
+
+./integration/sandbox/lifecycle "$ns" "$fixture"
