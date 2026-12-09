@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+./scripts/local status >/dev/null
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+tmp=$(mktemp -d)
+ns='' forward='' installed=false
+cleanup(){
+  result=$?
+  if [[ -n $forward ]]; then kill "$forward" 2>/dev/null || true; fi
+  if [[ -n $ns ]]; then
+    if [[ $installed == true ]]; then helm uninstall openshell --namespace "$ns" --wait --timeout 2m || result=1; fi
+    kubectl delete ns "$ns" --timeout=2m || result=1
+  fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+kubectl wait --for=condition=Established --timeout=60s crd/sandboxes.agents.x-k8s.io
+source integration/sandbox/registry
+gateway=$(mirror quay.io/ai-openshell/gateway@sha256:ef142dbc8a5dbfdbf16645f66b7e71fac90856649e737f50b8dba8f3e3b6445a openshell-gateway)
+runtime=$(mirror quay.io/ai-openshell/sandbox@sha256:132883ef6eafca662b8774c82b747cb56e2a5376abf2727abb94a8b3e8dd2ccc openshell-runtime)
+supervisor=$(mirror quay.io/ai-openshell/supervisor@sha256:0ba1ba8146511f1a12c132b80c81de812bcf149db08e6686a69b4c7884f34ea6 openshell-supervisor)
+fixture=$(mirror busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 sandbox-fixture)
+helm pull oci://quay.io/ai-openshell/charts/openshell --version 0.1.12 -d "$tmp"
+chart="$tmp/openshell-0.1.12.tgz"
+echo "fd73cb6ddf84e15ac0be05831f9f405408b0d8c92d9ce2f96cf34197b633e7fb  $chart" | sha256sum -c
+ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata: {generateName: openshell-infrastructure-}
+YAML
+)
+k=(kubectl -n "$ns")
+openssl rand -hex 32 > "$tmp/password"
+"${k[@]}" create secret generic postgres-login --from-file=password="$tmp/password"
+"${k[@]}" create --dry-run=client -f dev/state/postgres-restore.yaml -o json |
+ jq -s '{apiVersion:"v1",kind:"List",items:map(if .kind=="StatefulSet" then
+    .spec.replicas=1 | .spec.template.spec.containers[0].args=["postgres","-c","listen_addresses=*"]
+    else . end)}' | "${k[@]}" create -f -
+"${k[@]}" rollout status statefulset/postgres-fixture --timeout=4m
+pass=$(openssl rand -hex 32)
+printf "CREATE ROLE gateway LOGIN PASSWORD '%s'; CREATE DATABASE gateway OWNER gateway;\n" "$pass" |
+ "${k[@]}" exec -i postgres-fixture-0 -- psql -X -qU postgres -v ON_ERROR_STOP=1
+printf 'postgresql://gateway:%s@postgres-fixture:5432/gateway' "$pass" > "$tmp/uri"
+"${k[@]}" create secret generic openshell-postgres --from-file=uri="$tmp/uri"
+"${k[@]}" create -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gateway-database}
+spec:
+  podSelector: {matchLabels: {app: postgres-fixture}}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {app.kubernetes.io/name: openshell, app.kubernetes.io/instance: openshell}}
+    ports: [{port: 5432, protocol: TCP}]
+YAML
+flags=(--namespace "$ns" -f dev/sandbox/gateway-values.yaml
+ --set-string "global.image.registry=$registry:5000"
+ --set-string "gateway.image.repository=openshell-gateway" --set-string "gateway.image.digest=${gateway#*@}"
+ --set-string "sandboxRuntime.image.repository=openshell-runtime" --set-string "sandboxRuntime.image.digest=${runtime#*@}"
+ --set-string "supervisor.image.repository=openshell-supervisor" --set-string "supervisor.image.digest=${supervisor#*@}"
+ --set-string "sandbox.image.repository=${fixture%@*}" --set-string "sandbox.image.digest=${fixture#*@}")
+helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 \
+  -n cert-manager --create-namespace --set crds.enabled=true --wait --timeout 6m
+kubectl wait --for=condition=Established --timeout=90s crd/certificates.cert-manager.io
+flags+=(-f integration/sandbox/operator-values.yaml)
+installed=true
+helm install openshell "$chart" "${flags[@]}" --wait --timeout 7m
+"${k[@]}" rollout status deploy/openshell --timeout=2m
+test "$("${k[@]}" get svc openshell -o jsonpath='{.spec.type}')" = ClusterIP
+"${k[@]}" get deploy openshell -o json | jq -e --arg image "$gateway" '.spec.template.spec.containers|any(.image==$image)' >/dev/null
+"${k[@]}" exec postgres-fixture-0 -- psql -XAtqU postgres -d gateway -c "SELECT tableowner FROM pg_tables WHERE tablename='objects'" | grep -Fx gateway >/dev/null
+"${k[@]}" get secret openshell-client-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > "$tmp/ca.crt"
+"${k[@]}" get secret openshell-client-tls -o jsonpath='{.data.tls\.crt}' | base64 -d > "$tmp/client.crt"
+"${k[@]}" get secret openshell-client-tls -o jsonpath='{.data.tls\.key}' | base64 -d > "$tmp/client.key"
+"${k[@]}" port-forward --address 127.0.0.1 deploy/openshell 14443:8080 14081:8081 > "$tmp/forward" 2>&1 &
+forward=$!
+curl -fsS --retry 8 --retry-delay 1 --max-time 5 --retry-connrefused http://127.0.0.1:14081/readyz >/dev/null
+openssl s_client -connect 127.0.0.1:14443 -verify_return_error -verify_ip 127.0.0.1 -CAfile "$tmp/ca.crt" \
+  -cert "$tmp/client.crt" -key "$tmp/client.key" -alpn h2 < /dev/null > "$tmp/session" 2>&1
+grep -F 'Verify return code: 0 (ok)' "$tmp/session" >/dev/null
+
+./integration/sandbox/lifecycle "$ns" "$fixture"

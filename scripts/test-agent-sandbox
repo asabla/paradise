@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+./scripts/local status >/dev/null
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+tmp=$(mktemp -d)
+ns=''
+cleanup(){
+  result=$?
+  if [[ -n $ns ]]; then kubectl delete ns "$ns" --timeout=2m || result=1; fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+source integration/sandbox/registry
+# The checkout cluster runs Linux amd64. Mirror the verified architecture manifest.
+image=$(mirror registry.k8s.io/agent-sandbox/agent-sandbox-controller@sha256:3750bb2b04da397db6a1d9f663a98d74e5494cb5c42bc05301cef22ee9165b77 agent-sandbox-controller)
+fixture=$(mirror busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 sandbox-fixture)
+curl -fsSL --retry 3 https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.13/sandbox.yaml -o "$tmp/sandbox.yaml"
+echo "b4c76466c0e16899cde929fb4bb244012789fa7883c6715aa9fc37f1c189bdb1  $tmp/sandbox.yaml" | sha256sum -c
+cat > "$tmp/kustomization.yaml" <<YAML
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [sandbox.yaml]
+images:
+  - name: registry.k8s.io/agent-sandbox/agent-sandbox-controller
+    newName: ${image%@*}
+    digest: ${image#*@}
+YAML
+kubectl apply --server-side -k "$tmp"
+kubectl wait --for=condition=Established --timeout=90s crd/sandboxes.agents.x-k8s.io
+kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=4m
+test "$(kubectl -n agent-sandbox-system get deploy agent-sandbox-controller -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$image"
+ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata:
+  generateName: sandbox-conformance-
+  labels: {pod-security.kubernetes.io/enforce: restricted}
+YAML
+)
+k=(kubectl -n "$ns")
+"${k[@]}" create -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress], ingress: [], egress: []}
+YAML
+"${k[@]}" create --dry-run=client -f dev/sandbox/fixture.yaml -o json |
+ jq --arg image "$fixture" '.spec.podTemplate.spec.containers[0].image=$image' |
+ "${k[@]}" create -f -
+"${k[@]}" wait --for=condition=Ready sandbox/conformance --timeout=3m
+uid=$("${k[@]}" get sandbox/conformance -o jsonpath='{.metadata.uid}')
+pod=$("${k[@]}" get pods -l fixture=lifecycle -o json | jq -er --arg uid "$uid" '.items|select(length==1)|.[0]|select(any(.metadata.ownerReferences[];.uid==$uid and .controller==true))|.metadata.name')
+"${k[@]}" exec "$pod" -- test ! -f /var/run/secrets/kubernetes.io/serviceaccount/token
+"${k[@]}" patch sandbox/conformance --type merge -p '{"spec":{"operatingMode":"Suspended"}}'
+"${k[@]}" wait --for=delete "pod/$pod" --timeout=2m
+test "$("${k[@]}" get sandbox/conformance -o jsonpath='{.metadata.uid}')" = "$uid"
+"${k[@]}" delete sandbox/conformance --cascade=foreground --timeout=2m
+"${k[@]}" get pods -l fixture=lifecycle -o json | jq -e '.items==[]' >/dev/null
