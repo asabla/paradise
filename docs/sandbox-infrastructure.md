@@ -107,3 +107,9 @@ paradise-sandbox-worker --project alpha --project-policy /etc/paradise/projects.
 ```
 
 The worker locates the native sandbox by request UID, records its native ID and serializes changes through a namespaced Lease. A restarted worker resumes reconciliation. A recorded sandbox that disappears reports `Missing` and requires an operator decision. Retirement stops compute, retains the native workspace and PVC, and leaves an immutable request tombstone. Only the infrastructure operator controls subsequent data disposal. The lifetime is measured from request creation, including time spent stopped.
+
+### Recover workspace files
+
+OpenShell mounts a ReadWriteOnce PVC at `/sandbox` in the workload. Files that must survive a stop belong under this path. The PVC lives in the project's native workspace namespace and its controlling owner is the upstream Kubernetes Sandbox. A resume starts the image command in a new Pod and remounts the same claim. Process memory, open connections and files outside the mounted root have no restart guarantee.
+
+The operator configures a storage class and namespace ResourceQuota for PVC count and requested capacity. Size these for the site's retention policy, including stopped and retired workspaces. When capacity is exhausted Kubernetes rejects the additional claim. A project retirement keeps the stopped native record and claim. An infrastructure operator deleting the native Sandbox or its namespace can delete its PVC, subject to the storage class reclaim policy. Volume loss and site recovery require a separately tested storage backup. The checkout-cluster fixture covers Pod, worker and gateway restarts.

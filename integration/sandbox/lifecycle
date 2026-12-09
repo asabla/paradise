@@ -100,4 +100,4 @@ test "$count" = 0
 "${cli[@]}" sandbox delete lifecycle
 kubectl -n "$workspace" wait --for=delete "sandbox/$resource" --timeout=2m
 kubectl get ns "$workspace" -o json | jq -e '.metadata.labels["agents.paradise.dev/openshell-workspace"]=="true"' >/dev/null
-./integration/sandbox/requests "$workspace" "$tmp" "$fixture"
+./integration/sandbox/requests "$workspace" "$tmp" "$fixture" "$gateway_ns"

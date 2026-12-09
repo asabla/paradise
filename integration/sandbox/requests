@@ -3,6 +3,9 @@ set -euo pipefail
 workspace=${1:?}
 tmp=${2:?}
 fixture=${3:?}
+gateway_ns=${4:?}
+recovery_forward=''
+source integration/sandbox/workspace-files
 worker=''
 project_ns=''
 cleanup(){
@@ -13,6 +16,7 @@ cleanup(){
     kubectl -n "$project_ns" get agentworkspaces -o custom-columns=NAME:.metadata.name,DESIRED:.spec.desired,PHASE:.status.phase,OBSERVED:.status.observedGeneration || true
     kubectl -n "$workspace" get sandbox,pod,pvc || true
   fi
+  if [[ -n $recovery_forward ]]; then kill "$recovery_forward" 2>/dev/null || true; fi
   if [[ -n $project_ns ]]; then
     kubectl delete clusterrolebinding "$project_ns" --ignore-not-found || result=1
     kubectl delete clusterrole "$project_ns" --ignore-not-found || result=1
@@ -73,12 +77,16 @@ phase durable Running
 native_id=$("${k[@]}" get agentworkspace durable -o jsonpath='{.status.nativeID}')
 test -n "$native_id"
 "${cli[@]}" list --selector "paradise-request=$uid" -o json | jq -e --arg id "$native_id" '.sandboxes|length==1 and .[0].id==$id'
+workspace_files_prepare
+workspace_files_quota
 desired durable Stopped
 phase durable Stopped
 kill "$worker"; wait "$worker"; worker=''
+workspace_gateway_restart
 start
 desired durable Running
 phase durable Running
+workspace_files_verify
 test "$native_id" = "$("${k[@]}" get agentworkspace durable -o jsonpath='{.status.nativeID}')"
 native_name=$("${cli[@]}" list --selector "paradise-request=$uid" -o json | jq -er --arg id "$native_id" '.sandboxes|select(length==1)|.[0]|select(.id==$id)|.name')
 "${cli[@]}" delete "$native_name"
@@ -88,7 +96,9 @@ desired durable Retired
 phase durable Retired
 uid=$(request retire 199c1ba0-2a68-44dc-8a08-97d65d2908a9)
 phase retire Running
+retained_claim=$(kubectl -n "$workspace" get pvc -o json | jq -er '.items|select(length==1)|.[0].metadata.uid')
 desired retire Retired
 phase retire Retired
 "${cli[@]}" list --selector "paradise-request=$uid" -o json | jq -e '.sandboxes|length==1 and (.[0].phase|ascii_downcase)=="stopped"'
 kubectl -n "$workspace" get pods -l openshell.ai/boundary-role=workload -o json | jq -e '.items==[]'
+test "$(kubectl -n "$workspace" get pvc -o json | jq -er '.items|select(length==1)|.[0].metadata.uid')" = "$retained_claim"
