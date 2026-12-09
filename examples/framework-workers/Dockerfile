@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp \
 WORKDIR /app
 COPY ${FRAMEWORK}/requirements.txt .
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
-COPY --chmod=0444 worker.py .
+COPY --chmod=0444 worker.py model_gateway.py ./
 COPY --chmod=0444 ${FRAMEWORK}/application.py .
 USER 10001:10001
 COPY --chmod=0555 paradise-runtime /app/runtime

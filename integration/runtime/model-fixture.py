@@ -22,6 +22,10 @@ class Model(BaseHTTPRequestHandler):
         if value == "fixture-delay":
             time.sleep(8)
         text = '{"value":42}' if value == "fixture-invalid" else json.dumps({"value": value})
+        if value == "fixture-history" and not any(
+            message == {"role": "assistant", "content": "retained-turn"} for message in request["messages"]
+        ):
+            text = "prior owner-bound message unavailable"
         reply = json.dumps({
             "id": "chatcmpl-fixture", "object": "chat.completion", "created": 1, "model": request["model"],
             "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": text}}],

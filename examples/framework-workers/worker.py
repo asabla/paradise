@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 
-from application import run
+import application
 
 
 async def send(writer, kind, **fields):
@@ -25,7 +25,11 @@ async def handle(reader, writer):
             await send(writer, "approval")
             if json.loads(await reader.readline()) != {"allow": True}:
                 return
-        task = asyncio.create_task(run(data["value"]))
+        if hasattr(application, "run_with_previous"):
+            previous = request.get("previous", {}).get("value")
+            task = asyncio.create_task(application.run_with_previous(data["value"], previous))
+        else:
+            task = asyncio.create_task(application.run(data["value"]))
         disconnect = asyncio.create_task(reader.read(1))
         done, _ = await asyncio.wait([task, disconnect], return_when=asyncio.FIRST_COMPLETED)
         if disconnect in done:
