@@ -12,5 +12,12 @@
 {{if .Next}}<a href="{{.Next}}">Next observations</a>{{end}}
 <h2>Evaluation</h2>
 {{with .Evaluation}}<dl><dt>Baseline</dt><dd>{{.Baseline}}</dd><dt>Duration check</dt><dd>{{if .Passed}}Passed{{else}}Failed{{end}} against {{.ThresholdMs}} ms threshold</dd><dt>Owner feedback</dt><dd>{{.Verdict}} · {{.Reason}}</dd><dt>Feedback revision</dt><dd>{{.Revision}}</dd></dl>{{else}}<p>No retained evaluation with owner consent.</p>{{end}}
+{{if .WorkspaceURL}}<section data-workspace="{{.WorkspaceURL}}" aria-labelledby="workspace-heading">
+<h2 id="workspace-heading">Session workspace</h2>
+<p role="status" data-state>Loading workspace status.</p>
+<button type="button" data-review hidden></button>
+<div data-confirmation hidden><p data-summary></p><button type="button" data-apply>Confirm change</button> <button type="button" data-back>Cancel</button></div>
+<button type="button" data-refresh>Refresh workspace</button></section>
+<script src="/static/workspace.js" defer></script>{{end}}
 <details><summary>Run identifiers</summary><dl><dt>Trace</dt><dd><code>{{.TraceID}}</code></dd><dt>Agent UID</dt><dd><code>{{.AgentUID}}</code></dd><dt>Release UID</dt><dd><code>{{.ReleaseUID}}</code></dd><dt>Session</dt><dd><code>{{.SessionID}}</code></dd></dl></details>
 {{end}}{{end}}

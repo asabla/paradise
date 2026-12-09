@@ -1,0 +1,72 @@
+(() => {
+  const section = document.querySelector('[data-workspace]');
+  if (!section) return;
+  const endpoint = section.dataset.workspace;
+  const label = section.querySelector('[data-state]');
+  const review = section.querySelector('[data-review]');
+  const confirm = section.querySelector('[data-confirmation]');
+  const apply = section.querySelector('[data-apply]');
+  const refresh = section.querySelector('[data-refresh]');
+  let current;
+  let operation;
+  async function read(message = '') {
+    review.hidden = true;
+    confirm.hidden = true;
+    refresh.disabled = true;
+    current = undefined;
+    try {
+      const response = await fetch(endpoint, {mode:'same-origin', cache:'no-store', redirect:'error'});
+      if (response.status === 404) {
+        label.textContent = 'No workspace is available for this session.';
+        return;
+      }
+      if (!response.ok) throw new Error();
+      current = await response.json();
+      label.textContent = message + 'Observed phase ' + current.phase + '. Requested state ' + current.desired + '.';
+      if (current.desired === 'Running' || current.desired === 'Stopped') {
+        operation = current.desired === 'Running' ? 'stop' : 'resume';
+        review.textContent = operation === 'stop' ? 'Stop workspace' : 'Resume workspace';
+        review.hidden = false;
+      }
+    } catch {
+      label.textContent = 'Workspace status is unavailable.';
+    } finally {
+      refresh.disabled = false;
+    }
+  }
+  review.addEventListener('click', () => {
+    section.querySelector('[data-summary]').textContent = 'Confirm ' + operation + ' for session ' + endpoint.split('/').pop() + '.';
+    review.hidden = true;
+    confirm.hidden = false;
+    apply.focus();
+  });
+  section.querySelector('[data-back]').addEventListener('click', () => {
+    confirm.hidden = true;
+    review.hidden = false;
+    review.focus();
+  });
+  apply.addEventListener('click', async () => {
+    if (!current || apply.disabled) return;
+    apply.disabled = true;
+    refresh.disabled = true;
+    confirm.hidden = true;
+    let message = 'Change unavailable. ';
+    try {
+      const response = await fetch(endpoint + '/' + operation, {
+        method:'POST', mode:'same-origin', redirect:'error',
+        headers:{'X-Workspace-UID':current.uid, 'If-Match':'"' + current.resourceVersion + '"'}
+      });
+      if (response.ok) message = 'Change accepted. ';
+      else if (response.status === 409) message = 'Workspace changed. Review the current state. ';
+      else if (response.status === 403) message = 'Change denied. ';
+    } catch {
+      message = 'The request could not be confirmed. ';
+    } finally {
+      await read(message);
+      apply.disabled = false;
+      refresh.focus();
+    }
+  });
+  refresh.addEventListener('click', () => read());
+  read();
+})();

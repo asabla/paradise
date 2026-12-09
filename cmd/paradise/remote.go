@@ -90,7 +90,12 @@ func remote(args []string, out io.Writer) error {
 		defer res.Body.Close()
 		return devclient.JSON(out, res)
 	}
-	if cmd == "agents" {
+	if cmd == "evaluation" {
+		if len(params) != 1 || !validID(params[0]) {
+			return errors.New("usage: paradise evaluation RUN_UUID")
+		}
+		route = "/v1/projects/" + *project + "/runs/" + params[0] + "/evaluation"
+	} else if cmd == "agents" {
 		if len(params) != 0 || limit < 0 || limit > 100 {
 			return errors.New("usage: paradise agents [--limit 1..100] [--cursor CURSOR]")
 		}

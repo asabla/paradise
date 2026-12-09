@@ -101,7 +101,10 @@ func main() {
 				if _, err := reads.Policy.ProvisioningNamespace(*runProject); err != nil {
 					log.Fatal(err)
 				}
-				explorer := verifier.Authenticated(portal.RunExplorer{Project: *runProject, Database: *runDB, Policy: reads.Policy})
+				view := portal.RunExplorer{Project: *runProject, Database: *runDB, Policy: reads.Policy, Workspaces: *workspaces}
+				explorer := verifier.Authenticated(view)
+				view.EvaluationOnly = true
+				mux.Handle("GET /v1/projects/{project}/runs/{run}/evaluation", verifier.Authenticated(view))
 				mux.Handle("GET /projects/{project}/runs", explorer)
 				mux.Handle("GET /projects/{project}/runs/{run}", explorer)
 			}

@@ -1,10 +1,48 @@
+# The explorer remains available for the consent-withdrawal check in the caller.
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+ns=$(kubectl create -o jsonpath='{.metadata.name}' -f - <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata: {generateName: explorer-}
+YAML
+)
+explorer_pid=''
+cleanup_explorer(){
+  if [[ -n $explorer_pid ]]; then kill "$explorer_pid" 2>/dev/null || true; fi
+  kill "$feedback_pid" 2>/dev/null || true
+  kubectl delete namespace "$ns" --timeout=2m
+}
+trap cleanup_explorer EXIT
+kubectl apply -f config/crd/agents.paradise.dev_agentworkspaces.yaml
+kubectl wait --for=condition=Established crd/agentworkspaces.agents.paradise.dev
+kubectl -n "$ns" apply -f config/workspace/requester-role.yaml
+kubectl -n "$ns" create serviceaccount explorer
+kubectl -n "$ns" create rolebinding explorer --role=paradise-workspace-requests --serviceaccount="$ns:explorer"
+kubectl -n "$ns" create token explorer --duration=15m > "$tmp/explorer-kube-token"
+kubectl config view --minify --flatten --raw -o json |
+  jq --rawfile t "$tmp/explorer-kube-token" '.users=[{name:"explorer",user:{token:($t|rtrimstr("\n"))}}]|.contexts[0].context.user="explorer"' > "$tmp/explorer-kubeconfig"
+jq --arg ns "$ns" '.projects.alpha.namespace=$ns' "$tmp/projects.json" > "$tmp/explorer-policy"
+sql postgres postgres -c 'CREATE DATABASE explorer_audit'
+pw=$(openssl rand -hex 32)
+printf "CREATE ROLE explorer_auditor LOGIN PASSWORD '%s';\n" "$pw" | sql postgres postgres
+sql postgres explorer_audit -v writer_role=explorer_auditor -v retention_seconds=3600 <config/audit/v1.sql
+sql postgres explorer_audit <config/audit/workspaces-v1.sql
+printf 'postgres://explorer_auditor:%s@127.0.0.1:%s/explorer_audit?sslmode=disable' "$pw" "$(port_of "$container" 5432)" > "$tmp/explorer-audit"
+unset pw
 sql alpha_owner alpha_state -v project_name=alpha -v project_database=alpha_state -v reader_role=alpha_trace_reader < config/evaluation/run-page-v1.sql
 go build -o "$tmp/explorer" ./cmd/paradise-api
 "$tmp/explorer" --issuer "$issuer" --audience paradise-traces --listen 127.0.0.1:19359 \
- --portal --project-policy "$tmp/projects.json" --kubeconfig "$PWD/.paradise-local/kubeconfig" --portal-run-project alpha --portal-run-reader "$tmp/read-db" >"$tmp/explorer.log" 2>&1 &
+ --portal --enable-workspaces --audit-dsn-file "$tmp/explorer-audit" --project-policy "$tmp/explorer-policy" --kubeconfig "$tmp/explorer-kubeconfig" --portal-run-project alpha --portal-run-reader "$tmp/read-db" >"$tmp/explorer.log" 2>&1 &
 explorer_pid=$!
-trap 'kill "$explorer_pid" "$feedback_pid" 2>/dev/null || true' EXIT
 curl -fsS --retry 8 --retry-connrefused --config "$tmp/alice.curl" "http://127.0.0.1:19359/projects/alpha/runs/$run" > "$tmp/rendered-run"
 grep -F latency-trial "$tmp/rendered-run" >/dev/null
 for user in alice bob; do sed -nE 's/^header = "Authorization: Bearer ([^"]+)"$/\1/p' "$tmp/$user.curl" | tr -d '\n' > "$tmp/explorer-$user"; done
+ws="http://127.0.0.1:19359/v1/projects/alpha/workspaces/$session2"
+curl -fsS --config "$tmp/alice.curl" -X PUT "$ws" | jq -e '.desired=="Running" and .phase=="Pending"' >/dev/null
+printf '%s' "$session2" > "$tmp/explorer-session"
+go build -o "$tmp/explorer-cli" ./cmd/paradise
+jq -n '{currentContext:"test",contexts:{test:{project:"alpha",api:{url:"http://127.0.0.1:19359",tokenFile:"explorer-alice"}}}}' > "$tmp/explorer-context"
+"$tmp/explorer-cli" evaluation --config "$tmp/explorer-context" "$run" | jq -e --arg run "$run" '.run==$run and .evaluation.baseline=="latency-trial" and .evaluation.passed==true' >/dev/null
 (cd quality && PARADISE_EXPLORER_FIXTURE="$tmp" PARADISE_EXPLORER_RUN="$run" npx --no-install playwright test run-live.spec.ts)
+test "$(kubectl -n "$ns" get "agentworkspace/ws-$session2" -o jsonpath='{.spec.desired}')" = Running
+test "$(sql postgres explorer_audit -c "SELECT count(DISTINCT operation) FROM paradise_audit.lifecycle_events WHERE project='alpha' AND operation IN ('workspace.stop','workspace.resume') AND result='accepted'")" = 2

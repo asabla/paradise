@@ -21,6 +21,8 @@ import (
 type RunExplorer struct {
 	Project, Database string
 	Policy            *project.Policy
+	Workspaces        bool
+	EvaluationOnly    bool
 }
 type observedSpan struct {
 	SpanID, Source, StartTimeUnixNano, EndTimeUnixNano, Category string
@@ -29,11 +31,16 @@ type observedSpan struct {
 type runView struct {
 	Title, Section, Project, RunID, SessionID, AgentUID, ReleaseUID, TraceID, RootSpanID, Result, Message, Next, Source string
 	Projects                                                                                                            bool
+	WorkspaceURL                                                                                                        string
 	Observations                                                                                                        []observedSpan
 	Evaluation                                                                                                          *struct {
-		Verdict, Reason, Baseline, Judge string
-		Revision, ThresholdMs            int64
-		Passed                           bool
+		Verdict     string `json:"verdict"`
+		Reason      string `json:"reason"`
+		Baseline    string `json:"baseline"`
+		Judge       string `json:"judge"`
+		Revision    int64  `json:"revision"`
+		ThresholdMs int64  `json:"thresholdMs"`
+		Passed      bool   `json:"passed"`
 	}
 }
 
@@ -58,7 +65,17 @@ func renderRun(w http.ResponseWriter, status int, v runView) {
 
 func (e RunExplorer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	v := runView{Title: "Run explorer", Project: e.Project, Source: r.URL.Query().Get("source")}
-	fail := func(status int, message string) { v.Message = message; renderRun(w, status, v) }
+	fail := func(status int, message string) {
+		if e.EvaluationOnly {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": http.StatusText(status)})
+			return
+		}
+		v.Message = message
+		renderRun(w, status, v)
+	}
 	if r.PathValue("project") != e.Project {
 		fail(403, "Access to this project is required.")
 		return
@@ -119,6 +136,18 @@ func (e RunExplorer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		fail(503, "The run store is unavailable.")
 		return
+	}
+	if e.EvaluationOnly {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(struct {
+			Run        string `json:"run"`
+			Evaluation any    `json:"evaluation"`
+		}{id.String(), v.Evaluation})
+		return
+	}
+	if session, err := uuid.Parse(v.SessionID); e.Workspaces && err == nil && session.String() == v.SessionID && session != uuid.Nil {
+		v.WorkspaceURL = "/v1/projects/" + e.Project + "/workspaces/" + session.String()
 	}
 	if len(v.Observations) == 100 {
 		q := url.Values{}
