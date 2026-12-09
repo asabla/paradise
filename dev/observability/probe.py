@@ -85,7 +85,7 @@ def emit(collector):
                      {group: [{"resource": resource, bucket: [{"scope": scope, items: [item]}]}]})
         if any(result.get("partialSuccess", {}).values()):
             raise RuntimeError(f"Collector rejected {path} data")
-    return trace_id, now
+    return trace_id, span_id, now
 
 
 def main():
@@ -118,7 +118,7 @@ def main():
 
         def signals():
             with forward("collector", 4318) as collector:
-                trace, now = emit(collector)
+                trace, span, now = emit(collector)
             eventually("Fresh metric in Prometheus", lambda: any(
                 float(row["value"][1]) >= now / 1e9 - 0.001
                 for row in query("timestamp(paradise_probe)")))
@@ -128,9 +128,12 @@ def main():
             )["data"]["result"])
             eventually("Trace in Tempo", lambda: "paradise-probe" in json.dumps(api(
                 tempo + "/api/traces/" + trace)))
-            eventually("Trace in Langfuse project", lambda: api(
-                langfuse + "/api/public/traces/" + trace, authorization=auth
-            )["id"] == trace)
+            # Langfuse v4 persists OTLP spans in its observations table.
+            params = urllib.parse.urlencode({"traceId": trace, "fields": "basic"})
+            eventually("Trace in Langfuse project", lambda: any(
+                row["traceId"] == trace and row["id"] == span and row["name"] == "paradise-probe"
+                for row in api(langfuse + "/api/public/v2/observations?" + params, authorization=auth)["data"]
+            ))
 
         signals()
         kubectl("scale", "deployment/collector", "--replicas=0")
