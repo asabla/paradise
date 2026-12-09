@@ -1,4 +1,5 @@
-package sandbox
+// Package tracereporter sends measured intervals to the private project ingress.
+package tracereporter
 
 import (
 	"bytes"
@@ -23,7 +24,7 @@ type Reporter struct {
 	client *http.Client
 }
 
-func OpenReporter(origin, ca, cert, key string) (*Reporter, error) {
+func Open(origin, ca, cert, key string) (*Reporter, error) {
 	u, err := url.Parse(origin)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.Fragment != "" || u.RawQuery != "" {
 		return nil, errors.New("configure a private HTTPS trace origin")
@@ -46,7 +47,7 @@ func OpenReporter(origin, ca, cert, key string) (*Reporter, error) {
 
 var spanID = regexp.MustCompile("^[a-f0-9]{16}$")
 
-func (r *Reporter) Report(ctx context.Context, project, run, authorization, trace string, observed Measurement) (*telemetry.Link, error) {
+func (r *Reporter) Report(ctx context.Context, project, run, authorization, trace string, observed telemetry.Observation) (*telemetry.Link, error) {
 	raw, err := json.Marshal(observed)
 	if err != nil {
 		return nil, err

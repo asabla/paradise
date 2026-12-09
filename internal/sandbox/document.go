@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	telemetry "github.com/asabla/paradise/api/telemetry/v1"
 	agents "github.com/asabla/paradise/api/v1alpha1"
 	"github.com/asabla/paradise/internal/identity"
 	"github.com/asabla/paradise/internal/project"
@@ -23,16 +24,10 @@ type Documents struct {
 	Policy            *project.Policy
 	Project, Database string
 }
-type Measurement struct {
-	Operation string            `json:"operation"`
-	Start     string            `json:"startTimeUnixNano"`
-	End       string            `json:"endTimeUnixNano"`
-	Claims    map[string]string `json:"claims"`
-}
 type DocumentResult struct {
-	TraceID     string      `json:"-"`
-	Digest      string      `json:"digest"`
-	Observation Measurement `json:"observation"`
+	TraceID     string                `json:"-"`
+	Digest      string                `json:"digest"`
+	Observation telemetry.Observation `json:"observation"`
 }
 
 var documentHash = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
@@ -108,7 +103,7 @@ func (s Documents) Measure(ctx context.Context, run string) (DocumentResult, err
 	}
 	result.TraceID = b.TraceID
 	result.Digest = sum
-	result.Observation = Measurement{Operation: "execute_tool", Start: strconv.FormatInt(start.UnixNano(), 10), End: strconv.FormatInt(end, 10),
+	result.Observation = telemetry.Observation{Operation: "execute_tool", Start: strconv.FormatInt(start.UnixNano(), 10), End: strconv.FormatInt(end, 10),
 		Claims: map[string]string{"paradise.project.name": b.Project, "paradise.run.id": run, "paradise.session.id": b.SessionID}}
 	return result, nil
 }

@@ -11,6 +11,7 @@ on:
       - 'cmd/paradise-model-gateway/**'
       - 'config/inference/**'
       - 'integration/inference/**'
+      - 'internal/tracereporter/**'
       - 'scripts/fetch-local-model'
       - 'scripts/test-local-inference'
   workflow_dispatch:
