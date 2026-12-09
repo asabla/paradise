@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,8 +11,10 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/asabla/paradise/internal/contract"
 	"github.com/asabla/paradise/internal/devclient"
 	"github.com/google/uuid"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -24,10 +27,15 @@ func remote(args []string, out io.Writer) error {
 	file := f.String("config", os.Getenv("PARADISE_CONFIG"), "developer context file")
 	name := f.String("context", os.Getenv("PARADISE_CONTEXT"), "context name")
 	project := f.String("project", "", "override the context project")
-	var input, profile, session, cursor string
+	var input, profile, session, cursor, uid, version string
+	var dry bool
 	var limit int
 	var after uint64
 	switch cmd {
+	case "deploy":
+		f.BoolVar(&dry, "dry-run", false, "verify and run admission without applying")
+		f.StringVar(&uid, "uid", "", "observed Agent UID for update")
+		f.StringVar(&version, "resource-version", "", "observed resource version for update")
 	case "agents":
 		f.IntVar(&limit, "limit", 0, "page size")
 		f.StringVar(&cursor, "cursor", "", "cursor from a previous page")
@@ -58,6 +66,28 @@ func remote(args []string, out io.Writer) error {
 	var body []byte
 	params := f.Args()
 	validID := func(s string) bool { u, e := uuid.Parse(s); return e == nil && u != uuid.Nil && u.String() == s }
+
+	if cmd == "deploy" {
+		if len(params) != 1 || ((uid == "") != (version == "")) || (uid != "" && !validID(uid)) || len(version) > 256 || strings.ContainsAny(version, "\"\r\n") {
+			return errors.New("usage: paradise deploy [--dry-run] [--uid UUID --resource-version VERSION] MANIFEST")
+		}
+		raw, err := devclient.ReadFile(params[0], 64<<10)
+		if err != nil {
+			return errors.New("cannot read Agent manifest")
+		}
+		m, err := contract.Parse(bytes.NewReader(raw))
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		res, err := devclient.Deploy(ctx, c.API, "/v1/projects/"+*project+"/agents/"+m.Metadata.Name+"/deployment", raw, dry, uid, version)
+		if err != nil {
+			return err
+		}
+		defer res.Body.Close()
+		return devclient.JSON(out, res)
+	}
 	if cmd == "agents" {
 		if len(params) != 0 || limit < 0 || limit > 100 {
 			return errors.New("usage: paradise agents [--limit 1..100] [--cursor CURSOR]")

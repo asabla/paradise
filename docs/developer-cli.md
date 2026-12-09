@@ -36,3 +36,7 @@ paradise cancel forecast "$run"
 Successful reads and mutations emit JSON. Events emit one JSON object per received event. Use `--after N` with the last received sequence to resume a bounded stream. An event-stream close can occur while a run is active. Query its status for the terminal outcome. A session turn can use `--profile session --session UUID`. Select the project with `--project NAME` before positional arguments. Use `eval "$(paradise completion bash)"` for command completion.
 
 Remote commands report JSON errors on standard error. Exit 2 means invalid configuration or request, 3 means authentication or authorization failure, 4 means a missing resource, conflict or expired cursor, and 5 means a transport, service or response failure. A mutation is submitted once. If its delivery is uncertain, check the authoritative state before retrying.
+
+## Validate and deploy an Agent
+
+Run `paradise deploy --dry-run forecast/agent.json` to verify its signed artifact and run Kubernetes admission under the selected context. Run `paradise deploy forecast/agent.json` to create the Agent. Creation uses a create-only precondition. Check `paradise status forecast` for the observed generation and Ready condition. To update, pass `--uid UUID --resource-version VERSION` with the exact values from that read. Review a new status and preview if the API reports a conflict. The CLI does not retry mutations.
