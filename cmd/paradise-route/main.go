@@ -13,9 +13,11 @@ import (
 	runtimev1 "github.com/asabla/paradise/api/runtime/v1"
 	agents "github.com/asabla/paradise/api/v1alpha1"
 	"github.com/asabla/paradise/internal/admission"
+	"github.com/asabla/paradise/internal/identity"
 	"github.com/asabla/paradise/internal/project"
 	"github.com/asabla/paradise/internal/releaseworker"
 	"github.com/asabla/paradise/internal/routing"
+	"github.com/asabla/paradise/internal/runproof"
 	"github.com/google/uuid"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
@@ -23,9 +25,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"slices"
 )
 
 type options struct {
+	receipt, callerToken, audience                                                            string
 	context, project, policy, issuer, database, trust, roots, agent, release, worker, session string
 	revision                                                                                  int64
 }
@@ -66,16 +70,28 @@ func (o options) execute(ctx context.Context, op string) (any, error) {
 		if op == "promote" && o.revision < 0 {
 			return nil, errors.New("observed routing revision required")
 		}
+	case "register-run":
+		if o.audience == "" || o.callerToken == "" || o.receipt == "" {
+			return nil, errors.New("run registration requires distinct owner token, audience and receipt files")
+		}
 	case "resolve", "finish":
 		if !validUID(o.session) || (op == "finish" && !validUID(o.release)) {
 			return nil, errors.New("session and matching release identities required")
 		}
 	default:
-		return nil, errors.New("expected register, promote, resolve, finish or retire")
+		return nil, errors.New("expected register, promote, resolve, register-run, finish or retire")
 	}
 	p, err := project.OpenPolicy(o.policy, o.issuer)
 	if err != nil {
 		return nil, err
+	}
+	var receipt runproof.Receipt
+	if op == "register-run" {
+		ctx, receipt, err = o.owner(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		o.session = receipt.Session
 	}
 	ns, err := p.ProvisioningNamespace(o.project)
 	if err != nil {
@@ -93,6 +109,13 @@ func (o options) execute(ctx context.Context, op string) (any, error) {
 		o.release, o.worker, err = db.Bind(ctx, o.agent, o.session)
 		if err != nil {
 			return nil, err
+		}
+	}
+	var pod, container string
+	if op == "register-run" {
+		o.release, o.worker, pod, container, err = db.ActivePin(ctx, o.agent, o.session)
+		if err != nil {
+			return nil, errors.New("active pinned route required")
 		}
 	}
 	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{CurrentContext: o.context}).ClientConfig()
@@ -142,12 +165,35 @@ func (o options) execute(ctx context.Context, op string) (any, error) {
 		return nil, err
 	}
 	first := instances[0]
-	pod, container, err := db.Pin(ctx, o.agent, o.session, o.release, string(first.PodUID), first.ContainerID)
-	if err != nil {
-		return nil, err
+	if op != "register-run" {
+		pod, container, err = db.Pin(ctx, o.agent, o.session, o.release, string(first.PodUID), first.ContainerID)
+		if err != nil {
+			return nil, err
+		}
 	}
 	for _, i := range instances {
 		if string(i.PodUID) == pod && i.ContainerID == container {
+			if op == "register-run" {
+				if err := verifyOrigin(ctx, cfg, ns, o.project, w.Port, i, receipt); err != nil {
+					return nil, err
+				}
+				stillReady, err := target.Ready(ctx, w.WorkerUID)
+				if err != nil || stillReady != w {
+					return nil, errors.New("release changed during origin verification")
+				}
+				live, err := target.Instances(ctx, stillReady)
+				if err != nil || !slices.Contains(live, i) {
+					return nil, errors.New("runtime changed during origin verification")
+				}
+				if _, err := p.Authorize(ctx, o.project, project.Run); err != nil {
+					return nil, err
+				}
+				if !identity.ValidUntil(ctx).After(time.Now()) {
+					return nil, errors.New("caller token expired during verification")
+				}
+				caller, _ := identity.Caller(ctx)
+				return map[string]string{"run": receipt.Run, "session": receipt.Session}, db.RecordRun(ctx, o.agent, o.session, pod, container, receipt.Run, caller)
+			}
 			return struct {
 				Worker    releaseworker.Identity `json:"worker"`
 				Instance  releaseworker.Instance `json:"instance"`
@@ -160,6 +206,9 @@ func (o options) execute(ctx context.Context, op string) (any, error) {
 }
 func main() {
 	var o options
+	flag.StringVar(&o.receipt, "origin-receipt-file", "", "private runtime-issued run receipt")
+	flag.StringVar(&o.callerToken, "caller-token-file", "", "run owner's access token for this dispatcher")
+	flag.StringVar(&o.audience, "audience", "", "dispatcher's required access-token audience")
 	flag.StringVar(&o.context, "context", "", "trusted kubeconfig context")
 	flag.StringVar(&o.project, "project", "", "configured project")
 	flag.StringVar(&o.policy, "project-policy", "", "project assignments file")

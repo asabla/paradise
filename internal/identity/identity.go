@@ -76,7 +76,20 @@ func (v *Verifier) authenticate(r *http.Request) (verifiedCaller, bool) {
 	if !ok || !strings.EqualFold(scheme, "Bearer") || raw == "" {
 		return verifiedCaller{}, false
 	}
-	token, err := v.tokens.Verify(r.Context(), raw)
+	return v.verify(r.Context(), raw)
+}
+
+// BearerContext verifies an explicitly supplied access token for a trusted dispatcher.
+func (v *Verifier) BearerContext(ctx context.Context, raw string) (context.Context, error) {
+	p, ok := v.verify(ctx, raw)
+	if !ok {
+		return nil, errors.New("valid bearer access token required")
+	}
+	return context.WithValue(ctx, principalKey{}, p), nil
+}
+
+func (v *Verifier) verify(ctx context.Context, raw string) (verifiedCaller, bool) {
+	token, err := v.tokens.Verify(ctx, raw)
 	if err != nil || token.Subject == "" {
 		return verifiedCaller{}, false
 	}
