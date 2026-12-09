@@ -1,0 +1,35 @@
+# Called with a fresh developer checkout and a configured synthetic signer.
+signed_build(){
+  local revision=$1 tag="journey-$framework:$1" layout="$tmp/journey-oci" digest proof
+  printf '\nLABEL dev.paradise.fixture.revision="%s"\n' "$revision" >> "$starter/Dockerfile"
+  "$cli" build --framework "$framework" --tag "$tag" "$starter" > "$tmp/journey-build"
+  jq -e --arg id "$(docker inspect -f '{{.Id}}' "$tag")" '.imageID==$id' "$tmp/journey-build" >/dev/null
+  skopeo copy --format oci "docker-daemon:$tag" "oci:$layout:worker" >/dev/null
+  oras cp --from-oci-layout "$layout:worker" "$repo:journey-$framework-$revision" >/dev/null
+  digest=$(oras resolve "$repo:journey-$framework-$revision")
+  image="$repo@$digest"
+  XDG_CONFIG_HOME="$tmp/builder" notation sign "$image" >/dev/null
+  python3 - "$starter" "$tmp/journey-statement.json" "$repo" "${digest#sha256:}" <<'PY'
+import hashlib, json, pathlib, sys
+root, target, repo, digest = sys.argv[1:]
+files = []
+for path in sorted(pathlib.Path(root).rglob('*')):
+    if path.is_file():
+        with path.open('rb') as stream:
+            checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
+        files.append({'uri': path.relative_to(root).as_posix(), 'digest': {'sha256': checksum}})
+json.dump({'_type':'https://in-toto.io/Statement/v1', 'subject':[{'name':repo,'digest':{'sha256':digest}}],
+           'predicateType':'https://slsa.dev/provenance/v1','predicate':{
+               'buildDefinition':{'buildType':'https://builder.example.invalid/framework','externalParameters':{},
+                                  'internalParameters':{},'resolvedDependencies':files},
+               'runDetails':{'builder':{'id':'https://builder.example.invalid/fixture'},
+                             'metadata':{'invocationId':'journey-'+digest}}}},open(target,'w'))
+PY
+  (cd "$tmp" && oras attach --no-tty --artifact-type application/vnd.in-toto+json --export-manifest journey-proof.json \
+    "$image" journey-statement.json:application/vnd.in-toto+json >/dev/null)
+  proof="$repo@sha256:$(sha256sum "$tmp/journey-proof.json" | cut -d' ' -f1)"
+  XDG_CONFIG_HOME="$tmp/builder" notation sign "$proof" >/dev/null
+  "$tmp/admission" verify --policy "$tmp/rules.json" --trust-dir "$trust" --provenance-digest "${proof##*@}" "$image" >/dev/null
+  integration/admission/import-layout "$image" "$layout"
+  rm -rf "$layout"
+}

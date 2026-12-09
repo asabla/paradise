@@ -29,7 +29,7 @@ verify_submissions() (
   "${k[@]}" create serviceaccount source-api
   "${k[@]}" apply -f config/project-reader/deployment-role.yaml
   "${k[@]}" create rolebinding source-api --role=paradise-agent-submitter --serviceaccount="$ns:source-api"
-  "${k[@]}" create token source-api --duration=15m > "$tmp/submit-kube-token"
+  "${k[@]}" create token source-api --duration=60m > "$tmp/submit-kube-token"
   kubectl config view --flatten --minify --raw -o json | jq --rawfile t "$tmp/submit-kube-token" \
     '.users=[{name:"submit",user:{token:($t|rtrimstr("\n"))}}]|.contexts[0].context.user="submit"' > "$tmp/submit-kubeconfig"
   jq -n --arg ns "$ns" '{projects:{alpha:{namespace:$ns,assignments:[]}}}' > "$tmp/submit-policy"
@@ -98,6 +98,10 @@ verify_submissions() (
   "${k[@]}" wait --for=condition=Ready agent/portal-example --timeout=3m
   test "$("${k[@]}" get deploy/portal-example -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$image2"
   exercise_rollback
+  if [[ -n ${PARADISE_SIGNED_JOURNEY:-} ]]; then
+    grant developer
+    source integration/journey/framework
+  fi
   sql postgres deployment_audit -c 'REVOKE INSERT (issuer,subject,project,operation,agent,target_uid,resource_version,request_id,result) ON paradise_audit.lifecycle_events FROM submit_audit'
   test "$(call -H 'If-None-Match: *' "$endpoint")" = 503
   test "$("${k[@]}" get agent/submitted -o jsonpath='{.metadata.uid}')" = "$submitted_uid"

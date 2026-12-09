@@ -1,0 +1,35 @@
+# The runtime deployment and the CLI share one real TLS issuer. Only the
+# public CA is part of the framework image. The operator projects live roles.
+id_namespace=$(kubectl create namespace --dry-run=client journey-identity -o json | kubectl create -f - -o jsonpath='{.metadata.name}')
+kubectl -n "$id_namespace" create service clusterip journey-identity --tcp=8443:8443
+identity_ip=$(kubectl -n "$id_namespace" get svc journey-identity -o jsonpath='{.spec.clusterIP}')
+runtime_issuer="https://$identity_ip:8443/realms/paradise-local"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=journey-identity' \
+  -addext "subjectAltName=IP:$identity_ip,IP:127.0.0.1" -keyout "$tmp/journey.key" -out "$tmp/journey.crt" 2>/dev/null
+kubectl -n "$id_namespace" create secret tls journey-identity --cert="$tmp/journey.crt" --key="$tmp/journey.key"
+jq '.users[0].id="c7069ac8-048a-457e-b3ff-29061b8306c9"|.clients[0].protocolMappers[0].config["included.custom.audience"]="paradise-runtime"' "$tmp/submit-realm.json" > "$tmp/journey-realm.json"
+kubectl -n "$id_namespace" create secret generic journey-realm --from-file=realm.json="$tmp/journey-realm.json"
+kubectl -n "$id_namespace" create -f - <<YAML
+apiVersion: v1
+kind: Pod
+metadata: {name: journey-identity, labels: {app: journey-identity, app.kubernetes.io/name: journey-identity}}
+spec:
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: keycloak
+      image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
+      args: [start-dev, --import-realm, "--hostname=https://$identity_ip:8443", --https-certificate-file=/tls/tls.crt, --https-certificate-key-file=/tls/tls.key]
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      readinessProbe: {httpGet: {scheme: HTTPS, port: 8443, path: /realms/paradise-local/.well-known/openid-configuration}}
+      volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}, {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}]
+  volumes: [{name: tls, secret: {secretName: journey-identity}}, {name: realm, secret: {secretName: journey-realm}}]
+YAML
+kubectl -n "$id_namespace" wait --for=condition=Ready pod/journey-identity --timeout=3m
+kubectl -n "$id_namespace" port-forward pod/journey-identity 13918:8443 >"$tmp/journey-issuer-forward" 2>&1 &
+identity_forward=$!
+curl --cacert "$tmp/journey.crt" --retry 10 --retry-connrefused -fsS https://127.0.0.1:13918/realms/paradise-local/.well-known/openid-configuration |
+  jq -e --arg issuer "$runtime_issuer" '.issuer==$issuer' >/dev/null
+jq -n --arg issuer "$runtime_issuer" --arg ns "$ns" --arg sub "$(jq -r '.users[0].id' "$tmp/journey-realm.json")" \
+  '{projects:{alpha:{namespace:$ns,assignments:[{issuer:$issuer,subject:$sub,role:"developer"}]}}}' > "$tmp/journey-policy.json"
+"${k[@]}" create secret generic journey-policy --from-file=projects.json="$tmp/journey-policy.json"

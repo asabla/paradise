@@ -37,12 +37,17 @@ on:
       - 'config/admission/**'
       - 'scripts/test-artifact-trust'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      framework:
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
@@ -75,9 +80,13 @@ jobs:
         run: |
           k3d cluster create paradise-admission-test --no-lb --api-port 127.0.0.1:16443 \
             --image rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956 --wait
+      - name: Install OCI transport for the signed starter
+        if: inputs.framework != ''
+        run: command -v skopeo || sudo apt-get install -y skopeo
       - run: ./scripts/test-artifact-trust
         env:
           PARADISE_ADMISSION_CLUSTER: 'true'
           PARADISE_ROLLBACK_BROWSER: '1'
+          PARADISE_SIGNED_JOURNEY: ${{ inputs.framework }}
       - if: always()
         run: k3d cluster delete paradise-admission-test
