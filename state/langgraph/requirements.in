@@ -1,0 +1,2 @@
+langgraph-checkpoint-postgres==3.2.1
+psycopg[binary]==3.3.10

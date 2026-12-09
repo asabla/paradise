@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+pg=''
+cleanup() {
+  result=$?
+  if [[ -n $pg ]]; then docker rm -f "$pg" >/dev/null || result=1; fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+py=${PYTHON:-python3}
+"$py" -c 'import sys; assert sys.version_info[:3] == (3,15,2), "install Python 3.15.2"'
+"$py" -m venv "$tmp/venv"
+py="$tmp/venv/bin/python"
+"$py" -m pip --disable-pip-version-check install --only-binary=:all: --require-hashes -r state/langgraph/requirements.txt
+password=$(openssl rand -hex 32)
+printf 'POSTGRES_PASSWORD=%s\n' "$password" > "$tmp/env"
+pg=$(docker run -d --env-file "$tmp/env" -p 127.0.0.1::5432 postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241)
+ready(){
+  for ((i=0;i<60;i++)); do
+    if docker exec "$pg" sh -ec 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q'; then return; fi
+    sleep 1
+  done
+  return 1
+}
+ready
+sql(){ docker exec -i "$pg" psql -X -AtqU postgres -v ON_ERROR_STOP=1 "$@"; }
+port=$(docker port "$pg" 5432/tcp | cut -d: -f2)
+for project in alpha beta; do
+  writer=${project}_writer
+  owner=${project}_owner
+  key=$(openssl rand -hex 32)
+  migration_key=$(openssl rand -hex 32)
+  printf "CREATE ROLE %s LOGIN PASSWORD '%s'; CREATE ROLE %s LOGIN PASSWORD '%s';\n" "$writer" "$key" "$owner" "$migration_key" | sql
+  sql -c "CREATE DATABASE ${project}_state OWNER $owner"
+  { echo "SET ROLE $owner;"; cat config/state/v1.sql; } | sql -d "${project}_state" -v project_name="$project" -v project_database="${project}_state" -v writer_role="$writer"
+  printf 'postgres://%s:%s@127.0.0.1:%s/%s_state' "$owner" "$migration_key" "$port" "$project" > "$tmp/owner"
+  printf 'postgres://%s:%s@127.0.0.1:%s/%s_state' "$writer" "$key" "$port" "$project" > "$tmp/$project"
+  "$py" state/langgraph/setup.py --dsn-file "$tmp/owner" --project "$project" --writer "$writer"
+  "$py" state/langgraph/setup.py --dsn-file "$tmp/owner" --project "$project" --writer "$writer"
+  "$py" integration/state/langgraph/verify.py "$tmp/$project" "$project" --publish
+done
+docker exec "$pg" pg_dump -U postgres -Fc alpha_state > "$tmp/archive"
+docker restart "$pg" >/dev/null
+ready
+new_port=$(docker port "$pg" 5432/tcp | cut -d: -f2)
+for project in alpha beta; do
+  sed "s@127\.0\.0\.1:$port/@127.0.0.1:$new_port/@" "$tmp/$project" > "$tmp/reconnected"
+  mv "$tmp/reconnected" "$tmp/$project"
+done
+"$py" integration/state/langgraph/verify.py "$tmp/alpha" alpha
+"$py" integration/state/langgraph/verify.py "$tmp/beta" beta
+sql -c 'CREATE DATABASE alpha_restore OWNER alpha_owner'
+sql -c 'REVOKE ALL ON DATABASE alpha_restore FROM PUBLIC; GRANT CONNECT ON DATABASE alpha_restore TO alpha_writer'
+docker exec -i "$pg" pg_restore -U postgres --single-transaction -d alpha_restore < "$tmp/archive"
+sed 's@/alpha_state$@/alpha_restore@' "$tmp/alpha" > "$tmp/restore"
+"$py" integration/state/langgraph/verify.py "$tmp/restore" alpha

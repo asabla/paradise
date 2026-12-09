@@ -91,3 +91,34 @@ The additive artifact binding leaves existing SQL checkpoint history readable.
 Run `./scripts/test-artifact-store` for the PostgreSQL 19 and SeaweedFS 4.57
 S3 integration. It exercises two projects, a failed publication, corrupted
 bytes and recovery from independent object and database archives.
+
+## LangGraph native checkpoints
+
+LangGraph's Python saver owns its native tables in a separate `langgraph`
+schema. It stores thread and namespace identifiers, parent checkpoints,
+versioned channel values and pending task writes. This is separate from the
+platform's optimistic revision API. Use a project database already provisioned
+with `config/state/v1.sql`. Run the following as its migration owner, with
+Python 3.15.2 and a private file containing the migration connection string.
+
+```sh
+python -m pip install --only-binary=:all: --require-hashes -r state/langgraph/requirements.txt
+python state/langgraph/setup.py --project weather --writer weather_state_writer \
+  --dsn-file /run/operator/weather-migration-dsn
+```
+
+Open the runtime's psycopg connection with the project writer, autocommit,
+`row_factory=dict_row` and `options="-c search_path=langgraph"`. Pass it to
+`PostgresSaver`. The migration login owns the native schema and migration
+history. The runtime can insert and update checkpoint data. It has no schema
+creation or history deletion grant. Use a serializer allowlist suitable for
+the framework's data types. The conformance fixture uses primitives and bytes.
+
+`./scripts/test-langgraph-store` exercises langgraph-checkpoint-postgres 3.2.1
+using two projects with the same thread, checkpoint and task IDs. It verifies
+both channel versions, parentage and pending writes after PostgreSQL restart
+and after restoring an archive. Before upgrading the saver, take and validate
+an archive of the project database. For rollback, restore that archive into a
+fresh database using the original package lock and compare the native records
+before routing sessions. This evidence covers checkpoint reads. Resuming live
+graph execution is a separate adapter test.
