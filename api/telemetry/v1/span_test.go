@@ -41,3 +41,25 @@ func TestBindSpan(t *testing.T) {
 		t.Fatal("accepted all-zero trace ID")
 	}
 }
+
+func TestMeasuredUsageBelongsToSuccessfulInference(t *testing.T) {
+	b := Binding{Project: "alpha", AgentUID: "0d674727-a71a-4b3c-85c1-02075ef1c176", ReleaseUID: "0d674727-a71a-4b3c-85c1-02075ef1c177", RunID: "0d674727-a71a-4b3c-85c1-02075ef1c178", Source: "inference", TraceID: "11111111111111111111111111111111", SpanID: "2222222222222222"}
+	body := []byte(`{"operation":"chat","outcome":"succeeded","startTimeUnixNano":"1","endTimeUnixNano":"2","usage":{"input":8,"output":0}}`)
+	span, err := BindSpan(b, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]string{}
+	for _, attr := range span.Attributes {
+		if attr.Value.Int != "" {
+			counts[attr.Key] = attr.Value.Int
+		}
+	}
+	if len(counts) != 2 || counts["gen_ai.usage.input_tokens"] != "8" || counts["gen_ai.usage.output_tokens"] != "0" {
+		t.Fatal(counts)
+	}
+	b.Source = "sandbox"
+	if _, err = BindSpan(b, []byte(`{"operation":"execute_tool","outcome":"succeeded","startTimeUnixNano":"1","endTimeUnixNano":"2","usage":{"output":0}}`)); err == nil {
+		t.Fatal("sandbox reported model usage")
+	}
+}

@@ -11,6 +11,7 @@ on:
       - 'integration/sandbox/**'
       - 'cmd/paradise-sandbox-worker/**'
       - 'internal/sandbox/**'
+      - 'internal/tracereporter/**'
       - 'cmd/paradise-document/**'
       - 'cmd/paradise-tool-server/**'
       - 'config/workspace/**'

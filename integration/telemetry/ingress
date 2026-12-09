@@ -59,7 +59,7 @@ issue_cert(){
  openssl x509 -req -days 1 -CA "$tmp/ca.crt" -CAkey "$tmp/ca.key" -CAcreateserial -in "$tmp/csr" -extfile "$tmp/ext" -out "$tmp/$name.crt" 2>/dev/null
 }
 issue_cert server serverAuth IP:127.0.0.1
-for source in runtime sandbox; do issue_cert "$source" clientAuth "URI:spiffe://paradise.test/projects/alpha/telemetry/$source"; done
+for source in runtime sandbox inference; do issue_cert "$source" clientAuth "URI:spiffe://paradise.test/projects/alpha/telemetry/$source"; done
 issue_cert foreign clientAuth URI:spiffe://paradise.test/projects/beta/telemetry/runtime
 go build -o "$tmp/ingress" ./cmd/paradise-trace-ingress
 go build -o "$tmp/runtime" ./cmd/paradise-reference-runtime
@@ -115,6 +115,7 @@ done
 approval=$(jq -er '.approval|select(length>0)' "$tmp/observed-status")
 test "$(curl -sS --config "$tmp/alice.curl" -o /dev/null -w '%{http_code}' "$runtime_url/$run/observation")" = 409
 if [[ -n ${PARADISE_DOCUMENT_NAMESPACE:-} ]]; then (source integration/sandbox/trace-document); fi
+if [[ -n ${PARADISE_INFERENCE_BINARY:-} ]]; then (source integration/inference/observed-run); fi
 curl -fsS --config "$tmp/alice.curl" --json '{"allow":true}' "$runtime_url/$run/approvals/$approval"
 for ((i=0;i<100;i++)); do
   code=$(curl -sS --config "$tmp/alice.curl" -o "$tmp/real-interval" -w '%{http_code}' "$runtime_url/$run/observation")
@@ -137,7 +138,13 @@ else
 fi
 curl -fsS --config "$tmp/alice.curl" "$runtime_url/$run" | jq -e '.state=="completed" and .result.value=="fixture-content-omit"' >/dev/null
 test "$(read_trace alice alpha)" = 200
-jq -e --arg t "$trace" --argjson labels "$expected_categories" '.traceId==$t and (.observations|length)==2 and ([.observations[].category]|map(select(.=="neutral"))|length)==$labels' "$tmp/read-result" >/dev/null
+observations=2
+if [[ -n ${PARADISE_INFERENCE_BINARY:-} ]]; then
+ observations=$((observations+1))
+ grep -iq "^X-Paradise-Trace-ID: $trace$" "$tmp/model-record"
+ test "$(sql alpha_owner alpha_state -c "SELECT EXISTS (SELECT FROM paradise_trace.observations r JOIN paradise_trace.observations m USING(run_id) WHERE r.run_id='$run' AND r.source='runtime' AND m.source='inference' AND r.start_ns<=m.start_ns AND m.end_ns<=r.end_ns)")" = t
+fi
+jq -e --arg t "$trace" --argjson count "$observations" --argjson labels "$expected_categories" '.traceId==$t and (.observations|length)==$count and ([.observations[].category]|map(select(.=="neutral"))|length)==$labels' "$tmp/read-result" >/dev/null
 if grep -q 'fixture-content-omit' "$tmp/read-result"; then exit 1; fi
 if [[ -n ${PARADISE_DOCUMENT_NAMESPACE:-} ]]; then
  child=$(jq -er .trace.spanId "$tmp/document-result")
@@ -155,6 +162,14 @@ docker logs "$collector_container" > "$tmp/collector-output" 2>&1
 grep -F "$trace" "$tmp/collector-output" >/dev/null
 grep -F "$parent" "$tmp/collector-output" >/dev/null
 grep -F 'execute_tool' "$tmp/collector-output" >/dev/null
+if [[ -n ${PARADISE_INFERENCE_BINARY:-} ]]; then
+ for kind in input output; do
+   field=prompt_tokens
+   if [[ $kind == output ]]; then field=completion_tokens; fi
+   n=$(jq -er --arg f "$field" '.usage[$f]' "$tmp/observed-model-response")
+   grep -F "gen_ai.usage.${kind}_tokens: Int($n)" "$tmp/collector-output" >/dev/null
+ done
+fi
 if grep -E 'fixture-content-omit|neutral|Bearer |paradise.project.name: Str\(beta\)' "$tmp/collector-output"; then exit 1; fi
 source integration/telemetry/private-retention
 jq '.projects.alpha.assignments=[]' "$tmp/projects.json" > "$tmp/revoked"

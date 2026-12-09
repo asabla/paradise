@@ -1,0 +1,7 @@
+# Trace a project model call
+
+An owner can associate a local gateway request with a recorded Paradise run by sending `X-Paradise-Run-ID` on the usual chat completions request. The caller must already have the project run grant and own the supplied run. The gateway checks both before reserving model capacity. A request without the header follows the ordinary project model path.
+
+Configure the gateway with `--run-lookup-dsn`, `--trace-origin`, `--trace-ca`, `--reporter-cert` and `--reporter-key`. Grant the separate lookup login CONNECT on the project database, USAGE on `paradise_trace` and EXECUTE on `paradise_trace.lookup_run(uuid,text,text)`. Use the inference reporter identity for this project. The gateway and ingress must recognize the caller's access-token audience. The gateway forwards the access token only to the configured private HTTPS ingress.
+
+The gateway measures the backend invocation, including failures, and reports observed input and output usage when the backend supplies it. A completion carries `X-Paradise-Observation` with `recorded`, `unsampled`, or `unavailable`. A recorded sample also carries its authorized trace and span IDs. On a post-inference telemetry outage the caller still receives the model result and the explicit observation status. Repeating a model call can consume its budget again. Aggregate Prometheus metrics use bounded labels and exclude run IDs, prompts and credentials.

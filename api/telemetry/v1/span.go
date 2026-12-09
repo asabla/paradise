@@ -29,7 +29,13 @@ type Binding struct {
 }
 
 // Observation contains the bounded operation interval reported by a trusted instrument.
+type TokenUsage struct {
+	Input  *int64 `json:"input,omitempty"`
+	Output *int64 `json:"output,omitempty"`
+}
+
 type Observation struct {
+	Usage     *TokenUsage       `json:"usage,omitempty"`
 	Outcome   string            `json:"outcome,omitempty"`
 	Operation string            `json:"operation"`
 	Start     string            `json:"startTimeUnixNano"`
@@ -45,7 +51,8 @@ func (o Observation) Digest() string {
 }
 
 type Value struct {
-	String string `json:"stringValue"`
+	String string `json:"stringValue,omitempty"`
+	Int    string `json:"intValue,omitempty"`
 }
 type Attribute struct {
 	Key   string `json:"key"`
@@ -121,29 +128,46 @@ func BindSpan(b Binding, data []byte) (Span, error) {
 		return Span{}, errors.New("unsupported operation for the bound source")
 	}
 	attributes := []Attribute{
-		{"paradise.telemetry.version", Value{Version}},
-		{"paradise.project.name", Value{b.Project}},
-		{"paradise.agent.uid", Value{b.AgentUID}},
-		{"paradise.release.uid", Value{b.ReleaseUID}},
-		{"paradise.run.id", Value{b.RunID}},
-		{"paradise.span.source", Value{b.Source}},
-		{"gen_ai.operation.name", Value{o.Operation}},
+		{"paradise.telemetry.version", Value{String: Version}},
+		{"paradise.project.name", Value{String: b.Project}},
+		{"paradise.agent.uid", Value{String: b.AgentUID}},
+		{"paradise.release.uid", Value{String: b.ReleaseUID}},
+		{"paradise.run.id", Value{String: b.RunID}},
+		{"paradise.span.source", Value{String: b.Source}},
+		{"gen_ai.operation.name", Value{String: o.Operation}},
 	}
 	if b.SessionID != "" {
-		attributes = append(attributes, Attribute{"paradise.session.id", Value{b.SessionID}})
+		attributes = append(attributes, Attribute{"paradise.session.id", Value{String: b.SessionID}})
 	}
 	if o.Outcome != "" {
 		switch o.Outcome {
 		case "succeeded", "failed", "cancelled":
-			attributes = append(attributes, Attribute{"paradise.operation.outcome", Value{o.Outcome}})
+			attributes = append(attributes, Attribute{"paradise.operation.outcome", Value{String: o.Outcome}})
 		default:
 			return Span{}, errors.New("unsupported observation outcome")
+		}
+	}
+	if o.Usage != nil {
+		if b.Source != "inference" || o.Outcome != "succeeded" || (o.Usage.Input == nil && o.Usage.Output == nil) {
+			return Span{}, errors.New("usage requires a successful inference observation")
+		}
+		for _, field := range []struct {
+			name  string
+			count *int64
+		}{{"gen_ai.usage.input_tokens", o.Usage.Input}, {"gen_ai.usage.output_tokens", o.Usage.Output}} {
+			if field.count == nil {
+				continue
+			}
+			if *field.count < 0 || *field.count > 1<<31-1 {
+				return Span{}, errors.New("invalid token count")
+			}
+			attributes = append(attributes, Attribute{field.name, Value{Int: strconv.FormatInt(*field.count, 10)}})
 		}
 	}
 	for k, claim := range o.Claims {
 		match := false
 		for _, attribute := range attributes {
-			if attribute.Key == k && attribute.Value.String == claim {
+			if attribute.Value.String != "" && attribute.Key == k && attribute.Value.String == claim {
 				match = true
 				break
 			}

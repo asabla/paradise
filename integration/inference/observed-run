@@ -1,0 +1,26 @@
+# The native workflow and trace-ingress suite supplies this run's authenticated owner.
+sql postgres postgres -c 'CREATE ROLE inference_observer LOGIN'
+sql alpha_owner alpha_state -c 'GRANT CONNECT ON DATABASE alpha_state TO inference_observer; GRANT USAGE ON SCHEMA paradise_trace TO inference_observer; GRANT EXECUTE ON FUNCTION paradise_trace.lookup_run(uuid,text,text) TO inference_observer'
+pw=$(openssl rand -hex 32)
+printf "ALTER ROLE inference_observer PASSWORD '%s';\n" "$pw" | sql postgres postgres
+printf 'postgres://inference_observer:%s@127.0.0.1:%s/alpha_state?sslmode=disable\n' "$pw" "$(port_of "$container" 5432)" > "$tmp/inference-lookup"
+unset pw
+"$PARADISE_INFERENCE_BINARY" --issuer "$issuer" --audience paradise-traces --project-policy "$tmp/projects.json" \
+ --project alpha --budget-namespace "$PARADISE_INFERENCE_NAMESPACE" --backend "$PARADISE_INFERENCE_ENDPOINT" \
+ --kubeconfig "$PARADISE_INFERENCE_KUBECONFIG" --listen 127.0.0.1:19358 --run-lookup-dsn "$tmp/inference-lookup" \
+ --trace-origin https://127.0.0.1:19351 --trace-ca "$tmp/ca.crt" --reporter-cert "$tmp/inference.crt" --reporter-key "$tmp/inference.key" > "$tmp/observed-model.log" 2>&1 &
+model_pid=$!
+trap 'kill "$model_pid" 2>/dev/null || true' EXIT
+model_url=http://127.0.0.1:19358/v1/projects/alpha/model/v1
+curl -fsS --retry 8 --retry-connrefused --config "$tmp/alice.curl" "$model_url/models" >/dev/null
+chat='{"model":"smollm2-local","messages":[{"role":"user","content":"Name a color."}],"max_tokens":4,"temperature":0}'
+invoke_model(){
+  curl -sS --max-time 95 --config "$tmp/$1.curl" --json "$chat" -H "X-Paradise-Run-ID: $2" \
+    -D "$tmp/model-headers" -o "$tmp/observed-model-response" -w '%{http_code}' "$model_url/chat/completions"
+}
+test "$(invoke_model alice invalid)" = 400
+test "$(invoke_model bob "$run")" = 404
+test "$(invoke_model alice "$run")" = 200
+tr -d '\r' < "$tmp/model-headers" > "$tmp/model-record"
+grep -iq '^X-Paradise-Observation: recorded$' "$tmp/model-record"
+jq -e '.usage.prompt_tokens>0 and .usage.completion_tokens>0 and .choices[0].message.role=="assistant"' "$tmp/observed-model-response" >/dev/null

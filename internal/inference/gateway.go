@@ -25,6 +25,7 @@ type Gateway struct {
 	Budget         Budget
 	backend        string
 	metrics        *metrics
+	traces         *runObserver
 	client         *http.Client
 }
 
@@ -131,6 +132,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown model", http.StatusNotFound)
 		return
 	}
+	binding, code := g.bindRun(r)
+	if code != 0 {
+		http.Error(w, http.StatusText(code), code)
+		return
+	}
 	start := time.Now()
 	err = g.Budget.Reserve(r.Context(), req.MaxTokens)
 	if errors.Is(err, ErrBudget) {
@@ -143,6 +149,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "budget unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	modelStart := time.Now()
 	result, usage, status := g.infer(r.Context(), req)
 	outcome := "succeeded"
 	if status != http.StatusOK {
@@ -151,7 +158,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			outcome = "cancelled"
 		}
 	}
+	end := modelStart.Add(time.Since(modelStart))
 	g.metrics.observe(start, outcome, usage)
+	if binding != nil {
+		g.traces.report(w, r, *binding, modelStart, end, outcome, usage)
+	}
 	slog.Info("model inference", "model", g.Model, "status", status, "reserved_output_tokens", req.MaxTokens, "duration_ms", time.Since(start).Milliseconds())
 	if status != http.StatusOK {
 		http.Error(w, http.StatusText(status), status)

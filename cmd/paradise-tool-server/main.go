@@ -17,6 +17,7 @@ import (
 	"github.com/asabla/paradise/internal/project"
 	"github.com/asabla/paradise/internal/routing"
 	"github.com/asabla/paradise/internal/sandbox"
+	"github.com/asabla/paradise/internal/tracereporter"
 	"github.com/google/uuid"
 	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -46,7 +47,7 @@ func run() error {
 	if !filepath.IsAbs(s.Native.Binary) || len(validation.IsDNS1123Label(s.Native.Gateway)) != 0 || len(validation.IsDNS1123Label(s.Native.Workspace)) != 0 || s.Database == "" || *cert == "" || *key == "" {
 		return errors.New("configure a project database, TLS identity and an explicit native workspace")
 	}
-	reporter, err := sandbox.OpenReporter(*trace, *traceCA, *reporterCert, *reporterKey)
+	reporter, err := tracereporter.Open(*trace, *traceCA, *reporterCert, *reporterKey)
 	if err != nil {
 		return err
 	}
