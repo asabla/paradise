@@ -15,6 +15,7 @@ on:
       - 'cmd/paradise-controller/**'
       - 'internal/controller/**'
       - 'config/controller/**'
+      - 'scripts/test-network-policy'
       - 'scripts/test-controller'
       - 'scripts/test-agent-api'
       - 'cmd/paradise-api/**'
@@ -96,6 +97,8 @@ jobs:
             curl -fsS --config - "$endpoint" | jq -e --arg issuer "$issuer" '.issuer==$issuer and (.subject|length)>0'
       - name: Verify project grants with Keycloak users and a service account
         run: ./scripts/test-project-access
+      - name: Verify both directions of workload network policy
+        run: ./scripts/test-network-policy
       - name: Verify controller ownership, rollout status and recovery
         run: ./scripts/test-controller
       - name: Restore a known PostgreSQL archive on independent storage
