@@ -83,3 +83,5 @@ cursors return `invalid_request` (400), a denied project returns
 `project_access_denied` (403), and an absent authorized Agent returns
 `agent_not_found` (404). An expired list snapshot returns `page_expired` (410).
 Backend or policy failures return `service_unavailable` (503).
+
+[Versioned API reference](project-api.md)

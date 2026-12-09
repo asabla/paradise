@@ -17,6 +17,8 @@ if [[ -s "$tmp/format" ]]; then
   exit 1
 fi
 
+go run ./quality/api-reference < api/http/v1/openapi.json > "$tmp/project-api.md"
+diff -u docs/project-api.md "$tmp/project-api.md"
 go mod tidy -diff
 go mod verify
 go -C quality/go mod tidy -diff
