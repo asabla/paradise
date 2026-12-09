@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	agents "github.com/asabla/paradise/api/v1alpha1"
+	"github.com/asabla/paradise/internal/contract"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -37,12 +38,7 @@ func (s Agents) read(ctx context.Context, project, name string, op Operation) (a
 			Status     agents.AgentStatus `json:"status"`
 		}{agent.Generation, agent.Status}, nil
 	}
-	return struct {
-		APIVersion string            `json:"apiVersion"`
-		Kind       string            `json:"kind"`
-		Metadata   map[string]string `json:"metadata"`
-		Spec       any               `json:"spec"`
-	}{agents.GroupVersion.String(), "Agent", map[string]string{"name": agent.Name}, agent.Spec}, nil
+	return contract.Manifest{APIVersion: agents.GroupVersion.String(), Kind: "Agent", Metadata: contract.Metadata{Name: agent.Name}, Spec: agent.Spec}, nil
 }
 
 func (s Agents) Handler() http.Handler {
@@ -50,20 +46,37 @@ func (s Agents) Handler() http.Handler {
 	handler := func(op Operation) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			result, err := s.read(r.Context(), r.PathValue("project"), r.PathValue("agent"), op)
-			switch {
-			case errors.Is(err, ErrDenied):
-				http.Error(w, "project operation denied", http.StatusForbidden)
-			case apierrors.IsNotFound(err):
-				http.Error(w, "agent not found", http.StatusNotFound)
-			case err != nil:
-				http.Error(w, "project service unavailable", http.StatusServiceUnavailable)
-			default:
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(result)
-			}
+			respond(w, result, err)
 		}
 	}
+	mux.HandleFunc("GET /v1/projects/{project}/agents", func(w http.ResponseWriter, r *http.Request) {
+		page, err := s.catalog(r.Context(), r.PathValue("project"), r.URL.RawQuery)
+		respond(w, page, err)
+	})
 	mux.HandleFunc("GET /v1/projects/{project}/agents/{agent}", handler(ReadDefinition))
 	mux.HandleFunc("GET /v1/projects/{project}/agents/{agent}/status", handler(ReadStatus))
 	return mux
+}
+
+func respond(w http.ResponseWriter, result any, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	if err == nil {
+		_ = json.NewEncoder(w).Encode(result)
+		return
+	}
+	code, status := "service_unavailable", http.StatusServiceUnavailable
+	switch {
+	case errors.Is(err, ErrDenied):
+		code, status = "project_access_denied", http.StatusForbidden
+	case errors.Is(err, errInvalidPage), apierrors.IsBadRequest(err):
+		code, status = "invalid_request", http.StatusBadRequest
+	case apierrors.IsNotFound(err):
+		code, status = "agent_not_found", http.StatusNotFound
+	case apierrors.IsResourceExpired(err), apierrors.IsGone(err):
+		code, status = "page_expired", http.StatusGone
+	}
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(struct {
+		Code string `json:"code"`
+	}{code})
 }

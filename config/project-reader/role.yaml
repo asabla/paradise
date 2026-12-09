@@ -5,4 +5,4 @@ metadata:
 rules:
   - apiGroups: [agents.paradise.dev]
     resources: [agents]
-    verbs: [get]
+    verbs: [get, list]
