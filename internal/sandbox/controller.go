@@ -79,26 +79,26 @@ func (c Controller) Reconcile(ctx context.Context, key ctrl.Request) (ctrl.Resul
 }
 func (c Controller) apply(ctx context.Context, r *remote, desired string) (string, error) {
 	phase := strings.ToLower(r.Phase)
-	if phase == "error" && desired != "Retired" {
+	if phase == "error" {
 		return "Unavailable", nil
-	}
-	if phase == "completed" && desired != "Retired" {
-		return "Stopped", nil
 	}
 	var cmd string
 	switch desired {
-	case "Retired":
-		cmd = "delete"
 	case "Running":
 		if phase == "ready" {
 			return "Running", nil
 		}
+		if phase == "completed" {
+			return "Stopped", nil
+		}
 		if phase == "stopped" {
 			cmd = "start"
 		}
-	case "Stopped":
-		if phase == "stopped" {
-			return "Stopped", nil
+	case "Stopped", "Retired":
+		// Native deletion cascades to the workspace PVC. Retain the stopped
+		// native record and its storage even after this request is terminal.
+		if phase == "stopped" || phase == "completed" {
+			return desired, nil
 		}
 		if phase == "ready" {
 			cmd = "stop"

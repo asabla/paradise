@@ -89,4 +89,5 @@ uid=$(request retire 199c1ba0-2a68-44dc-8a08-97d65d2908a9)
 phase retire Running
 desired retire Retired
 phase retire Retired
-"${cli[@]}" list --selector "paradise-request=$uid" -o json | jq -e '.sandboxes==[]'
+"${cli[@]}" list --selector "paradise-request=$uid" -o json | jq -e '.sandboxes|length==1 and (.[0].phase|ascii_downcase)=="stopped"'
+kubectl -n "$workspace" get pods -l openshell.ai/boundary-role=workload -o json | jq -e '.items==[]'
