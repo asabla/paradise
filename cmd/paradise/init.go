@@ -26,6 +26,7 @@ var starterProfiles = map[string]string{
 	"google-adk":        "google-adk",
 	"langgraph":         "langgraph",
 	"llamaindex":        "custom",
+	"microsoft-dotnet":  "microsoft-agent-framework",
 	"microsoft-python":  "microsoft-agent-framework",
 	"openai-python":     "openai-agents",
 	"openai-typescript": "openai-agents",
@@ -65,6 +66,13 @@ func initAgent(args []string, out io.Writer) error {
 		add(path.Join(src, "claude"), "Dockerfile", "application.mjs", "worker.mjs", "package.json", "package-lock.json")
 	case "custom":
 		add("reference-agent", "main.go", "health_test.go", "Dockerfile", "capabilities.json")
+	case "microsoft-dotnet":
+		add(src, "capabilities.json", ".dockerignore")
+		files["Dockerfile"] = path.Join(src, *framework, "Dockerfile")
+		for _, file := range []string{"Worker.csproj", "packages.lock.json", "Program.cs", "ProjectModel.cs"} {
+			rel := path.Join(*framework, file)
+			files[rel] = path.Join(src, rel)
+		}
 	case "vercel", "openai-typescript":
 		add(src, "capabilities.json", ".dockerignore", "node-host.ts", "model-gateway.ts")
 		files["Dockerfile"] = path.Join(src, "vercel", "Dockerfile")

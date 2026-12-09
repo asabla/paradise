@@ -63,10 +63,10 @@ jq --arg issuer "$issuer" '
 if [[ -n $framework ]]; then configure_framework; fi
 capabilities=examples/framework-workers/capabilities.json
 durable_sdk=false
-case "$framework" in langgraph|openai-*|google-adk|microsoft-python) durable_sdk=true ;; esac
+case "$framework" in langgraph|openai-*|google-adk|microsoft-python|microsoft-dotnet) durable_sdk=true ;; esac
 code_first=false
 source integration/runtime/model-pod
-if [[ $framework == pydantic || $framework == vercel || $framework == google-adk || $framework == microsoft-python || $framework == openai-* ]]; then
+if [[ $framework == pydantic || $framework == vercel || $framework == google-adk || $framework == microsoft-* || $framework == openai-* ]]; then
   code_first=true
   configure_model
 fi
