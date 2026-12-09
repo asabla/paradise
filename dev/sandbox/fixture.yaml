@@ -1,0 +1,23 @@
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: conformance}
+spec:
+  operatingMode: Running
+  service: false
+  podTemplate:
+    metadata:
+      labels: {fixture: lifecycle}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: fixture
+          image: busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478
+          command: [sleep, "600"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
