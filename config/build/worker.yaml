@@ -34,10 +34,10 @@ spec:
             if test -f "$file"; then cp -L "$file" /tmp/src/; fi
           done
           cd /tmp/src
-          exec go build -trimpath -buildvcs=false -o /out/agent .
+          printf 'module paradise.local/worker\ngo 1.27.5\n' > go.mod
+          exec go build -mod=readonly -trimpath -buildvcs=false -o /out/agent .
       env:
         - {name: CGO_ENABLED, value: '0'}
-        - {name: GO111MODULE, value: 'off'}
         - {name: GOPROXY, value: 'off'}
         - {name: GOSUMDB, value: 'off'}
         - {name: GOTOOLCHAIN, value: local}
