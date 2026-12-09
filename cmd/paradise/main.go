@@ -28,16 +28,16 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: paradise init --framework FRAMEWORK --name NAME NEW_DIRECTORY | deploy | agents | status | releases | revisions | rollback | invoke | run | events | cancel | completion bash | eval-inputs BUNDLE | eval-replay BUNDLE OBSERVATIONS | frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | render-session --namespace NAMESPACE --session UUID --timeout-seconds N MANIFEST | render-credential-grant GRANT | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
+		return errors.New("usage: paradise init --framework FRAMEWORK --name NAME NEW_DIRECTORY | deploy | agents | status | releases | revisions | rollback | invoke | run | events | evaluation | cancel | completion bash | eval-inputs BUNDLE | eval-replay BUNDLE OBSERVATIONS | frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | render-session --namespace NAMESPACE --session UUID --timeout-seconds N MANIFEST | render-credential-grant GRANT | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
 	}
 	if args[0] == "completion" && len(args) == 2 && args[1] == "bash" {
-		_, err := fmt.Fprintln(out, "complete -W 'init deploy agents status releases revisions rollback invoke run events cancel completion eval-inputs eval-replay frameworks validate render render-job render-session render-credential-grant provision-project' paradise")
+		_, err := fmt.Fprintln(out, "complete -W 'init deploy agents status releases revisions rollback invoke run events evaluation cancel completion eval-inputs eval-replay frameworks validate render render-job render-session render-credential-grant provision-project' paradise")
 		return err
 	}
 	switch args[0] {
 	case "init":
 		return initAgent(args[1:], out)
-	case "deploy", "agents", "status", "releases", "revisions", "rollback", "invoke", "run", "cancel", "events":
+	case "deploy", "agents", "status", "releases", "revisions", "rollback", "invoke", "run", "cancel", "events", "evaluation":
 		err := remote(args, out)
 		var classified *devclient.Error
 		if err != nil && !errors.As(err, &classified) {
