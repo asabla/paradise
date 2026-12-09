@@ -151,6 +151,153 @@
           }
         }
       }
+    },
+    "/v1/projects/{project}/agents/{agent}/retirements": {
+      "post": {
+        "operationId": "requestAgentRetirement",
+        "summary": "Submit or poll an audited Agent retirement. Requires the opt-in retirement endpoint and an operator grant. Persistent data is retained.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/project"
+          },
+          {
+            "$ref": "#/components/parameters/agent"
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Send the exact uid and resourceVersion from an authorized rollout status read. The body limit is 4096 bytes.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetirementPreconditions"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Retirement completed.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation ID for this attempt.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetirementReceipt"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Retirement queued or in progress.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation ID for this attempt.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetirementReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request body, target or idempotency key.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation ID for this attempt.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetirementError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "description": "The caller lacks the project operator grant.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation ID for this attempt.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetirementError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Target precondition failed, the key was reused with different input, or the worker rejected the retirement.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation ID for this attempt.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetirementError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Audit or project backend unavailable. Retry with the same key and preconditions.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation ID for this attempt.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetirementError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -198,6 +345,16 @@
         "schema": {
           "type": "string",
           "maxLength": 8192
+        }
+      },
+      "idempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Canonical lowercase nonzero UUID. Reuse it with the original project, identity, target and preconditions to poll or retry.",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
         }
       }
     },
@@ -421,6 +578,68 @@
         "required": [
           "code"
         ]
+      },
+      "RetirementPreconditions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "uid",
+          "resourceVersion"
+        ],
+        "properties": {
+          "uid": {
+            "type": "string",
+            "minLength": 1
+          },
+          "resourceVersion": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "RetirementReceipt": {
+        "type": "object",
+        "required": [
+          "code",
+          "operation"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "retirement_pending",
+              "retirement_complete"
+            ]
+          },
+          "operation": {
+            "type": "string",
+            "description": "Opaque receipt name."
+          }
+        }
+      },
+      "RetirementError": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_request",
+              "project_access_denied",
+              "precondition_failed",
+              "idempotency_key_reused",
+              "retirement_rejected",
+              "service_unavailable",
+              "audit_unavailable"
+            ]
+          },
+          "operation": {
+            "type": "string",
+            "description": "Present when the worker rejects a recorded retirement."
+          }
+        }
       }
     }
   }

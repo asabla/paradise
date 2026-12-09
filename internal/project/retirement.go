@@ -40,6 +40,10 @@ func auditName(name string) string {
 	return name
 }
 
+func (s Retirements) Register(mux *http.ServeMux) {
+	mux.Handle("POST /v1/projects/{project}/agents/{agent}/retirements", s)
+}
+
 func (s Retirements) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
