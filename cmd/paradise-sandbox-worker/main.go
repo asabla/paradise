@@ -3,7 +3,10 @@ package main
 import (
 	"errors"
 	"flag"
+	"github.com/go-logr/logr"
 	"log"
+	"log/slog"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -63,6 +66,7 @@ func run() error {
 	return manager.Start(ctrl.SetupSignalHandler())
 }
 func main() {
+	ctrl.SetLogger(logr.FromSlogHandler(slog.NewJSONHandler(os.Stderr, nil)))
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
