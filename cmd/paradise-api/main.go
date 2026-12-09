@@ -9,6 +9,7 @@ import (
 	"time"
 
 	agents "github.com/asabla/paradise/api/v1alpha1"
+	"github.com/asabla/paradise/internal/audit"
 	"github.com/asabla/paradise/internal/identity"
 	"github.com/asabla/paradise/internal/project"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -23,7 +24,24 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:3100", "HTTP listen address")
 	policyFile := flag.String("project-policy", "", "administrator-controlled project assignments file")
 	kubeconfig := flag.String("kubeconfig", "", "explicit kubeconfig for project reads (default: in-cluster credentials)")
+	enableRetirement := flag.Bool("enable-retirement", false, "enable audited, project-scoped Agent retirement")
+	auditDSN := flag.String("audit-dsn-file", "", "operator-controlled lifecycle audit database configuration")
 	flag.Parse()
+	var store *audit.Store
+	if *enableRetirement {
+		if *policyFile == "" || *auditDSN == "" {
+			log.Fatal("retirement requires --project-policy and --audit-dsn-file")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		var err error
+		store, err = audit.Open(ctx, *auditDSN)
+		cancel()
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer store.Close()
+		go store.Maintain(context.Background(), func(err error) { log.Print(err) })
+	}
 	verifier, err := identity.Discover(context.Background(), *issuer, *audience)
 	if err != nil {
 		log.Fatal(err)
@@ -31,17 +49,17 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/identity", verifier.Handler())
 	if *policyFile != "" {
-		handler, err := projectHandler(*issuer, *policyFile, *kubeconfig)
+		handler, err := projectHandler(*issuer, *policyFile, *kubeconfig, store)
 		if err != nil {
 			log.Fatal(err)
 		}
 		mux.Handle("/v1/projects/", verifier.Authenticated(handler))
 	}
-	server := http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	server := http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }
 
-func projectHandler(issuer, path, kubeconfig string) (http.Handler, error) {
+func projectHandler(issuer, path, kubeconfig string, store *audit.Store) (http.Handler, error) {
 	policy, err := project.OpenPolicy(path, issuer)
 	if err != nil {
 		return nil, fmt.Errorf("load project policy: %w", err)
@@ -63,5 +81,12 @@ func projectHandler(issuer, path, kubeconfig string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return (project.Agents{Policy: policy, Reader: reader}).Handler(), nil
+	reads := (project.Agents{Policy: policy, Reader: reader}).Handler()
+	if store == nil {
+		return reads, nil
+	}
+	mux := http.NewServeMux()
+	mux.Handle("POST /v1/projects/{project}/agents/{agent}/retirements", project.Retirements{Policy: policy, Client: reader, Audit: store})
+	mux.Handle("/", reads)
+	return mux, nil
 }

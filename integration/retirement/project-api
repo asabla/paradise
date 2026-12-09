@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# scripts/test-controller supplies a disposable cluster, operator identity and target.
+set -euo pipefail
+umask 077
+ns=${1:?namespace}
+dsn=${2:?audit configuration}
+db=${3:?disposable PostgreSQL container}
+tmp=$(mktemp -d)
+pids=()
+cleanup() {
+  result=$?
+  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+k=(kubectl -n "$ns")
+go build -o "$tmp/api" ./cmd/paradise-api
+"${k[@]}" create token retirement-operator --duration=15m > "$tmp/kube-token"
+kubectl config view --minify --flatten --raw -o json |
+ jq --rawfile token "$tmp/kube-token" '.users=[{name:"operator",user:{token:($token|rtrimstr("\n"))}}]|.contexts[0].context.user="operator"' > "$tmp/kubeconfig"
+kubectl -n paradise-local port-forward --address 127.0.0.1 deploy/identity :8080 > "$tmp/forward" 2>&1 &
+pids+=($!)
+for ((i=0;i<100;i++)); do
+  port=$(sed -nE 's/^Forwarding from 127\.0\.0\.1:([0-9]+) -> 8080/\1/p' "$tmp/forward")
+  [[ -n $port ]] && break
+  sleep 0.1
+done
+issuer="http://127.0.0.1:${port:?identity forward failed}/realms/paradise-local"
+curl -fsS --data-urlencode client_id=paradise-local-cli --data-urlencode grant_type=password \
+  --data-urlencode username=developer --data-urlencode password@.paradise-local/password \
+  "$issuer/protocol/openid-connect/token" |
+  jq -er '.access_token | "header = \"Authorization: Bearer "+.+"\""' > "$tmp/curl"
+printf '{"projects":{}}\n' > "$tmp/policy"
+"$tmp/api" --issuer "$issuer" --audience paradise-api --listen 127.0.0.1:13721 \
+  --project-policy "$tmp/policy" --kubeconfig "$tmp/kubeconfig" --enable-retirement --audit-dsn-file "$dsn" &
+pids+=($!)
+api=http://127.0.0.1:13721
+curl -fsS --retry 8 --retry-connrefused --config "$tmp/curl" "$api/v1/identity" > "$tmp/principal"
+policy() {
+  jq -n --slurpfile p "$tmp/principal" --arg ns "$ns" --arg role "$1" \
+    '{projects:{weather:{namespace:$ns,assignments:[($p[0]+{role:$role})]}}}' > "$tmp/new-policy"
+  mv "$tmp/new-policy" "$tmp/policy"
+}
+project=weather
+agent=retirement-check
+uid=$("${k[@]}" get agent/"$agent" -o jsonpath='{.metadata.uid}')
+"${k[@]}" get agent/"$agent" -o json | jq '.metadata|{uid,resourceVersion}' > "$tmp/pre"
+request() {
+  local key=$1 body=$2 file=$3
+  curl -sS --max-time 25 --config "$tmp/curl" -H "Idempotency-Key: $key" -H 'Content-Type: application/json' \
+   --data-binary @"$body" -o "$file" -w '%{http_code}' "$api/v1/projects/$project/agents/$agent/retirements"
+}
+admin() { docker exec -i "$db" psql -X -v ON_ERROR_STOP=1 -AtqU postgres -d postgres "$@"; }
+denied=0a843587-3218-43b6-9aa4-c6487fa8fdf4
+attempt=9efd9015-ed91-4f5f-8670-ee9a75b88b91
+policy viewer
+test "$(request "$denied" "$tmp/pre" "$tmp/denied")" = 403
+test "$(admin -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE request_id='$denied' AND result='denied' AND target_uid=''")" = 1
+policy operator
+# Losing the initial audit write must leave Kubernetes untouched.
+admin -c 'REVOKE INSERT (issuer,subject,project,operation,agent,target_uid,resource_version,request_id,result) ON paradise_audit.lifecycle_events FROM audit_writer'
+before=$("${k[@]}" get agentretirements -o json | jq '.items|length')
+test "$(request "$attempt" "$tmp/pre" "$tmp/failure")" = 503
+jq -e '.code=="audit_unavailable"' "$tmp/failure" >/dev/null
+test "$("${k[@]}" get agentretirements -o json | jq '.items|length')" = "$before"
+test "$("${k[@]}" get agent/"$agent" -o jsonpath='{.metadata.uid}')" = "$uid"
+admin -c 'GRANT INSERT (issuer,subject,project,operation,agent,target_uid,resource_version,request_id,result) ON paradise_audit.lifecycle_events TO audit_writer'
+request "$attempt" "$tmp/pre" "$tmp/a.json" > "$tmp/a.code" & first=$!
+request "$attempt" "$tmp/pre" "$tmp/b.json" > "$tmp/b.code" & second=$!
+wait "$first"
+wait "$second"
+for out in a b; do
+  [[ $(cat "$tmp/$out.code") =~ ^(200|202)$ ]]
+done
+operation=$(jq -er .operation "$tmp/a.json")
+test "$(jq -er .operation "$tmp/b.json")" = "$operation"
+"${k[@]}" wait --for='jsonpath={.status.phase}=Complete' "agentretirement/$operation" --timeout=2m
+test "$(request "$attempt" "$tmp/pre" "$tmp/complete")" = 200
+jq -e '.code=="retirement_complete"' "$tmp/complete" >/dev/null
+jq '.resourceVersion="obsolete"' "$tmp/pre" > "$tmp/mismatch"
+test "$(request "$attempt" "$tmp/mismatch" "$tmp/conflict")" = 409
+jq -e '.code=="idempotency_key_reused"' "$tmp/conflict" >/dev/null
+test "$("${k[@]}" get agentretirements -o json | jq '.items|length')" = "$((before+1))"
+test -z "$("${k[@]}" get agent/"$agent" --ignore-not-found -o name)"
+test "$("${k[@]}" get cm/"$agent" -o jsonpath='{.data.state}')" = known
+test "$(admin -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE request_id='$attempt' AND result='complete' AND target_uid='$uid' AND project='weather' AND issuer='$issuer'")" = 1
+subject=$(jq -er .subject "$tmp/principal")
+test "$(admin -c "SELECT DISTINCT subject FROM paradise_audit.lifecycle_events WHERE request_id='$attempt'")" = "$subject"

@@ -42,3 +42,8 @@ test "$(admin -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE iss
 test "$(admin -c "SELECT count(DISTINCT result) FROM paradise_audit.lifecycle_events
  WHERE issuer='https://issuer.example.invalid' AND subject='fixture-user' AND project='weather' AND agent='forecast'
  AND target_uid='fixture-uid' AND resource_version='203' AND request_id='1531f97e-8ced-4da5-8af1-f45e95fcbde2'")" = 7
+
+if (($#)); then
+  [[ $# == 2 && $1 == --project-retirement ]] || { echo 'expected --project-retirement NAMESPACE' >&2; exit 2; }
+  integration/retirement/project-api "$2" "$tmp/writer" "$container"
+fi
