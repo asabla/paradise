@@ -91,3 +91,6 @@ An authorized Agent status read includes `preconditions.uid` and
 status. Treat both strings as opaque. A metadata or status write can change
 resourceVersion while generation stays the same. Recreating an Agent under
 the same name gives it a new UID.
+
+[Provision the project namespace](project-isolation.md) from the same
+administrator-controlled project mapping.
