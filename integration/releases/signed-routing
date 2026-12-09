@@ -1,0 +1,27 @@
+# Called from the signing fixture after the first image and proof pass admission.
+# A subshell keeps the second release's signing inputs out of the parent fixture.
+exercise_signed_routing() (
+  local first_image=$image first_proof=${valid##*@}
+  mkdir "$tmp/next-source"
+  cp "$source_dir/examples/reference-agent/"*.go "$source_dir/examples/reference-agent/capabilities.json" "$tmp/next-source/"
+  sed -i 's/"runtime": "reference"/"runtime": "reference-next"/' "$tmp/next-source/main.go"
+  "$source_dir/scripts/build-go-worker" "$(kubectl config current-context)" "$tmp/next-source" "$tmp/next-worker"
+  digest=$("$tmp/package" --binary "$tmp/next-worker" --capabilities "$tmp/next-source/capabilities.json" --output "$tmp/next-layout")
+  image="$repo@$digest"
+  test "$image" != "$first_image"
+  oras cp --from-oci-layout "$tmp/next-layout:worker" "$repo:next" >/dev/null
+  test "$(oras resolve "$repo:next")" = "$digest"
+  local code
+  code=$(sha256sum "$tmp/next-source/main.go" | cut -d' ' -f1)
+  jq --arg hash "$code" 'map(if .uri=="main.go" then .digest.sha256=$hash else . end)' build-dependencies.json > next-dependencies.json
+  cp build-dependencies.json original-dependencies.json
+  mv next-dependencies.json build-dependencies.json
+  sign "$image"
+  local proof
+  proof=$(publish_statement "${digest#sha256:}" "$builder")
+  sign "$proof"
+  mv original-dependencies.json build-dependencies.json
+  "$tmp/admission" verify --policy rules.json --trust-dir "$verifier/notation" --provenance-digest "${proof##*@}" "$image" >/dev/null
+  "$source_dir/integration/admission/import-layout" "$image" "$tmp/next-layout"
+  "$source_dir/integration/releases/routing" "$source_dir" "$tmp" "$first_image" "$first_proof" "$image" "${proof##*@}" "$verifier/notation"
+)
