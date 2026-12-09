@@ -33,7 +33,7 @@ metadata: {name: isolated}
 spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
 YAML
 "${k[@]}" create configmap native-claude --from-file=integration/runtime/claude/native.mjs
-kubectl create --dry-run=client -f integration/runtime/claude/pod.yaml -o json |
+"${k[@]}" create --dry-run=client -f integration/runtime/claude/pod.yaml -o json |
   jq --arg image "$registry:5000/claude-worker@$digest" '.spec.containers[0].image=$image' |
   "${k[@]}" create -f -
 for ((i=0;i<165;i++)); do
