@@ -130,3 +130,5 @@ ownerref=$(jq -nc --arg uid "$second" --arg name "$agent"   '{metadata:{ownerRef
  jq -e --arg account "$account" --arg old "$second" 'all(.items[]; any(.metadata.ownerReferences[]; .uid==$account) and all(.metadata.ownerReferences[]; .uid!=$old))' >/dev/null
 test "$(uid cm/retained-checkpoint)" = "$checkpoint"
 test "$("${k[@]}" get cm/retained-checkpoint -o jsonpath='{.data.revision}')" = fixture-v1
+
+integration/retirement/verify "$ns" "$tmp/agent.json"

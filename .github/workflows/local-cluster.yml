@@ -16,6 +16,8 @@ on:
       - 'internal/controller/**'
       - 'config/controller/**'
       - 'scripts/test-network-policy'
+      - 'config/retirement/**'
+      - 'integration/retirement/**'
       - 'scripts/test-controller'
       - 'scripts/test-agent-api'
       - 'cmd/paradise-api/**'
