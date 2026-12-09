@@ -7,6 +7,7 @@ on:
       - '.go-version'
       - 'cmd/paradise/**'
       - 'api/**'
+      - 'quality/runtime-discovery/**'
       - 'config/crd/**'
       - 'cmd/paradise-controller/**'
       - 'internal/controller/**'
@@ -61,6 +62,8 @@ jobs:
           kubectl get --raw=/readyz
           kubectl -n paradise-local port-forward deploy/document-assistant 18080:8080 > "$RUNNER_TEMP/fixture.log" 2>&1 &
           curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:18080/healthz
+          go run ./quality/runtime-discovery -url http://127.0.0.1:18080 \
+            -expect examples/reference-agent/capabilities.json
           kubectl -n paradise-local port-forward deploy/identity 19080:8080 > "$RUNNER_TEMP/identity.log" 2>&1 &
           curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:19080/realms/paradise-local/.well-known/openid-configuration |
             jq -e '.issuer | endswith("/realms/paradise-local")'
