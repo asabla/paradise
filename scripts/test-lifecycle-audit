@@ -48,6 +48,7 @@ case "${1:-}" in
   '') ;;
   --restore)
     [[ $# == 1 ]] || exit 2
+    integration/audit/readers "$container" "$tmp"
     integration/audit/restore "$container" "$tmp"
     ;;
   --project-retirement)

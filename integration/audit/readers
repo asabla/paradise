@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+container=$1 tmp=$2
+sql() {
+  local role=$1; shift
+  docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -U "$role" -d postgres "$@"
+}
+for role in audit_weather audit_marine; do sql postgres -c "CREATE ROLE $role LOGIN"; done
+sql postgres < config/audit/read-v1.sql
+for project in weather marine; do
+  sql postgres -v reader_role="audit_$project" -v project_name="$project" -v writer_role=audit_writer < config/audit/grant-reader.sql
+done
+# This record expires before the next maintenance pass.
+sql postgres <<'SQL'
+INSERT INTO paradise_audit.lifecycle_events
+(recorded_at,issuer,subject,project,operation,agent,target_uid,resource_version,request_id,result) VALUES
+(now(),'test','operator','marine','agent.retire','boat','uid','42','dea4a040-fe77-48e9-842e-36c64602e3a9','denied'),
+(now()-interval '2 hours','test','operator','marine','agent.retire','expired','uid','42','8c385ba4-7f6a-4b9d-9f91-d920abc53a93','denied');
+SQL
+query='SELECT DISTINCT project FROM paradise_audit.project_events'
+test "$(sql audit_weather -c "$query")" = weather
+test "$(sql audit_marine -c "$query")" = marine
+test "$(sql audit_marine -c 'SELECT agent FROM paradise_audit.project_events')" = boat
+deny() {
+  if sql "$1" -c "$2" > "$tmp/audit-reader-denied" 2>&1; then echo 'unexpected audit privilege' >&2; exit 1; fi
+  grep -E 'permission denied|not permitted' "$tmp/audit-reader-denied" >/dev/null
+}
+deny audit_marine 'SELECT * FROM paradise_audit.lifecycle_events'
+deny audit_marine "UPDATE paradise_audit.read_grants SET project='weather'"
+deny audit_marine 'SELECT paradise_audit.prune_expired()'
+deny audit_marine 'SET ROLE audit_weather'
+deny audit_writer 'SELECT * FROM paradise_audit.project_events'
+sql postgres -c "DELETE FROM paradise_audit.read_grants WHERE login='audit_marine'"
+test "$(sql audit_marine -c 'SELECT count(*) FROM paradise_audit.project_events')" = 0
+test "$(sql postgres -c 'SELECT paradise_audit.prune_expired()')" = 1

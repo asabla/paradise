@@ -57,3 +57,27 @@ permission to read, rewrite or delete history or change retention.
 `./scripts/test-lifecycle-audit --restore` exercises this procedure on two
 independent PostgreSQL servers. The fixture compares every archived row and
 checks the next generated event ID on the replacement server.
+
+## Read one project's audit history
+
+Install `config/audit/read-v1.sql` once as the audit migration owner. Give
+the investigator a dedicated PostgreSQL login. Bind it to one project with
+the following command, using an owner-controlled connection.
+
+```sh
+psql "$MIGRATION_DATABASE" -X -v ON_ERROR_STOP=1 \
+  -v writer_role="$AUDIT_WRITER_ROLE" -v reader_role="$PROJECT_READER_ROLE" \
+  -v project_name="$PROJECT" -f config/audit/grant-reader.sql
+```
+
+The login can select the retained rows in `paradise_audit.project_events`.
+The view derives its project from the authenticated database login. Order by
+`event_id` and use `WHERE event_id > ... ORDER BY event_id LIMIT ...` to page.
+Expired events disappear from the view even between maintenance passes.
+
+Revoke access by deleting the exact login's row from
+`paradise_audit.read_grants` and revoking its SELECT privilege on the view.
+Before dropping or reusing an investigator login, remove the binding. During
+restore, provision dedicated roles under the intended identities before
+restoring their grants or issuing new credentials. Check both an authorized
+login and one whose binding was revoked.

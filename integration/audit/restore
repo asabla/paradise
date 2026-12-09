@@ -21,10 +21,12 @@ history='COPY (SELECT * FROM paradise_audit.lifecycle_events ORDER BY event_id) 
 sql "$source_container" "$history" > "$tmp/before.csv"
 docker exec "$source_container" pg_dump -U postgres -d postgres --schema=paradise_audit --format=custom > "$tmp/audit.archive"
 # Roles and their credentials are provisioned by the administrator, outside the database dump.
-sql "$target" "CREATE ROLE audit_writer LOGIN"
+for login in audit_writer audit_weather audit_marine; do sql "$target" "CREATE ROLE $login LOGIN"; done
 docker exec -i "$target" pg_restore -U postgres -d postgres --single-transaction --exit-on-error < "$tmp/audit.archive"
 sql "$target" "$history" > "$tmp/restored.csv"
 cmp "$tmp/before.csv" "$tmp/restored.csv"
+test "$(docker exec "$target" psql -X -AtqU audit_weather -d postgres -c 'SELECT DISTINCT project FROM paradise_audit.project_events')" = weather
+test "$(docker exec "$target" psql -X -AtqU audit_marine -d postgres -c 'SELECT count(*) FROM paradise_audit.project_events')" = 0
 test "$(sql "$target" 'SELECT seconds FROM paradise_audit.retention')" = 3600
 test "$(sql "$target" 'SET ROLE audit_writer; SELECT paradise_audit.prune_expired()')" = 1
 test "$(sql "$target" "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE project='restore'")" = 0
