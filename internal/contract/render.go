@@ -74,7 +74,7 @@ func render(m Manifest, namespace, uid string) (List, error) {
 			"spec": Object{"podSelector": Object{"matchLabels": labels},
 				"policyTypes": []string{"Ingress", "Egress"}, "ingress": []Object{}, "egress": []Object{}}},
 		{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": meta,
-			"spec": Object{"replicas": s.Replicas, "selector": Object{"matchLabels": labels},
+			"spec": Object{"replicas": s.ServiceReplicas(), "selector": Object{"matchLabels": labels},
 				"template": Object{"metadata": Object{"labels": labels}, "spec": pod}}},
 		{"apiVersion": "v1", "kind": "Service", "metadata": meta,
 			"spec": Object{"type": "ClusterIP", "selector": labels,

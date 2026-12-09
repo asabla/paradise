@@ -12,11 +12,22 @@ type Deployment struct {
 	// +kubebuilder:default=1
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=5
-	Replicas  int       `json:"replicas"`
+	Replicas int `json:"replicas"`
+	// Suspended stops service replicas while retaining the configured scale.
+	Suspended bool      `json:"suspended,omitempty"`
 	Resources Resources `json:"resources"`
 	// +kubebuilder:validation:Minimum=1024
 	// +kubebuilder:validation:Maximum=65535
 	Port int `json:"port"`
+}
+
+// ServiceReplicas returns the active service scale. The configured scale is
+// retained while the Agent is suspended and restored when it resumes.
+func (d Deployment) ServiceReplicas() int {
+	if d.Suspended {
+		return 0
+	}
+	return d.Replicas
 }
 
 // Resources sets per-replica compute requests and limits.

@@ -24,6 +24,28 @@ OwnershipConflict reason. Resolve the name conflict before the workload can
 become ready. Concurrent replicas use the live UID and resourceVersion before
 applying changes. Conflicts trigger another observation with bounded backoff.
 
+## Stop and resume a service
+
+A cluster operator can stop a service by setting `spec.suspended` on its
+Agent. The default is false for existing manifests. The Agent retains its
+configured replica count, its UID and its owned Kubernetes resources.
+
+```sh
+kubectl -n "$PROJECT_NAMESPACE" patch agent/forecast --type=merge \
+  -p '{"spec":{"suspended":true}}'
+kubectl -n "$PROJECT_NAMESPACE" wait agent/forecast \
+  --for='jsonpath={.status.conditions[?(@.type=="Ready")].reason}=Suspended' --timeout=2m
+```
+
+The controller sets Deployment replicas to zero and reports Ready=False for
+the observed Agent generation, with reason Suspending while scale-down is in
+progress and Suspended once the Deployment reports zero replicas. It clears
+runtime capabilities while stopped. The operation retains external checkpoint
+data. Process memory ends with the Pods. Setting `spec.suspended` to false
+restores the configured replica count and waits for normal readiness.
+
+## Rollout status
+
 Read Ready and supportedCapabilities only when status.observedGeneration equals
 metadata.generation. Ready requires the deployment controller to have observed
 the current workload generation and all requested replicas to be updated, ready
