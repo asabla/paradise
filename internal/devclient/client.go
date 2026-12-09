@@ -27,9 +27,10 @@ type Endpoint struct {
 	CAFile    string `json:"caFile,omitempty"`
 }
 type Context struct {
-	Project  string                         `json:"project"`
-	API      Endpoint                       `json:"api"`
-	Runtimes map[string]map[string]Endpoint `json:"runtimes,omitempty"`
+	Inspection map[string]Endpoint            `json:"inspection,omitempty"`
+	Project    string                         `json:"project"`
+	API        Endpoint                       `json:"api"`
+	Runtimes   map[string]map[string]Endpoint `json:"runtimes,omitempty"`
 }
 type Config struct {
 	Current  string             `json:"currentContext"`
@@ -82,6 +83,9 @@ func Load(file, name string) (Context, error) {
 		return e
 	}
 	ctx.API = resolve(ctx.API)
+	for project, endpoint := range ctx.Inspection {
+		ctx.Inspection[project] = resolve(endpoint)
+	}
 	for _, project := range ctx.Runtimes {
 		for agent, endpoint := range project {
 			project[agent] = resolve(endpoint)

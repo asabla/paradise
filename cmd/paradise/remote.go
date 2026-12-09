@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,8 @@ import (
 	"github.com/google/uuid"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
+
+var logCursor = regexp.MustCompile("^[0-9a-f]{16}$")
 
 func remote(args []string, out io.Writer) error {
 	cmd := args[0]
@@ -38,6 +41,8 @@ func remote(args []string, out io.Writer) error {
 		f.StringVar(&version, "resource-version", "", "observed resource version for update")
 	case "rollback":
 		f.StringVar(&rollbackFile, "apply", "", "reviewed rollback request JSON")
+	case "logs":
+		f.StringVar(&cursor, "after", "", "last observed span ID")
 	case "agents":
 		f.IntVar(&limit, "limit", 0, "page size")
 		f.StringVar(&cursor, "cursor", "", "cursor from a previous page")
@@ -90,7 +95,19 @@ func remote(args []string, out io.Writer) error {
 		defer res.Body.Close()
 		return devclient.JSON(out, res)
 	}
-	if cmd == "evaluation" {
+	if cmd == "logs" {
+		if len(params) != 1 || !validID(params[0]) || (cursor != "" && !logCursor.MatchString(cursor)) {
+			return errors.New("usage: paradise logs [--after SPAN_ID] RUN_UUID")
+		}
+		endpoint = c.Inspection[*project]
+		if endpoint.URL == "" {
+			return errors.New("configure the inspection endpoint for this project")
+		}
+		route = "/v1/projects/" + *project + "/runs/" + params[0] + "/trace"
+		if cursor != "" {
+			query.Set("after", cursor)
+		}
+	} else if cmd == "evaluation" {
 		if len(params) != 1 || !validID(params[0]) {
 			return errors.New("usage: paradise evaluation RUN_UUID")
 		}
