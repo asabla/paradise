@@ -1,0 +1,9 @@
+{
+  "first": {"profile":"session","input":{"value":"first","requireApproval":true}},
+  "next": {"profile":"session","input":{"value":"second"}},
+  "job": {"profile":"job","input":{"value":"batch","requireApproval":true}},
+  "service": {"profile":"service","input":{"value":"hello"}},
+  "approvedEvents": ["started","approval_requested","approval_resolved","output","completed"],
+  "cancelledEvents": ["started","approval_requested","cancelled"],
+  "nextResult": {"value":"second","previous":"first"}
+}

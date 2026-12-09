@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+./scripts/local status >/dev/null
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+tmp=$(mktemp -d)
+ns='' forward=''
+cleanup() {
+  result=$?
+  if [[ -n $forward ]]; then kill "$forward" 2>/dev/null || true; fi
+  if [[ -n $ns ]]; then kubectl delete ns "$ns" --timeout=2m || result=1; fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata:
+  generateName: runtime-conformance-
+  labels: {pod-security.kubernetes.io/enforce: restricted}
+YAML
+)
+k=(kubectl -n "$ns")
+registry="paradise-$(cut -c1-8 .paradise-local/id)-registry"
+port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).HostPort}}' "$registry")
+repo="127.0.0.1:$port/reference-runtime"
+CGO_ENABLED=0 go build -trimpath -o "$tmp/paradise-reference-runtime" ./cmd/paradise-reference-runtime
+docker build -q -f integration/runtime/Dockerfile -t "$repo:fixture" "$tmp"
+docker push "$repo:fixture" >/dev/null
+digest=$(docker inspect "$repo:fixture" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
+issuer=http://127.0.0.1:8080/realms/paradise-local
+openssl rand -hex 32 | tr -d '\n' > "$tmp/password"
+jq --rawfile pw "$tmp/password" '
+  .users = [.users[0] as $u | ["alice","bob","worker"]|to_entries[] as $p |
+    $u | .id=("00000000-0000-4000-8000-00000000000"+($p.key|tostring)) |
+    .username=$p.value | .email=($p.value+"@example.invalid") | .credentials[0].value=$pw] |
+  .clients[0].protocolMappers[0].config["included.custom.audience"]="paradise-runtime"
+' dev/realm.json > "$tmp/realm.json"
+jq --arg issuer "$issuer" '
+ def member($i;$role): {issuer:$issuer,subject:.users[$i].id,role:$role};
+ {projects:{alpha:{namespace:"alpha",assignments:[(member(0;"viewer")+{runtimeApprover:true}),member(1;"developer"),member(2;"operator")]},
+ beta:{namespace:"beta",assignments:[member(0;"operator")]}}}
+' "$tmp/realm.json" > "$tmp/projects.json"
+"${k[@]}" create secret generic runtime-realm --from-file=realm.json="$tmp/realm.json"
+"${k[@]}" create configmap runtime-policy --from-file=projects.json="$tmp/projects.json"
+"${k[@]}" create --dry-run=client -f integration/runtime/pod.yaml -o json |
+ jq --arg image "$registry:5000/reference-runtime@$digest" '.spec.containers[0].image=$image' > "$tmp/pod"
+start(){
+  "${k[@]}" create -f "$tmp/pod"
+  "${k[@]}" wait --for=condition=Ready pod/runtime --timeout=5m
+  "${k[@]}" port-forward --address 127.0.0.1 pod/runtime 13800:8080 13801:8081 > "$tmp/forward" 2>&1 &
+  forward=$!
+  curl --retry 8 --retry-connrefused -fsS http://127.0.0.1:13801/readyz
+}
+tokens(){
+  for user in alice bob worker; do
+    curl -fsS --data-urlencode client_id=paradise-local-cli --data-urlencode grant_type=password \
+      --data-urlencode "username=$user" --data-urlencode password@"$tmp/password" \
+      http://127.0.0.1:13800/realms/paradise-local/protocol/openid-connect/token |
+      jq -erj .access_token > "$tmp/$user.token"
+  done
+  jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/bob.token" > "$tmp/bob.curl"
+}
+start
+tokens
+export PARADISE_PROJECT_TEST_DIR="$tmp" PARADISE_RUNTIME_TEST_URL=http://127.0.0.1:13801
+go test -tags=integration -count=1 -timeout=90s ./integration/runtime
+runs="$PARADISE_RUNTIME_TEST_URL/runtime/v1/projects/alpha/runs"
+id=$(curl -fsS --config "$tmp/bob.curl" --json '{"profile":"session","input":{"value":"restart","requireApproval":true}}' "$runs" | jq -er .id)
+curl -fsS --config "$tmp/bob.curl" "$runs/$id" | jq -e '.id!=null' >/dev/null
+uid=$("${k[@]}" get pod runtime -o jsonpath='{.metadata.uid}')
+kill "$forward"
+wait "$forward" || true
+forward=''
+"${k[@]}" delete pod/runtime --wait --timeout=2m
+start
+tokens
+test "$("${k[@]}" get pod runtime -o jsonpath='{.metadata.uid}')" != "$uid"
+status=$(curl -sS --config "$tmp/bob.curl" -o "$tmp/result" -w '%{http_code}' "$runs/$id")
+test "$status" = 404
+jq -e '.code=="run_or_session_not_found"' "$tmp/result" >/dev/null
