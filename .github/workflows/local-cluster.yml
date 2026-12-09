@@ -27,6 +27,7 @@ on:
       - 'integration/retirement/**'
       - 'scripts/test-controller'
       - 'scripts/test-agent-api'
+      - 'integration/releases/**'
       - 'cmd/paradise-api/**'
       - 'internal/identity/**'
       - 'internal/project/**'

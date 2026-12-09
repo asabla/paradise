@@ -1,0 +1,138 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: agentreleases.agents.paradise.dev
+spec:
+  group: agents.paradise.dev
+  names:
+    kind: AgentRelease
+    listKind: AgentReleaseList
+    plural: agentreleases
+    singular: agentrelease
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          AgentRelease records one immutable worker specification in the Agent's project.
+          Use the release object's UID for bindings that must survive a name being reused.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              agent:
+                pattern: ^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$
+                type: string
+              agentGeneration:
+                format: int64
+                minimum: 1
+                type: integer
+              agentUID:
+                description: UID of the source Agent in this namespace.
+                pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                type: string
+              protocolVersion:
+                enum:
+                - paradise.runtime/v1
+                type: string
+              provenanceDigest:
+                description: ProvenanceDigest identifies the signed OCI attachment
+                  in the image repository.
+                pattern: ^sha256:[0-9a-f]{64}$
+                type: string
+              workload:
+                description: Workload captures the source configuration including
+                  the immutable image.
+                properties:
+                  framework:
+                    description: Framework names a packaging profile recognized by
+                      the platform.
+                    enum:
+                    - eve
+                    - claude-agent-sdk
+                    - deep-agents
+                    - langgraph
+                    - google-adk
+                    - microsoft-agent-framework
+                    - openai-agents
+                    - pydantic-ai
+                    - ai-sdk
+                    - custom
+                    type: string
+                  image:
+                    description: Image identifies an immutable OCI artifact.
+                    pattern: ^[a-z0-9][a-z0-9.-]*(:[0-9]+)?/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}$
+                    type: string
+                  port:
+                    maximum: 65535
+                    minimum: 1024
+                    type: integer
+                  replicas:
+                    default: 1
+                    maximum: 5
+                    minimum: 1
+                    type: integer
+                  resources:
+                    description: Resources sets per-replica compute requests and limits.
+                    properties:
+                      cpuMillicores:
+                        maximum: 4000
+                        minimum: 100
+                        type: integer
+                      memoryMiB:
+                        maximum: 8192
+                        minimum: 128
+                        type: integer
+                    required:
+                    - cpuMillicores
+                    - memoryMiB
+                    type: object
+                  suspended:
+                    description: Suspended stops service replicas while retaining
+                      the configured scale.
+                    type: boolean
+                required:
+                - framework
+                - image
+                - port
+                - replicas
+                - resources
+                type: object
+            required:
+            - agent
+            - agentGeneration
+            - agentUID
+            - protocolVersion
+            - provenanceDigest
+            - workload
+            type: object
+            x-kubernetes-validations:
+            - message: a release specification is immutable
+              rule: self == oldSelf
+        required:
+        - spec
+        type: object
+    selectableFields:
+    - jsonPath: .spec.agentUID
+    served: true
+    storage: true

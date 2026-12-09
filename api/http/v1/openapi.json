@@ -348,6 +348,56 @@
           }
         }
       }
+    },
+    "/v1/projects/{project}/agents/{agent}/releases": {
+      "get": {
+        "operationId": "listAgentReleases",
+        "summary": "List immutable release records for the current Agent UID in the authorized project.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/project"
+          },
+          {
+            "$ref": "#/components/parameters/agent"
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleasePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "410": {
+            "$ref": "#/components/responses/410"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -738,6 +788,65 @@
             "type": "string"
           }
         }
+      },
+      "ReleasePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseEntry"
+            }
+          },
+          "next": {
+            "type": "string",
+            "description": "Opaque continuation cursor."
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "ReleaseEntry": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "agentUID": {
+            "type": "string"
+          },
+          "framework": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "provenanceDigest": {
+            "type": "string"
+          },
+          "protocolVersion": {
+            "type": "string"
+          },
+          "agentGeneration": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "name",
+          "uid",
+          "agentUID",
+          "framework",
+          "image",
+          "provenanceDigest",
+          "protocolVersion",
+          "agentGeneration"
+        ]
       }
     }
   }
