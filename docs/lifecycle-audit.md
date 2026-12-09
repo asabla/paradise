@@ -30,3 +30,22 @@ requires an installed schema and explicit retention at startup.
 `./scripts/test-lifecycle-audit` creates a disposable PostgreSQL server
 and verifies migration rollback, concurrent appends, role permissions,
 and expiration with known timestamps.
+
+## Restore the audit database
+
+Take an owner-controlled PostgreSQL archive of the `paradise_audit` schema.
+Protect the archive as audit data. Provision the migration owner and
+unprivileged writer role on a fresh PostgreSQL instance before running
+`pg_restore --single-transaction --exit-on-error`. Preserve the archived
+owners and grants. Reissue writer credentials through the operator's usual
+credential store.
+
+Before switching the API to the restored connection, compare the archived
+event IDs, timestamps, request IDs and results with known records. Check the
+retention setting and run `SELECT paradise_audit.prune_expired()` to account
+for time spent offline. Verify the writer can append a new event and lacks
+permission to read, rewrite or delete history or change retention.
+
+`./scripts/test-lifecycle-audit --restore` exercises this procedure on two
+independent PostgreSQL servers. The fixture compares every archived row and
+checks the next generated event ID on the replacement server.
