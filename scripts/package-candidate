@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Assemble from the checked-out revision into a new directory outside the source tree.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $# == 2 && $1 =~ ^0\.5\.0-rc\.[1-9][0-9]*$ ]] || { echo 'usage: package-candidate 0.5.0-rc.N NEW_DIRECTORY' >&2; exit 2; }
+version=$1
+out=$(realpath -m "$2")
+case "$out/" in "$PWD/"*) echo 'choose an output directory outside the checkout' >&2; exit 2 ;; esac
+mkdir "$out"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+epoch=$(git show -s --format=%ct HEAD)
+for arch in amd64 arm64; do
+  name="paradise-linux-$arch"
+  CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -mod=readonly -trimpath -buildvcs=true -o "$out/$name" ./cmd/paradise
+  go version -m "$out/$name" | grep -F "vcs.revision=$(git rev-parse HEAD)" >/dev/null
+  syft "file:$out/$name" --source-name "$name" --source-version "$version" -q -o "spdx-json=$out/$name.spdx.json"
+done
+"$out/paradise-linux-amd64" validate internal/contract/testdata/v1alpha1/document-assistant.json >/dev/null
+helm package deploy/charts/paradise --version "$version" --app-version "$version" --destination "$tmp" >/dev/null
+tar -xf "$tmp/paradise-$version.tgz" -C "$tmp"
+tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - paradise | gzip -n > "$out/paradise-$version.tgz"
+helm show chart "$out/paradise-$version.tgz" | grep -Fx "version: $version" >/dev/null
+syft "dir:$tmp/paradise" --source-name paradise-chart --source-version "$version" -q -o "spdx-json=$out/paradise-chart.spdx.json"
+git archive --prefix=paradise/ HEAD config/crd docs/helm-install.md | gzip -n > "$out/paradise-installation.tgz"
+printf '%s\n' "$(git rev-parse HEAD)" > "$out/SOURCE_REVISION"
