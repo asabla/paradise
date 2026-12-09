@@ -4,8 +4,12 @@ go 1.26.0
 
 require k8s.io/apimachinery v0.37.3
 
+require golang.org/x/oauth2 v0.36.0 // indirect
+
 require (
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
+	github.com/go-jose/go-jose/v4 v4.1.8
 	github.com/go-logr/logr v1.4.3 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect

@@ -101,7 +101,10 @@ if [[ $action == up ]]; then
     "${k[@]}" -n "$ns" apply --server-side -f -
   "${k[@]}" -n "$ns" create configmap local-realm --from-file=realm.json=dev/realm.json --dry-run=client -o yaml |
     "${k[@]}" -n "$ns" apply -f -
-  "${k[@]}" -n "$ns" apply -f dev/identity.yaml
+  realm_sha=$(sha256sum dev/realm.json | cut -d' ' -f1)
+  kubectl patch --local -f dev/identity.yaml --type=merge \
+    -p "$(jq -nc --arg sha "$realm_sha" '{spec:{template:{metadata:{annotations:{"dev.paradise.realm-sha256":$sha}}}}}')" -o yaml |
+    "${k[@]}" -n "$ns" apply -f -
 
   build=$(mktemp -d)
   trap 'rm -rf "$build"' EXIT

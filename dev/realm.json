@@ -1,13 +1,42 @@
 {
   "realm": "paradise-local",
   "enabled": true,
-  "users": [{
-    "username": "developer",
-    "enabled": true,
-    "firstName": "Local",
-    "lastName": "Developer",
-    "email": "developer@example.invalid",
-    "emailVerified": true,
-    "credentials": [{"type": "password", "value": "${PARADISE_LOCAL_PASSWORD}", "temporary": false}]
-  }]
+  "users": [
+    {
+      "username": "developer",
+      "enabled": true,
+      "firstName": "Local",
+      "lastName": "Developer",
+      "email": "developer@example.invalid",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${PARADISE_LOCAL_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "paradise-local-cli",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "protocol": "openid-connect",
+      "protocolMappers": [
+        {
+          "name": "Paradise API audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "paradise-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ]
 }

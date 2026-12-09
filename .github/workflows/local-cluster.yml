@@ -8,6 +8,8 @@ on:
       - 'api/**'
       - 'config/crd/**'
       - 'scripts/test-agent-api'
+      - 'cmd/paradise-api/**'
+      - 'internal/identity/**'
       - 'dev/**'
       - 'examples/**'
       - 'internal/contract/**'
@@ -65,6 +67,23 @@ jobs:
             jq -e '.access_token | type == "string" and length > 0'
       - name: Validate the Agent API against Kubernetes
         run: ./scripts/test-agent-api
+      - name: Verify the API with a real development identity
+        run: |
+          set -euo pipefail
+          umask 077
+          export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+          kubectl -n paradise-local port-forward deploy/identity 19180:8080 > "$RUNNER_TEMP/identity-api-forward.log" 2>&1 &
+          issuer=http://127.0.0.1:19180/realms/paradise-local
+          curl --retry 10 --retry-connrefused -fsS "$issuer/.well-known/openid-configuration" >/dev/null
+          go build -o "$RUNNER_TEMP/paradise-api" ./cmd/paradise-api
+          "$RUNNER_TEMP/paradise-api" --issuer "$issuer" --audience paradise-api --listen 127.0.0.1:13100 &
+          endpoint=http://127.0.0.1:13100/v1/identity
+          test "$(curl --retry 10 --retry-connrefused -sS -o /dev/null -w '%{http_code}' "$endpoint")" = 401
+          curl -fsS --data-urlencode client_id=paradise-local-cli --data-urlencode grant_type=password \
+            --data-urlencode username=developer --data-urlencode password@.paradise-local/password \
+            "$issuer/protocol/openid-connect/token" |
+            jq -er '.access_token | "header = \"Authorization: Bearer \(.)\""' |
+            curl -fsS --config - "$endpoint" | jq -e --arg issuer "$issuer" '.issuer==$issuer and (.subject|length)>0'
       - name: Show Kubernetes events on failure
         if: failure()
         run: |

@@ -40,3 +40,24 @@ The script prints the diagnostics directory. Set `PARADISE_LOG_DIR` to an
 existing directory to select its parent. CI retains failure logs. The scope
 of the restore check is the Kubernetes fixture. Database migrations, object
 storage and production recovery objectives have separate acceptance criteria.
+
+## Authenticated identity
+
+With the realm forwarded on port 9080, start the API in a separate terminal:
+
+```sh
+go run ./cmd/paradise-api \
+  --issuer http://localhost:9080/realms/paradise-local \
+  --audience paradise-api
+```
+
+The seeded public client `paradise-local-cli` issues development access tokens
+for `paradise-api`. Send one as an HTTP Bearer token to
+`http://127.0.0.1:3100/v1/identity`. This endpoint returns the verified issuer
+and subject. The realm signs tokens with RS256; an expired token, another
+audience, or an ID token receives HTTP 401. Configure HTTPS for non-loopback
+issuers. Development realm changes roll the disposable identity Pod on the
+next bootstrap, which starts a fresh development login session.
+
+The API currently has a caller-identity endpoint. Project operations and role
+mapping depend on the owner-approved authorization matrix in #22.
