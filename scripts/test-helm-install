@@ -5,9 +5,10 @@ cd "$(dirname "$0")/.."
 ./scripts/local status >/dev/null
 export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
 tmp=$(mktemp -d)
-infra='' project_ns='' forward=''
+infra='' project_ns='' forward='' issuer_forward=''
 cleanup(){
   result=$?
+  if [[ -n $issuer_forward ]]; then kill "$issuer_forward" 2>/dev/null || true; fi
   if [[ -n $forward ]]; then kill "$forward" 2>/dev/null || true; fi
   if [[ -n $infra ]]; then
     if [[ $result != 0 ]]; then
@@ -58,7 +59,7 @@ subject=3c657092-b8cc-48d2-8b5a-37789c0b3920
 jq --arg id "$subject" '.users[0].id=$id' dev/realm.json > "$tmp/realm.json"
 "${k[@]}" create configmap local-realm --from-file=realm.json="$tmp/realm.json"
 jq -n --arg ns "$project_ns" --arg issuer "$issuer" --arg subject "$subject" \
- '{projects:{alpha:{namespace:$ns,assignments:[{issuer:$issuer,subject:$subject,role:"viewer"}]}}}' > "$tmp/projects.json"
+ '{projects:{alpha:{namespace:$ns,assignments:[{issuer:$issuer,subject:$subject,role:"developer"}]}}}' > "$tmp/projects.json"
 "${k[@]}" create configmap project-policy --from-file=projects.json="$tmp/projects.json"
 "${k[@]}" create --dry-run=client -f dev/identity.yaml -o json | jq --arg url "https://$identity:8443" '
  .spec.template.spec.volumes += [{name:"tls",secret:{secretName:"identity-tls"}}] |
@@ -89,9 +90,40 @@ test "$(kubectl auth can-i get secrets --as="system:serviceaccount:$infra:core-a
 install
 test "$("${k[@]}" get deploy core-controller -o jsonpath='{.metadata.uid}')" = "$ctrl_uid"
 test "$("${p[@]}" get deploy installed-worker -o jsonpath='{.metadata.ownerReferences[0].uid}')" = "$owner"
+# Upgrade the original release against a separate, TLS-only PostgreSQL installation.
+integration/sandbox/postgres-tls "$infra" "$tmp" audit
+integration/sandbox/start-postgres "$infra" "$tmp"
+admin(){ "${k[@]}" exec -i postgres-fixture-0 -- psql -X -v ON_ERROR_STOP=1 -AtqU postgres -d postgres "$@"; }
+writer_password=$(openssl rand -hex 32)
+printf "CREATE ROLE audit_writer LOGIN PASSWORD '%s';\n" "$writer_password" | admin
+admin -v writer_role=audit_writer -v retention_seconds=3600 < config/audit/v1.sql
+admin < config/audit/workspaces-v1.sql
+printf 'postgresql://audit_writer:%s@postgres-fixture/postgres?sslmode=verify-full&sslrootcert=/etc/paradise/audit-ca/ca.crt' "$writer_password" > "$tmp/dsn"
+"${k[@]}" create secret generic audit-login --from-file=dsn="$tmp/dsn"
+if helm template core "$chart" -n "$infra" -f "$tmp/values.json" --kube-version 1.37.3 --set api.enableWorkspaces=true >/dev/null 2>&1; then exit 1; fi
+jq '.api += {enableWorkspaces:true,enableRetirement:true,auditDSNSecret:"audit-login",auditCAConfigMap:"database-ca"}' "$tmp/values.json" > "$tmp/mutations.json"
+helm upgrade core "$chart" -n "$infra" -f "$tmp/mutations.json" --wait --timeout 5m
+kill "$forward" 2>/dev/null || true
+wait "$forward" 2>/dev/null || true
+"${k[@]}" port-forward --address 127.0.0.1 svc/core-api 18443:443 > "$tmp/api-forward" 2>&1 &
+forward=$!
+"${k[@]}" port-forward --address 127.0.0.1 svc/identity 18444:8443 > "$tmp/issuer-forward" 2>&1 &
+issuer_forward=$!
+curl --noproxy '*' --cacert "$tmp/ca.crt" --resolve "$identity:18444:127.0.0.1" --retry 8 --retry-connrefused -fsS \
+  "https://$identity:18444/realms/paradise-local/protocol/openid-connect/token" \
+  --data 'grant_type=password&client_id=paradise-local-cli&username=developer' --data-urlencode "password@$tmp/password" |
+  jq -er '"Authorization: Bearer "+(.access_token|select(length>0))' > "$tmp/auth-header"
+session=$(cat /proc/sys/kernel/random/uuid)
+"${curl_api[@]}" --retry 8 --retry-connrefused -fsS -X PUT -H "@$tmp/auth-header" "https://$api:18443/v1/projects/alpha/workspaces/$session" |
+  jq -e '.uid!="" and .desired=="Running"' >/dev/null
+test "$(admin -c "SELECT count(DISTINCT result) FROM paradise_audit.lifecycle_events WHERE agent='ws-$session' AND operation='workspace.create' AND result IN ('received','accepted')")" = 2
+test "$(kubectl auth can-i create agentretirements --as="system:serviceaccount:$infra:core-api" -n "$project_ns")" = yes
+test "$(kubectl auth can-i delete agents --as="system:serviceaccount:$infra:core-controller" -n "$project_ns")" = yes
 helm uninstall core -n "$infra" --wait --timeout 2m
 test -z "$("${k[@]}" get deploy core-api core-controller --ignore-not-found -o name)"
 test -z "$("${p[@]}" get role paradise-project-controller paradise-project-api --ignore-not-found -o name)"
 test "$("${p[@]}" get agent installed-worker -o jsonpath='{.metadata.uid}')" = "$owner"
 test "$(kubectl get crd agents.agents.paradise.dev -o jsonpath='{.metadata.uid}')" = "$crd"
 "${k[@]}" get secret public-api-tls >/dev/null
+"${k[@]}" get secret audit-login >/dev/null
+test "$(admin -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE agent='ws-$session'")" = 2

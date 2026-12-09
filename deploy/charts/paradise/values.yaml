@@ -9,3 +9,9 @@ api:
   tlsSecret: ""
   # Supply ca.crt for an issuer using a private CA.
   issuerCAConfigMap: ""
+  enableWorkspaces: false
+  enableRetirement: false
+  # The dsn key contains the restricted writer connection string.
+  auditDSNSecret: ""
+  # Optional private PostgreSQL CA, mounted at /etc/paradise/audit-ca/ca.crt.
+  auditCAConfigMap: ""
