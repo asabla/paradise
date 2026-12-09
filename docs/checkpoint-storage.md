@@ -124,3 +124,5 @@ before routing sessions. This evidence covers checkpoint reads. Resuming live
 graph execution is a separate adapter test.
 
 [Configure and restore the native Workflow PostgreSQL store](workflow-storage.md).
+
+[Run an encrypted project backup and recovery drill](project-backups.md).

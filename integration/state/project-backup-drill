@@ -1,0 +1,76 @@
+# Sourced after creating and independently verifying the two-project fixture.
+start_time=$SECONDS
+export BACKUP_SCRATCH="$tmp/scratch" RESTIC_REPOSITORY="$tmp/encrypted" RESTIC_PASSWORD_FILE="$tmp/repository-key"
+export RESTIC_CACHE_DIR="$tmp/restic-cache" RCLONE_CONFIG="$tmp/rclone.conf"
+mkdir -m 700 "$BACKUP_SCRATCH" "$tmp/bin"
+openssl rand -hex 32 > "$RESTIC_PASSWORD_FILE"
+restic init >/dev/null
+configure_remote(){
+  local server=$1 role skip_check
+  for role in admin alpha beta; do
+    skip_check=true
+    if [[ $role == admin ]]; then skip_check=false; fi
+    cat >>"$RCLONE_CONFIG" <<EOF
+[${server}_${role}]
+type = s3
+provider = Other
+endpoint = http://$(cat "$tmp/$server")
+region = us-east-1
+access_key_id = $role
+secret_access_key = $(cat "$tmp/$role")
+no_check_bucket = $skip_check
+EOF
+  done
+}
+configure_remote source
+# Use pg_dump/restore of the exact server version through its private Unix socket.
+export BACKUP_TEST_PG="$pg" PGSERVICEFILE=/tmp/backup-services
+docker exec -i "$pg" sh -c 'cat > /tmp/backup-services' <<'EOF'
+[source]
+dbname=alpha_state
+user=postgres
+host=/var/run/postgresql
+[recovery]
+dbname=alpha_dr
+user=postgres
+host=/var/run/postgresql
+EOF
+for tool in psql pg_dump pg_restore; do
+  cat >"$tmp/bin/$tool" <<'EOF'
+#!/usr/bin/env bash
+exec docker exec -i -e PGSERVICE -e PGSERVICEFILE "$BACKUP_TEST_PG" "$(basename "$0")" "$@"
+EOF
+  chmod +x "$tmp/bin/$tool"
+done
+export PATH="$tmp/bin:$PATH" PGSERVICE=source BACKUP_S3_REMOTE=source_alpha
+deny(){ if "$@"; then echo "unexpected success: ${1##*/}" >&2; return 1; fi; }
+deny ./scripts/project-backup save alpha
+test "$(restic snapshots --json | jq length)" = 0
+digest=$(sha256sum "$tmp/object.archive" | cut -d' ' -f1)
+rclone copyto --ignore-times "$tmp/object.archive" "source_admin:alpha-artifacts/checkpoints/sha256/$digest"
+./scripts/project-backup save alpha >"$tmp/receipt.jsonl"
+snapshot=$(jq -er 'select(.message_type=="summary")|.snapshot_id' "$tmp/receipt.jsonl")
+restic check --read-data
+# Take the original object service offline before starting its replacement.
+docker rm -fv "${containers[1]}" >/dev/null
+unset 'containers[1]'
+start_s3 recovery
+configure_remote recovery
+sql -c 'CREATE DATABASE alpha_dr'
+export PGSERVICE=recovery BACKUP_S3_REMOTE=recovery_alpha
+for ((i=0;i<30;i++)); do
+  if rclone mkdir --retries 1 recovery_admin:alpha-artifacts; then break; fi
+  sleep 1
+done
+rclone lsf recovery_alpha:alpha-artifacts
+# PostgreSQL grants initially include PUBLIC and must be fixed before restore.
+deny ./scripts/project-backup restore alpha "$snapshot"
+sql -d alpha_dr -c 'REVOKE ALL ON DATABASE alpha_dr FROM PUBLIC; GRANT CONNECT ON DATABASE alpha_dr TO alpha_writer'
+deny ./scripts/project-backup restore beta "$snapshot"
+./scripts/project-backup restore alpha "$snapshot"
+deny ./scripts/project-backup restore alpha "$snapshot"
+deny rclone cat "recovery_beta:alpha-artifacts/checkpoints/sha256/$digest"
+sed 's@/alpha_state?@/alpha_dr?@' "$tmp/alpha-dsn" > "$tmp/dr-dsn"
+sed 's@/beta_state?@/alpha_dr?@' "$tmp/beta-dsn" > "$tmp/dr-beta-dsn"
+env -u PGSERVICE -u PGSERVICEFILE go test -tags=integration -count=1 -run '^TestEncryptedRestore$' ./integration/state
+echo "Project backup and recovery drill passed in $((SECONDS-start_time)) seconds."
