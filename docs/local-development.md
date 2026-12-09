@@ -80,3 +80,5 @@ with a port-specific rule for that peer, and after revocation. These requests
 use Pod IPs so DNS availability cannot account for a denied connection.
 
 [Create and debug framework starter projects](developer-starters.md).
+
+The upstream compatibility suite builds a kind node from the Kubernetes v1.37.4 server release archive, verifies the running server and client versions, and exercises CRD admission, controller rollout, Pod replacement and Agent suspension and resume. Run `scripts/test-upstream-kubernetes OUTPUT_DIRECTORY` with Docker, kind v0.33.0, kubectl v1.37.4 and a new or empty evidence directory. The K3s development cluster uses the separate version pinned by `scripts/local`.

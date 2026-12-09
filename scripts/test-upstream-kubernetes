@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Qualify the upstream Kubernetes patch independently of downstream K3s packaging.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+[[ $# == 1 && -d $1 ]] || { echo 'supply a directory for the compatibility record' >&2; exit 2; }
+out=$(realpath "$1")
+tmp=$(mktemp -d)
+name="paradise-upstream-$(cut -c1-8 /proc/sys/kernel/random/uuid)"
+export KUBECONFIG="$tmp/kubeconfig"
+registry=''
+cleanup(){
+  result=$?
+  if ((result)) && [[ -s $KUBECONFIG ]]; then kubectl get pods,events -A | tail -50 || true; fi
+  kind delete cluster --name "$name" || result=1
+  if [[ -n $registry ]]; then docker rm -fv "$registry" >/dev/null || result=1; fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+version=v1.37.4
+archive="$tmp/kubernetes-server-linux-amd64.tar.gz"
+curl -fsSL --retry 3 "https://dl.k8s.io/release/$version/kubernetes-server-linux-amd64.tar.gz" -o "$archive"
+echo "9eace9fc3ead3fe07f5aad6392548ef39a742d2b9892cadf647d4367df9d821b  $archive" | sha256sum -c
+kind build node-image --type file --image "$name:node" "$archive"
+kind create cluster --name "$name" --image "$name:node" --kubeconfig "$KUBECONFIG" --wait 180s
+kubectl version -o json > "$tmp/versions"
+jq -e --arg v "$version" '.clientVersion.gitVersion==$v and .serverVersion.gitVersion==$v' "$tmp/versions" >/dev/null
+registry=$(docker run -d --network kind --name "$name-registry" -p 127.0.0.1::5000 registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)
+port=$(docker port "$registry" 5000/tcp | cut -d: -f2)
+local_repo="127.0.0.1:$port"
+node=$(kind get nodes --name "$name")
+docker exec "$node" mkdir -p "/etc/containerd/certs.d/$local_repo"
+printf '[host."http://%s-registry:5000"]\n  capabilities = ["pull", "resolve"]\n' "$name" |
+ docker exec -i "$node" sh -c 'cat > "$1"' sh "/etc/containerd/certs.d/$local_repo/hosts.toml"
+publish(){
+ local repo="$local_repo/$1"
+ docker build -q -t "$repo:fixture" -f "$2" "$3" >&2
+ docker push "$repo:fixture" >&2
+ docker inspect "$repo:fixture" | jq -er --arg prefix "$repo@" '.[0].RepoDigests[]|select(startswith($prefix))'
+}
+worker=$(publish document examples/reference-agent/Dockerfile examples/reference-agent)
+control=$(publish core deploy/Dockerfile .)
+kubectl apply -f config/crd
+kubectl wait --for=condition=Established --timeout=90s crd/agents.agents.paradise.dev crd/agentreleases.agents.paradise.dev
+kubectl create ns compatibility
+kubectl label ns compatibility pod-security.kubernetes.io/enforce=restricted
+k=(kubectl -n compatibility)
+"${k[@]}" apply -f config/controller/rbac.yaml
+"${k[@]}" create --dry-run=client -f config/controller/deployment.yaml -o json |
+ jq --arg image "$control" '.spec.template.spec.containers[0] |= (.image=$image | .command=["/paradise-controller"])' | "${k[@]}" apply -f -
+"${k[@]}" rollout status deploy/paradise-controller --timeout=3m
+jq --arg image "$worker" '.spec.image=$image|.spec.port=8080|.spec.replicas=1' internal/contract/testdata/v1alpha1/document-assistant.json > "$tmp/agent"
+agent=$(jq -er .metadata.name "$tmp/agent")
+if jq '.spec.image="example.invalid/agent:latest"' "$tmp/agent" | "${k[@]}" create -f - --dry-run=server >/dev/null 2>&1; then exit 1; fi
+uid=$("${k[@]}" create -f "$tmp/agent" -o jsonpath='{.metadata.uid}')
+"${k[@]}" wait --for=condition=Ready "agent/$agent" --timeout=3m
+pod=$("${k[@]}" get pod -l "agents.paradise.dev/uid=$uid" -o jsonpath='{.items[0].metadata.name}')
+prior=$("${k[@]}" get pod "$pod" -o jsonpath='{.metadata.uid}')
+"${k[@]}" delete pod "$pod" --timeout=60s
+"${k[@]}" rollout status "deploy/$agent" --timeout=3m
+replacement=$("${k[@]}" get pod -l "agents.paradise.dev/uid=$uid" -o jsonpath='{.items[0].metadata.uid}')
+test -n "$replacement" && test "$prior" != "$replacement"
+"${k[@]}" patch agent "$agent" --type merge -p '{"spec":{"suspended":true}}'
+"${k[@]}" wait --for=jsonpath='{.spec.replicas}'=0 "deploy/$agent" --timeout=90s
+"${k[@]}" patch agent "$agent" --type merge -p '{"spec":{"suspended":false}}'
+"${k[@]}" wait --for=jsonpath='{.status.observedGeneration}'=3 "agent/$agent" --timeout=2m
+"${k[@]}" wait --for=condition=Ready "agent/$agent" --timeout=3m
+test "$("${k[@]}" get agent "$agent" -o jsonpath='{.metadata.uid}')" = "$uid"
+jq -n --slurpfile v "$tmp/versions" --arg uid "$uid" --arg old "$prior" --arg new "$replacement" --arg image "$control" \
+ '{kubernetes:$v[0].serverVersion.gitVersion,kubectl:$v[0].clientVersion.gitVersion,agentUID:$uid,previousPod:$old,replacementPod:$new,controlPlane:$image,resumedGeneration:3}' > "$out/upstream-kubernetes.json"
