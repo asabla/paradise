@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Run with the isolated migration owner's psql container and the verified writer DSN.
+set -euo pipefail
+tmp=${1:?}; db=${2:?}; writer=${3:?}
+export KUBECONFIG="$tmp/audit-kubeconfig"
+cluster="audit-$(openssl rand -hex 5)"
+cleanup_cluster(){ k3d cluster delete "$cluster"; }
+trap cleanup_cluster EXIT
+k3d cluster create "$cluster" --no-lb --api-port 127.0.0.1:0 \
+  --kubeconfig-update-default=false --kubeconfig-switch-context=false \
+  --image rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956 \
+  --volume "$PWD/config/audit/kubernetes-policy.yaml:/etc/paradise/audit-policy.yaml@server:0" \
+  --k3s-arg '--kube-apiserver-arg=audit-policy-file=/etc/paradise/audit-policy.yaml@server:0' \
+  --k3s-arg '--kube-apiserver-arg=audit-log-path=/var/log/paradise-audit.log@server:0' \
+  --k3s-arg '--kube-apiserver-arg=audit-log-mode=blocking@server:0' --wait
+k3d kubeconfig get "$cluster" > "$KUBECONFIG"
+admin(){ docker exec -i "$db" psql -X -AtqU postgres -v ON_ERROR_STOP=1 "$@"; }
+admin < config/audit/workspaces-v1.sql
+admin < config/audit/read-v1.sql
+admin -v writer_role=audit_writer < config/audit/kubernetes-v1.sql
+admin -c 'CREATE ROLE audit_alpha LOGIN'
+admin -v writer_role=audit_writer -v reader_role=audit_alpha -v project=alpha -v project_name=alpha < config/audit/grant-reader.sql
+for ns in alpha beta; do
+  kubectl create ns "$ns"
+  kubectl -n "$ns" create secret generic customer --from-literal=value=benign-test-marker-must-not-be-recorded
+done
+kubectl -n alpha create role readonly --resource=secrets --verb=get
+kubectl -n alpha create rolebinding readonly --role=readonly --user=audit-fixture
+kubectl -n alpha --as=audit-fixture get secret customer -o name >/dev/null
+if kubectl -n beta --as=audit-fixture get secret customer -o name >"$tmp/refused" 2>&1; then exit 1; fi
+grep -i forbidden "$tmp/refused" >/dev/null
+kubectl -n alpha create configmap project-policy --from-literal=policy=synthetic-policy-value
+kubectl -n alpha patch configmap project-policy -p '{"data":{"policy":"changed-synthetic-policy"}}'
+kubectl -n alpha create configmap unrelated --from-literal=description=benign
+docker cp "k3d-$cluster-server-0:/var/log/paradise-audit.log" "$tmp/metadata.ndjson"
+jq -n --arg name "$cluster" '{cluster:$name,namespaces:{alpha:"alpha",beta:"beta"},policyNames:["project-policy"]}' > "$tmp/source.json"
+go build -o "$tmp/import" ./cmd/paradise-audit-import
+load(){ "$tmp/import" --source "$tmp/source.json" --audit-dsn-file "$writer" "$tmp/metadata.ndjson"; }
+load
+count=$(admin -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE issuer='kubernetes://$cluster'")
+test "$count" -ge 5
+load
+test "$(admin -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE issuer='kubernetes://$cluster'")" = "$count"
+test "$(admin -c "SELECT project||'/'||result FROM paradise_audit.lifecycle_events WHERE effective_subject='audit-fixture' AND operation='kube.secret.get' ORDER BY project" | paste -sd,)" = alpha/accepted,beta/denied
+test "$(admin -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE operation='kube.policy.patch' AND agent='configmaps/project-policy'")" = 1
+test "$(admin -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE agent='configmaps/unrelated'")" = 0
+test "$(docker exec -i "$db" psql -XAtqU audit_alpha -d postgres -c "SELECT count(*) FROM paradise_audit.project_events WHERE project='beta'")" = 0
+test "$(docker exec -i "$db" psql -XAtqU audit_alpha -d postgres -c "SELECT count(*) FROM paradise_audit.project_events WHERE project='alpha' AND effective_subject='audit-fixture' AND source_at IS NOT NULL")" = 1
+admin -c 'COPY (SELECT row_to_json(e) FROM paradise_audit.lifecycle_events e) TO STDOUT' > "$tmp/audit-records"
+if grep -E 'benign-test-marker-must-not-be-recorded|synthetic-policy-value|changed-synthetic-policy' "$tmp/audit-records"; then exit 1; fi
