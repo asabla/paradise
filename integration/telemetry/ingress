@@ -131,7 +131,7 @@ expected_categories=1
 expected_observations=2
 if [[ -n ${PARADISE_DOCUMENT_NAMESPACE:-} ]]; then
  expected_categories=0
- expected_observations=4
+ expected_observations=5
  jq -e --arg t "$trace" --arg p "$parent" '.trace.traceId==$t and (.trace.spanId|length)==16 and .trace.spanId!=$p' "$tmp/document-result" >/dev/null
 else
  test "$(post sandbox alice "$captured")" = 200
