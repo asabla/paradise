@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+root=$1 tmp=$2 image1=$3 proof1=$4 image2=$5 proof2=$6 trust=$7
+cd "$root"
+ctx=$(kubectl config current-context)
+ns=admission-test
+k=(kubectl --context "$ctx" -n "$ns")
+controller=''
+pg=''
+cleanup() {
+  result=$?
+  if ((result!=0)); then
+    "${k[@]}" get agent,deploy,pod -o wide || true
+    tail -30 "$tmp/route-controller.log" || true
+  fi
+  if [[ -n $controller ]]; then kill "$controller" 2>/dev/null || true; wait "$controller" || true; fi
+  if [[ -n $pg ]]; then docker rm -fv "$pg" >/dev/null || result=1; fi
+  exit "$result"
+}
+trap cleanup EXIT
+go build -o "$tmp/route" ./cmd/paradise-route
+go build -o "$tmp/worker" ./cmd/paradise-release-worker
+go build -o "$tmp/controller" ./cmd/paradise-controller
+kubectl apply -f config/crd
+kubectl wait --for=condition=Established --timeout=60s crd/agents.agents.paradise.dev crd/agentreleases.agents.paradise.dev
+"$tmp/controller" --namespace "$ns" > "$tmp/route-controller.log" 2>&1 & controller=$!
+printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$tmp/route-env"
+pg=$(docker run -d --env-file "$tmp/route-env" -p 127.0.0.1::5432 postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241)
+sql() { local role=$1 db=$2; shift 2; docker exec -i "$pg" psql -X -Atq -v ON_ERROR_STOP=1 -U "$role" -d "$db" "$@"; }
+wait_pg() { for ((i=0;i<60;i++)); do if docker exec "$pg" sh -ec 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q'; then return; fi; sleep 1; done; return 1; }
+wait_pg
+for role in owner writer operator router; do
+  password=$(openssl rand -hex 32)
+  printf "CREATE ROLE route_%s LOGIN PASSWORD '%s';\n" "$role" "$password" | sql postgres postgres
+  port=$(docker port "$pg" 5432/tcp | cut -d: -f2)
+  printf 'postgres://route_%s:%s@127.0.0.1:%s/routing?sslmode=disable\n' "$role" "$password" "$port" > "$tmp/$role.dsn"
+done
+sql postgres postgres -c 'CREATE DATABASE routing OWNER route_owner'
+migration=(-v project_name=alpha -v project_database=routing -v operator_role=route_operator -v router_role=route_router -v writer_role=route_writer)
+for file in config/state/v1.sql config/routing/v1.sql config/routing/instances-v1.sql; do
+  sql route_owner routing "${migration[@]}" < "$file"
+done
+jq -n --arg ns "$ns" '{projects:{alpha:{namespace:$ns,assignments:[]}}}' > "$tmp/route-projects"
+jq --arg image "$image1" '.metadata.name="traffic" | .spec.image=$image | .spec.resources={cpuMillicores:100,memoryMiB:128}' \
+  internal/contract/testdata/v1alpha1/document-assistant.json | "${k[@]}" create -f - -o json > "$tmp/traffic"
+agent=$(jq -er .metadata.uid "$tmp/traffic")
+record() {
+  local name=$1 image=$2 proof=$3
+  jq --arg name "$name" --arg image "$image" --arg proof "$proof" '{
+    apiVersion:"agents.paradise.dev/v1alpha1",kind:"AgentRelease",metadata:{name:$name},
+    spec:{agent:.metadata.name,agentUID:.metadata.uid,agentGeneration:.metadata.generation,
+    protocolVersion:"paradise.runtime/v1",provenanceDigest:$proof,workload:(.spec|.image=$image)}
+  }' "$tmp/traffic" | "${k[@]}" create -f - -o jsonpath='{.metadata.uid}'
+}
+stage() {
+  "$tmp/worker" --context "$ctx" --namespace "$ns" --release "$1" --release-uid "$2" stage > "$tmp/$1-receipt"
+  jq -er .workerUID "$tmp/$1-receipt"
+}
+ready() { "${k[@]}" wait "agent/$(jq -er .workerName "$tmp/$1-receipt")" --for=condition=Ready --timeout=2m; }
+base=(--context "$ctx" --project alpha --project-policy "$tmp/route-projects" --issuer https://fixture.invalid --agent-uid "$agent" --artifact-policy "$tmp/rules.json" --trust-dir "$trust")
+operator() { "$tmp/route" "${base[@]}" --database "$tmp/operator.dsn" "$@"; }
+router() { "$tmp/route" "${base[@]}" --database "$tmp/router.dsn" "$@"; }
+deny() { local reason=$1; shift; if "$@" > "$tmp/route-denied" 2>&1; then echo 'expected rejection' >&2; return 1; fi; grep -F "$reason" "$tmp/route-denied" >/dev/null; }
+r1=$(record first "$image1" "$proof1"); w1=$(stage first "$r1"); ready first
+one=(--release-uid "$r1" --worker-uid "$w1")
+operator "${one[@]}" register >/dev/null
+operator "${one[@]}" --revision 0 promote | jq -e '.revision==1'
+a=5c1f308a-2874-44be-b014-c20e9240e445
+b=a497036a-0f65-4920-b3e4-7cb60a28750b
+c=8277a328-71ab-4771-8c4a-9ea1ce910dce
+router --session "$a" resolve > "$tmp/a"
+"${k[@]}" patch agent traffic --type=merge -p "$(jq -nc --arg i "$image2" '{spec:{image:$i}}')" -o json > "$tmp/traffic"
+r2=$(record second "$image2" "$proof2"); w2=$(stage second "$r2"); ready second
+two=(--release-uid "$r2" --worker-uid "$w2")
+operator "${two[@]}" register >/dev/null
+rbad=$(record unready "${image1%@*}@sha256:$(printf '%064d' 0)" "$proof1"); wbad=$(stage unready "$rbad")
+deny 'not ready' operator --release-uid "$rbad" --worker-uid "$wbad" --revision 1 promote
+operator "${two[@]}" --revision 1 promote | jq -e '.revision==2'
+router --session "$b" resolve > "$tmp/b"
+jq -e --arg r "$r1" --arg w "$w1" '.worker.releaseUID==$r and .worker.workerUID==$w' "$tmp/a" >/dev/null
+jq -e --arg r "$r2" --arg w "$w2" '.worker.releaseUID==$r and .worker.workerUID==$w' "$tmp/b" >/dev/null
+history='SELECT session,release,pod_uid,container_id FROM paradise_routing.sessions ORDER BY session'
+sql route_owner routing -c "$history" > "$tmp/routes-before"
+docker restart "$pg" >/dev/null
+wait_pg
+# Docker may allocate another host port when restarting an ephemeral binding.
+new_port=$(docker port "$pg" 5432/tcp | cut -d: -f2)
+for role in operator router; do sed -i "s/@127.0.0.1:[0-9]*\//@127.0.0.1:$new_port\//" "$tmp/$role.dsn"; done
+sql route_owner routing -c "$history" > "$tmp/routes-after"
+cmp "$tmp/routes-before" "$tmp/routes-after"
+operator "${one[@]}" --revision 2 promote | jq -e '.revision==3'
+router --session "$a" resolve | cmp - "$tmp/a"
+router --session "$b" resolve | cmp - "$tmp/b"
+router --session "$c" resolve | jq -e --arg r "$r1" '.worker.releaseUID==$r'
+deny 'active sessions' operator "${two[@]}" retire
+pod=$(jq -er .instance.podName "$tmp/b")
+"${k[@]}" delete pod "$pod" --timeout=60s
+"${k[@]}" rollout status "deploy/$(jq -er .worker.workerName "$tmp/b")" --timeout=2m
+ready second
+deny 'requires recovery' router --session "$b" resolve
+router --session "$b" --release-uid "$r2" finish >/dev/null
+operator "${two[@]}" retire >/dev/null
+operator "${two[@]}" retire >/dev/null
+test -z "$("${k[@]}" get "agent/$(jq -er .worker.workerName "$tmp/b")" --ignore-not-found -o name)"
+router --session "$a" resolve | cmp - "$tmp/a"
