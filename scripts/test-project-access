@@ -131,5 +131,7 @@ replacement=$(read_revision)
 jq -e --argjson old "$changed" '.uid!=$old.uid and .resourceVersion!=$old.resourceVersion' <<< "$replacement" >/dev/null
 kubectl -n "$alpha" delete agent/snapshot-insert --timeout=60s
 
+./integration/project/revisions "$tmp" "$alpha" "$beta"
+
 PARADISE_PROJECT_TEST_DIR="$tmp" PARADISE_PROJECT_TEST_ISSUER="$issuer" \
  go test -tags=integration -count=1 -v -timeout=90s ./integration/project
