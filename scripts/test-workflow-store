@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
 pg=''
 cleanup() {
   result=$?
-  if [[ -n $pg ]]; then docker rm -f "$pg" >/dev/null || result=1; fi
+  if [[ -n $pg ]]; then docker rm -fv "$pg" >/dev/null || result=1; fi
   rm -rf "$tmp"
   exit "$result"
 }
