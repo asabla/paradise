@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+container=''
+cleanup() {
+  result=$?
+  if [[ -n $container ]]; then docker rm -f "$container" >/dev/null || result=1; fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$tmp/env"
+container=$(docker run -d --env-file "$tmp/env" postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241)
+sql() {
+  local role=$1 db=$2
+  shift 2
+  docker exec -i "$container" psql -X -Atq -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -U "$role" -d "$db" "$@"
+}
+for ((i=0;i<60;i++)); do
+  if docker exec "$container" sh -ec 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q'; then break; fi
+  sleep 1
+done
+for project in alpha beta; do
+  sql postgres postgres -c "CREATE ROLE ${project}_writer LOGIN"
+  sql postgres postgres -c "CREATE ROLE ${project}_owner LOGIN"
+  sql postgres postgres -c "CREATE DATABASE ${project}_state OWNER ${project}_owner"
+  sql "${project}_owner" "${project}_state" -v project_name="$project" -v project_database="${project}_state" -v writer_role="${project}_writer" < config/state/v1.sql
+done
+# Reinstalling into a live database must fail without changing its schema.
+if sql alpha_owner alpha_state -v project_name=wrong -v project_database=alpha_state -v writer_role=alpha_writer < config/state/v1.sql > "$tmp/migration" 2>&1; then exit 1; fi
+grep -F 'expected the named empty project database' "$tmp/migration" >/dev/null
+test "$(sql alpha_writer alpha_state -c 'SELECT name,schema_version FROM paradise_state.project')" = 'alpha|1'
+if sql alpha_writer beta_state -c 'SELECT name FROM paradise_state.project' > "$tmp/denied" 2>&1; then exit 1; fi
+grep -F 'permission denied for database' "$tmp/denied" >/dev/null
+call() {
+  local project=$1 request=$2 expected=$3 bytes=$4
+  sql "${project}_writer" "${project}_state" -c "SELECT paradise_state.append_checkpoint('same-session','$request',$expected,'fixture',1,decode('$bytes','hex'),NULL,NULL)"
+}
+a=224e2af6-17a0-4c28-a7d4-d327e90fc001
+b=224e2af6-17a0-4c28-a7d4-d327e90fc002
+c=224e2af6-17a0-4c28-a7d4-d327e90fc003
+test "$(call alpha "$a" 0 00ff00)" = 1
+test "$(call beta "$a" 0 123456)" = 1
+call alpha "$b" 1 aa01 > "$tmp/b" 2>&1 & first=$!
+call alpha "$c" 1 bb02 > "$tmp/c" 2>&1 & second=$!
+if wait "$first"; then
+  if wait "$second"; then echo 'two conflicting writes committed' >&2; exit 1; fi
+  grep -F 'P5001' "$tmp/c" >/dev/null
+  winner=$b; bytes=aa01
+else
+  wait "$second"
+  grep -F 'P5001' "$tmp/b" >/dev/null
+  winner=$c; bytes=bb02
+fi
+test "$(call alpha "$winner" 1 "$bytes")" = 2
+test "$(call alpha "$a" 0 00ff00)" = 1
+if call alpha "$a" 0 9999 > "$tmp/reuse" 2>&1; then exit 1; fi
+grep -F P5002 "$tmp/reuse" >/dev/null
+if sql alpha_writer alpha_state -c 'DELETE FROM paradise_state.checkpoints' > "$tmp/denied" 2>&1; then exit 1; fi
+grep -F 'permission denied for table' "$tmp/denied" >/dev/null
+query="SELECT session_id,revision,request_id,format,format_version,encode(payload,'hex') FROM paradise_state.checkpoints ORDER BY revision"
+expected=$(printf 'same-session|1|%s|fixture|1|00ff00\nsame-session|2|%s|fixture|1|%s' "$a" "$winner" "$bytes")
+test "$(sql alpha_writer alpha_state -c "$query")" = "$expected"
+test "$(sql beta_writer beta_state -c "$query")" = "same-session|1|$a|fixture|1|123456"
+
+docker exec "$container" pg_dump -U alpha_owner -Fc alpha_state > "$tmp/alpha.dump"
+docker restart "$container" >/dev/null
+for ((i=0;i<60;i++)); do
+  if docker exec "$container" pg_isready -q; then break; fi
+  sleep 1
+done
+test "$(sql alpha_writer alpha_state -c "$query")" = "$expected"
+sql postgres postgres -c 'CREATE DATABASE alpha_restore OWNER alpha_owner'
+# Install database-level CONNECT grants independently in the fresh restore.
+sql alpha_owner alpha_restore -c 'REVOKE ALL ON DATABASE alpha_restore FROM PUBLIC; GRANT CONNECT ON DATABASE alpha_restore TO alpha_writer'
+docker exec -i "$container" pg_restore -U postgres --single-transaction -d alpha_restore < "$tmp/alpha.dump"
+test "$(sql alpha_writer alpha_restore -c "$query")" = "$expected"
+test "$(sql alpha_writer alpha_restore -c 'SELECT name,schema_version FROM paradise_state.project')" = 'alpha|1'
+test "$(sql alpha_writer alpha_restore -c "SELECT paradise_state.append_checkpoint('same-session','$a',0,'fixture',1,decode('00ff00','hex'),NULL,NULL)")" = 1
