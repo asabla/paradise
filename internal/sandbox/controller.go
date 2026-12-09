@@ -79,6 +79,11 @@ func (c Controller) Reconcile(ctx context.Context, key ctrl.Request) (ctrl.Resul
 }
 func (c Controller) apply(ctx context.Context, r *remote, desired string) (string, error) {
 	phase := strings.ToLower(r.Phase)
+	// OpenShell can retain a deleting record after the compute driver has
+	// removed its resources. Its immutable ID can no longer be resumed.
+	if phase == "deleting" {
+		return "Missing", nil
+	}
 	if phase == "error" {
 		return "Unavailable", nil
 	}

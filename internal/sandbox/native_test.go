@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"strings"
 	"testing"
@@ -21,5 +22,12 @@ func TestRoutableName(t *testing.T) {
 	a := name(uid)
 	if len(a) > 19 || !strings.HasPrefix(a, "p-") || a != name(uid) || a == name("99e1a3e6-d2b6-46ce-86f5-26d6187a057d") {
 		t.Fatalf("invalid routable name %q", a)
+	}
+}
+
+func TestDeletingWorkspaceCannotBeResumed(t *testing.T) {
+	phase, err := (Controller{}).apply(context.Background(), &remote{Phase: "Deleting"}, "Running")
+	if phase != "Missing" || err != nil {
+		t.Fatalf("deleting workspace returned %q, %v", phase, err)
 	}
 }
