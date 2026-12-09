@@ -11,6 +11,8 @@ on:
       - 'examples/reference-agent/**'
       - 'config/build/**'
       - 'cmd/paradise-package/**'
+      - 'quality/publish-live.spec.ts'
+      - 'internal/portal/publish.go'
       - 'internal/project/deployments.go'
       - 'integration/project/signed-deployments'
       - 'config/audit/deployments-v1.sql'
@@ -57,6 +59,11 @@ jobs:
           tar -xzf notation.tgz notation
           echo "$PWD" >> "$GITHUB_PATH"
       - uses: ./.github/actions/local-tools
+      - name: Install deployment review browser
+        working-directory: quality
+        run: |
+          npm ci --ignore-scripts --no-audit
+          npx --no-install playwright install chromium
       - name: Start an isolated admission test cluster
         run: |
           k3d cluster create paradise-admission-test --no-lb --api-port 127.0.0.1:16443 \

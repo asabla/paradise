@@ -1,0 +1,26 @@
+{{define "deployment"}}
+{{with .Items}}{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}{{end}}
+{{if eq .Tab "new"}}
+<form method="post" class="deployment-form">
+  <label>Agent name<input name="name" value="{{.Items.Name}}" required minlength="1" maxlength="40" autocomplete="off"></label>
+  <label>Framework<select name="framework">{{range $name, $group := .Items.Frameworks}}<option value="{{$name}}" {{if eq $name $.Items.Framework}}selected{{end}}>{{$name}} · {{$group}}</option>{{end}}</select></label>
+  <label>Signed image digest<input name="image" value="{{.Items.Image}}" required aria-describedby="image-hint"></label>
+  <p id="image-hint">Use the immutable registry reference from your build.</p>
+  <details><summary>Workload settings</summary>
+    <label>Replicas<input name="replicas" type="number" value="{{.Items.Replicas}}" min="1" max="5" required></label>
+    <label>CPU (millicores)<input name="cpu" type="number" value="{{.Items.CPU}}" min="100" max="4000" required></label>
+    <label>Memory (MiB)<input name="memory" type="number" value="{{.Items.Memory}}" min="128" max="8192" required></label>
+    <label>Service port<input name="port" type="number" value="{{.Items.Port}}" min="1024" max="65535" required></label>
+  </details>
+  <button name="action" value="preview">Preview deployment</button>
+</form>
+{{else if eq .Tab "review"}}
+<p>Project policy, artifact verification and Kubernetes admission passed for this preview.</p>
+<dl><dt>Project</dt><dd>{{.Project}}</dd><dt>Agent</dt><dd>{{.Items.Name}}</dd><dt>Framework</dt><dd>{{.Items.Framework}}</dd><dt>Image</dt><dd><code>{{.Items.Image}}</code></dd>
+<dt>Verified provenance</dt><dd><code>{{.Items.Proof}}</code></dd><dt>Workload</dt><dd>{{.Items.Replicas}} replica(s), {{.Items.CPU}} millicores and {{.Items.Memory}} MiB per replica, port {{.Items.Port}}</dd></dl>
+<p>Publishing creates this Agent in {{.Project}} under your project deployment permission.</p>
+<form method="post"><input type="hidden" name="ticket" value="{{.Items.Ticket}}"><button name="action" value="publish">Publish Agent</button></form>
+<p><a href="/projects/{{.Project}}/new">Start another preview</a></p>
+{{else}}<p>Kubernetes accepted the deployment request for <strong>{{.Agent}}</strong>. Check the project catalog for rollout readiness.</p>
+<p><a href="/projects/{{.Project}}/agents?q={{.Agent}}">Check rollout</a></p>{{end}}
+{{end}}

@@ -37,7 +37,12 @@ func main() {
 	auditDSN := flag.String("audit-dsn-file", "", "operator-controlled lifecycle audit database configuration")
 	cert := flag.String("tls-cert-file", "", "PEM server certificate and chain")
 	key := flag.String("tls-key-file", "", "PEM server key")
+	portalOrigin := flag.String("portal-origin", "", "public origin for browser deployment reviews")
+	reviewKey := flag.String("portal-review-key-file", "", "shared 32-byte review signing key")
 	flag.Parse()
+	if (*portalOrigin != "" || *reviewKey != "") && (!*enablePortal || *deploymentProject == "" || *portalOrigin == "" || *reviewKey == "") {
+		log.Fatal("portal publishing requires --portal, deployment configuration, a public origin and review key")
+	}
 	if (*cert == "") != (*key == "") {
 		log.Fatal("configure both API TLS files")
 	}
@@ -76,7 +81,14 @@ func main() {
 		}
 		mux.Handle("/v1/projects/", verifier.Authenticated(handler))
 		if *enablePortal {
-			mux.Handle("/", portal.WithProjects(reads, verifier))
+			var publish *portal.Publish
+			if *portalOrigin != "" {
+				publish, err = portal.OpenPublish(*deploymentProject, *portalOrigin, *reviewKey, handler)
+				if err != nil {
+					log.Fatal(err)
+				}
+			}
+			mux.Handle("/", portal.WithProjects(reads, verifier, publish))
 		}
 	}
 	server := http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}

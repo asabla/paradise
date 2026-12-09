@@ -59,6 +59,7 @@ Validate or apply a signed source Agent manifest.
 | `If-None-Match` | header | Set * to request a new Agent. |
 | `X-Agent-UID` | header | Current immutable Agent UID for an update. |
 | `If-Match` | header | Quoted current Kubernetes resource version for an update. |
+| `X-Paradise-Expected-Provenance` | header | Require the provenance digest observed during deployment preview. Changed evidence returns 409. |
 
 Send a `AgentDefinition` JSON body. Supply the complete manifest for the named source Agent. Use a create-only condition or current update preconditions.
 

@@ -14,12 +14,12 @@ import (
 )
 
 type projectPage struct {
-	Projects                                                                  bool
+	Projects, CanPublish                                                      bool
 	Section, Title, Project, Agent, Tab, Search, Next, Message, Cursor, Limit string
 	Items                                                                     any
 }
 
-var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html"))
+var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html", "static/deployment.html"))
 
 func renderProject(w http.ResponseWriter, status int, data projectPage) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -37,7 +37,7 @@ func renderProject(w http.ResponseWriter, status int, data projectPage) {
 }
 
 // WithProjects uses the same authorizer and Kubernetes reader as the JSON API.
-func WithProjects(agents project.Agents, verifier *identity.Verifier) http.Handler {
+func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *Publish) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", reference(true))
 	mux.HandleFunc("GET /projects", func(w http.ResponseWriter, r *http.Request) {
@@ -55,9 +55,16 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier) http.Handl
 		renderProject(w, 200, page)
 	})
 	pages := http.NewServeMux()
+	if publish != nil {
+		publish.register(pages, agents)
+	}
 	pages.HandleFunc("GET /projects/{project}/agents", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("project")
 		data := projectPage{Title: "Project agents", Project: name, Tab: "agents", Search: r.URL.Query().Get("q"), Cursor: r.URL.Query().Get("cursor"), Limit: r.URL.Query().Get("limit")}
+		if publish != nil && publish.project == name {
+			_, err := agents.Policy.Authorize(r.Context(), name, project.Submit)
+			data.CanPublish = err == nil
+		}
 		result, err := agents.Catalog(r.Context(), name, listQuery(r))
 		if err != nil {
 			projectError(w, data, err)
