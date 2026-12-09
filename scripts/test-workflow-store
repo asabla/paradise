@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+pg=''
+cleanup() {
+  result=$?
+  if [[ -n $pg ]]; then docker rm -f "$pg" >/dev/null || result=1; fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+npm --prefix state/workflow ci --ignore-scripts --no-audit
+secret=$(openssl rand -hex 32)
+printf 'POSTGRES_PASSWORD=%s\n' "$secret" > "$tmp/env"
+pg=$(docker run -d --env-file "$tmp/env" -p 127.0.0.1::5432 postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241)
+for ((i=0;i<60;i++)); do
+  if docker exec "$pg" sh -ec 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q'; then break; fi
+  sleep 1
+done
+port=$(docker port "$pg" 5432/tcp | cut -d: -f2)
+sql(){ docker exec -i "$pg" psql -X -AtqU postgres -v ON_ERROR_STOP=1 "$@"; }
+touch "$tmp/run-id"
+for project in alpha beta; do
+  owner=${project}_owner
+  writer=${project}_writer
+  db=${project}_state
+  pass=$(openssl rand -hex 32)
+  migration_pass=$(openssl rand -hex 32)
+  printf "CREATE ROLE %s LOGIN PASSWORD '%s'; CREATE ROLE %s LOGIN PASSWORD '%s';\n" "$writer" "$pass" "$owner" "$migration_pass" | sql
+  sql -c "CREATE DATABASE $db OWNER $owner"
+  { echo "SET ROLE $owner;"; cat config/state/v1.sql; } | sql -d "$db" -v project_name="$project" -v project_database="$db" -v writer_role="$writer"
+  WORKFLOW_POSTGRES_URL="postgres://$owner:$migration_pass@127.0.0.1:$port/$db" state/workflow/node_modules/.bin/bootstrap
+  { echo "SET ROLE $owner;"; cat state/workflow/grants.sql; } | sql -d "$db" -v project_name="$project" -v writer_role="$writer"
+  printf 'postgres://%s:%s@127.0.0.1:%s/%s' "$writer" "$pass" "$port" "$db" > "$tmp/$project"
+  node state/workflow/check-recovery.mjs "$tmp/$project" "$project" publish "$tmp/run-id"
+done
+docker exec "$pg" pg_dump -U postgres -Fc alpha_state > "$tmp/archive"
+sql -c 'CREATE DATABASE alpha_restore OWNER alpha_owner'
+sql -c 'REVOKE ALL ON DATABASE alpha_restore FROM PUBLIC; GRANT CONNECT ON DATABASE alpha_restore TO alpha_writer'
+docker exec -i "$pg" pg_restore -U postgres --single-transaction -d alpha_restore < "$tmp/archive"
+sed 's@/alpha_state$@/alpha_restore@' "$tmp/alpha" > "$tmp/restore"
+node state/workflow/check-recovery.mjs "$tmp/restore" alpha resume "$tmp/run-id"
+node state/workflow/check-recovery.mjs "$tmp/alpha" alpha verify "$tmp/run-id"
+node state/workflow/check-recovery.mjs "$tmp/beta" beta verify "$tmp/run-id"

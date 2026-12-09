@@ -69,3 +69,5 @@ The additive artifact binding leaves existing SQL checkpoint history readable.
 Run `./scripts/test-artifact-store` for the PostgreSQL 19 and SeaweedFS 4.57
 S3 integration. It exercises two projects, a failed publication, corrupted
 bytes and recovery from independent object and database archives.
+
+[Configure and restore the native Workflow PostgreSQL store](workflow-storage.md).
