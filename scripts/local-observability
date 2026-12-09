@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "${BASH_SOURCE[0]%/*}/.."
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+[[ $(helm version --template '{{.Version}}') == v4.3.3 ]] || { echo 'Install Helm v4.3.3' >&2; exit 1; }
+./scripts/local status
+[[ -s $KUBECONFIG && -s .paradise-local/id ]] || { echo 'Run ./scripts/local up first' >&2; exit 1; }
+# Serialize installs and teardown within the checkout.
+exec 9>.paradise-local/lock
+flock -n 9 || { echo 'Another local operation is running' >&2; exit 1; }
+ns=paradise-telemetry
+kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f -
+# Preserve the project on a retry. The collector gets only this fixture's ingest key.
+k=(kubectl -n "$ns")
+if [[ -z $("${k[@]}" get secret langfuse-local-project --ignore-not-found -o name) ]]; then
+  project_key="pk-lf-$(cat /proc/sys/kernel/random/uuid)"
+  secret_key="sk-lf-$(cat /proc/sys/kernel/random/uuid)"
+  "${k[@]}" create secret generic langfuse-local-project --from-env-file=/dev/stdin <<CREDS
+LANGFUSE_INIT_ORG_ID=paradise-local
+LANGFUSE_INIT_ORG_NAME=Paradise Local
+LANGFUSE_INIT_PROJECT_ID=paradise-synthetic
+LANGFUSE_INIT_PROJECT_NAME=Paradise Synthetic
+LANGFUSE_INIT_PROJECT_PUBLIC_KEY=$project_key
+LANGFUSE_INIT_PROJECT_SECRET_KEY=$secret_key
+LANGFUSE_INIT_USER_EMAIL=developer@paradise.invalid
+LANGFUSE_INIT_USER_NAME=Developer
+LANGFUSE_INIT_USER_PASSWORD=$(openssl rand -hex 32)
+CREDS
+fi
+# Derive both halves from the persisted Secret even after an interrupted install.
+"${k[@]}" get secret langfuse-local-project -o json |
+  jq -jr '"Basic " + ([.data.LANGFUSE_INIT_PROJECT_PUBLIC_KEY,.data.LANGFUSE_INIT_PROJECT_SECRET_KEY]|map(@base64d)|join(":")|@base64)' |
+  "${k[@]}" create secret generic langfuse-probe-auth --from-file=authorization=/dev/stdin --dry-run=client -o yaml |
+  "${k[@]}" apply --server-side -f -
+
+install=(helm upgrade --install --wait --timeout 15m)
+"${install[@]}" cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 \
+  -n cert-manager --create-namespace --set crds.enabled=true
+kubectl wait --for=condition=Established --timeout=2m crd/certificates.cert-manager.io crd/issuers.cert-manager.io
+"${install[@]}" clickhouse-operator oci://ghcr.io/clickhouse/clickhouse-operator-helm --version 0.0.8 \
+  -n clickhouse-operator --create-namespace
+kubectl wait --for=condition=Established --timeout=2m crd/clickhouseclusters.clickhouse.com crd/keeperclusters.clickhouse.com
+
+install_release() {
+  local name=$1 chart=$2 version=$3
+  shift 3
+  "${install[@]}" "$name" "$chart" --version "$version" -n "$ns" -f "dev/observability/$name.yaml" "$@"
+}
+install_release langfuse oci://ghcr.io/langfuse/langfuse-k8s/charts/langfuse 2.4.0
+grafana_charts=https://grafana-community.github.io/helm-charts
+install_release loki loki 21.6.6 --repo "$grafana_charts"
+install_release tempo tempo 3.2.1 --repo "$grafana_charts"
+install_release prometheus prometheus 31.0.2 --repo https://prometheus-community.github.io/helm-charts
+install_release grafana grafana 14.8.0 --repo "$grafana_charts"
+install_release collector opentelemetry-collector 0.184.3 --repo https://open-telemetry.github.io/opentelemetry-helm-charts
