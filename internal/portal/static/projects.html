@@ -5,6 +5,7 @@
 <p><a href="/projects">{{.Project}}</a> / <a href="/projects/{{.Project}}/agents">Agents</a>{{if .Agent}} / {{.Agent}}{{end}}</p>
 {{end}}
 {{if .Message}}<p role="alert">{{.Message}}</p>{{else if or (eq .Tab "new") (eq .Tab "review") (eq .Tab "submitted")}}{{template "deployment" .}}{{else if eq .Tab "agents"}}
+{{if .CanExplore}}<p><a href="/projects/{{.Project}}/runs">Open run explorer</a></p>{{end}}
 {{if .CanPublish}}<p><a href="/projects/{{.Project}}/new">Deploy an Agent</a></p>{{end}}
 <form method="get" class="filters">{{if .Cursor}}<input type="hidden" name="cursor" value="{{.Cursor}}">{{end}}{{if .Limit}}<input type="hidden" name="limit" value="{{.Limit}}">{{end}}<label>Filter this page by name<input type="search" name="q" value="{{.Search}}"></label><button>Filter</button></form>
 {{if .Items}}<table><caption class="sr-only">Agents in {{.Project}}</caption><thead><tr><th scope="col">Agent</th><th scope="col">Framework</th><th scope="col">Rollout</th></tr></thead><tbody>

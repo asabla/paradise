@@ -39,3 +39,10 @@ func (s *Store) Judgment(ctx context.Context, run uuid.UUID, actor identity.Prin
 	err := s.conn.QueryRow(ctx, "SELECT paradise_feedback.judge($1,$2,$3,$4,$5,$6,$7,$8)", run, actor.Issuer, actor.Subject, revision, model, weights, ticket, answer).Scan(&raw)
 	return raw, err
 }
+
+// RunPage reads the retained trace and its consented evaluation in the same audited transaction.
+func (s *Store) RunPage(ctx context.Context, run uuid.UUID, actor identity.Principal, authorized bool, request uuid.UUID, after string) (json.RawMessage, error) {
+	var body json.RawMessage
+	err := s.conn.QueryRow(ctx, "SELECT paradise_feedback.run_page($1,$2,$3,$4,$5,$6)", run, actor.Issuer, actor.Subject, authorized, request, after).Scan(&body)
+	return body, err
+}

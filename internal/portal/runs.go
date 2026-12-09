@@ -1,0 +1,147 @@
+package portal
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"html/template"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"time"
+
+	"github.com/asabla/paradise/internal/identity"
+	"github.com/asabla/paradise/internal/project"
+	"github.com/asabla/paradise/internal/routing"
+	"github.com/google/uuid"
+)
+
+type RunExplorer struct {
+	Project, Database string
+	Policy            *project.Policy
+}
+type observedSpan struct {
+	SpanID, Source, StartTimeUnixNano, EndTimeUnixNano, Category string
+	Duration                                                     string
+}
+type runView struct {
+	Title, Section, Project, RunID, SessionID, AgentUID, ReleaseUID, TraceID, RootSpanID, Result, Message, Next, Source string
+	Projects                                                                                                            bool
+	Observations                                                                                                        []observedSpan
+	Evaluation                                                                                                          *struct {
+		Verdict, Reason, Baseline, Judge string
+		Revision, ThresholdMs             int64
+		Passed                           bool
+	}
+}
+
+var spanCursor = regexp.MustCompile(`^[0-9a-f]{16}$`)
+var runTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/run.html"))
+
+func renderRun(w http.ResponseWriter, status int, v runView) {
+	var body bytes.Buffer
+	v.Projects = true
+	v.Section = "runs"
+	if err := runTemplate.Execute(&body, v); err != nil {
+		http.Error(w, "Unable to render run", 500)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "same-origin")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
+	w.WriteHeader(status)
+	_, _ = body.WriteTo(w)
+}
+
+func (e RunExplorer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	v := runView{Title: "Run explorer", Project: e.Project, Source: r.URL.Query().Get("source")}
+	fail := func(status int, message string) { v.Message = message; renderRun(w, status, v) }
+	if r.PathValue("project") != e.Project {
+		fail(403, "Access to this project is required.")
+		return
+	}
+	raw := r.PathValue("run")
+	if raw == "" {
+		raw = r.URL.Query().Get("run")
+		if raw == "" {
+			renderRun(w, 200, v)
+			return
+		}
+	}
+	id, err := uuid.Parse(raw)
+	after := r.URL.Query().Get("after")
+	if err != nil || id == uuid.Nil || id.String() != raw || (after != "" && !spanCursor.MatchString(after)) {
+		fail(400, "Enter a valid run ID or reopen the first page.")
+		return
+	}
+	switch v.Source {
+	case "", "runtime", "inference", "sandbox":
+	default:
+		fail(400, "Select a listed observation source.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	actor, ok := identity.Caller(ctx)
+	if !ok {
+		fail(401, "Sign in to open this run.")
+		return
+	}
+	_, auth := e.Policy.Authorize(ctx, e.Project, project.Run)
+	if auth != nil && !errors.Is(auth, project.ErrDenied) {
+		fail(503, "Project access could not be checked.")
+		return
+	}
+	db, err := routing.Open(ctx, e.Database, e.Project)
+	if err != nil {
+		fail(503, "The run store is unavailable.")
+		return
+	}
+	defer db.Close(ctx)
+	request := uuid.New()
+	w.Header().Set("X-Request-ID", request.String())
+	body, err := db.RunPage(ctx, id, actor, auth == nil, request, after)
+	if err != nil || json.Unmarshal(body, &v) != nil {
+		fail(503, "The run store is unavailable.")
+		return
+	}
+	switch v.Result {
+	case "read":
+	case "denied":
+		fail(403, "Access to this project is required.")
+		return
+	case "missing":
+		fail(404, "This run is unavailable to this account.")
+		return
+	default:
+		fail(503, "The run store is unavailable.")
+		return
+	}
+	if len(v.Observations) == 100 {
+		q := url.Values{}
+		q.Set("after", v.Observations[len(v.Observations)-1].SpanID)
+		if v.Source != "" {
+			q.Set("source", v.Source)
+		}
+		v.Next = "/projects/" + e.Project + "/runs/" + id.String() + "?" + q.Encode()
+	}
+	rows := v.Observations[:0]
+	for _, s := range v.Observations {
+		if v.Source != "" && s.Source != v.Source {
+			continue
+		}
+		start, a := strconv.ParseInt(s.StartTimeUnixNano, 10, 64)
+		end, b := strconv.ParseInt(s.EndTimeUnixNano, 10, 64)
+		if a != nil || b != nil || start <= 0 || end < start {
+			fail(503, "Observation timing is unavailable.")
+			return
+		}
+		s.Duration = time.Duration(end - start).String()
+		rows = append(rows, s)
+	}
+	v.Observations = rows
+	renderRun(w, 200, v)
+}

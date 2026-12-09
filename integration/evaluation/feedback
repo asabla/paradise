@@ -49,6 +49,7 @@ if [[ ${#judge_args[@]} -gt 0 ]]; then
   test "$(judge alice "$consent")" = 200
   cmp "$tmp/judge-first" "$tmp/judge-result"
 fi
+if [[ ${PARADISE_EXPLORER_BROWSER:-} == 1 ]]; then source integration/evaluation/run-page; fi
 expect_routing_error 'permission denied for database' sql alpha_feedback beta_state -c 'SELECT 1'
 expect_routing_error 'permission denied for table' sql alpha_feedback alpha_state -c 'TABLE paradise_feedback.annotations'
 sql alpha_owner alpha_state <<'SQL'
@@ -70,4 +71,10 @@ test "$(sql alpha_owner alpha_state -c "SELECT count(*) FROM paradise_feedback.a
 if [[ ${#judge_args[@]} -gt 0 ]]; then
   test "$(judge alice "$consent")" = 404
   test "$(sql alpha_owner alpha_state -c 'SELECT count(*) FROM paradise_feedback.judgments')" = 0
+fi
+
+if [[ ${PARADISE_EXPLORER_BROWSER:-} == 1 ]]; then
+ curl -fsS --config "$tmp/alice.curl" "http://127.0.0.1:19359/projects/alpha/runs/$run" > "$tmp/withdrawn-page"
+ grep -F 'No retained evaluation with owner consent.' "$tmp/withdrawn-page" >/dev/null
+ if grep -F 'latency-trial' "$tmp/withdrawn-page"; then exit 1; fi
 fi
