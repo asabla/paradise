@@ -37,3 +37,4 @@ curl -fsS --max-time 90 "$endpoint/v1/chat/completions" -H 'Content-Type: applic
 jq -e '.model=="smollm2-local" and (.choices[0].message.content|type=="string" and length>0) and .usage.completion_tokens>0' "$tmp/result"
 test "$(curl -sS -o /dev/null -w '%{http_code}' "$endpoint/v1/chat/completions" -H 'Content-Type: application/json' \
    -d '{"model":"unregistered","messages":[{"role":"user","content":"hello"}]}')" = 404
+integration/inference/gateway "$ns" "$endpoint" "$tmp"

@@ -4,6 +4,9 @@ on:
     paths:
       - '.github/workflows/local-inference.yml'
       - 'dev/inference/**'
+      - 'internal/inference/**'
+      - 'cmd/paradise-model-gateway/**'
+      - 'config/inference/**'
       - 'integration/inference/**'
       - 'scripts/fetch-local-model'
       - 'scripts/test-local-inference'
