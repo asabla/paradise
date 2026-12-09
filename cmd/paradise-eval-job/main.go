@@ -38,9 +38,14 @@ func run() error {
 	flag.DurationVar(&cfg.CaseTimeout, "case-timeout", 30*time.Second, "maximum time to invoke one case")
 	name := flag.String("job", "", "observed Job name")
 	uid := flag.String("uid", "", "observed Job UID")
+	var gate gateOptions
+	flag.StringVar(&gate.policy, "gate-policy", "", "operator-owned release gate policy")
+	flag.StringVar(&gate.baselinePath, "baseline-bundle", "", "baseline evaluation bundle")
+	flag.StringVar(&gate.baselineJob, "baseline-job", "", "observed baseline Job name")
+	flag.StringVar(&gate.baselineUID, "baseline-uid", "", "observed baseline Job UID")
 	flag.Parse()
 	if flag.NArg() != 1 || *contextName == "" || cfg.Namespace == "" {
-		return errors.New("supply context, namespace and submit, results or cancel")
+		return errors.New("supply context, namespace and submit, results, gate or cancel")
 	}
 	conn, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{CurrentContext: *contextName}).ClientConfig()
 	if err != nil {
@@ -71,6 +76,13 @@ func run() error {
 	data, err := io.ReadAll(io.LimitReader(f, (16<<20)+1))
 	if err != nil {
 		return err
+	}
+	if op == "gate" {
+		r, err := checkGate(ctx, c, gate, key, *uid, data, admission.Trust{PolicyFile: *policy, TrustDirectory: *roots})
+		if err != nil {
+			return err
+		}
+		return outputGate(r)
 	}
 	if op == "results" {
 		r, err := evaljob.Results(ctx, c, key, *uid, cfg.Observer, data)
