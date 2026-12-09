@@ -37,6 +37,28 @@ objectives are deployment decisions.
 Run `./scripts/test-checkpoint-store` for two real project databases, conflicting
 writes, retries, server restart and an independent restore of a known session.
 
+## What each adapter can recover
+
+Use this table when deciding whether a replacement worker can take over a
+session. The platform store restores the checkpoint format, version, bytes
+and referenced artifacts for a project. The adapter interprets those bytes.
+The runtime discovery field `restartRecovery` defaults to false.
+
+| Adapter | Evidence after storage recovery | Evidence still needed for execution recovery |
+| --- | --- | --- |
+| LangGraph | The Python PostgreSQL saver restores the parent checkpoint, channel versions and pending writes for the same thread and checkpoint namespace. [Saver fixture](https://github.com/asabla/paradise/pull/100) | Replace the graph worker while interrupted and complete the original invocation. [#37](https://github.com/asabla/paradise/issues/37) |
+| Eve | The PostgreSQL Workflow World restores the run, ordered events and outstanding wait. The restored store accepts the wait decision at the next event position. [World fixture](https://github.com/asabla/paradise/pull/101) | Resume the Eve worker and verify its original session across a deployment upgrade. [#30](https://github.com/asabla/paradise/issues/30) |
+| Deep Agents | Its adapter has no independent restore evidence yet. | Recover the agent's graph state and any required workspace data together. [#37](https://github.com/asabla/paradise/issues/37) |
+| Pydantic AI, Vercel AI SDK | No adapter-specific restore evidence yet. | Qualify each adapter's session and execution guarantees. [#35](https://github.com/asabla/paradise/issues/35) |
+| Claude Agent SDK, OpenAI Agents SDK | No adapter-specific restore evidence yet. | Qualify each SDK's supported session lifecycle. [Claude](https://github.com/asabla/paradise/issues/36) · [OpenAI](https://github.com/asabla/paradise/issues/40) |
+| Google ADK, Microsoft Agent Framework | No adapter-specific restore evidence yet. | Exercise each adapter with its supported state backend. [#41](https://github.com/asabla/paradise/issues/41) |
+| CrewAI, LlamaIndex, custom OCI | Persistence depends on the packaged application. | Run conformance against the specific workload image and adapter version. [#39](https://github.com/asabla/paradise/issues/39) |
+
+A recovery claim needs a test that replaces the worker, reopens the original
+project and session using the supported storage and adapter versions, and
+verifies the next observable result. Publish the claim for the tested profile
+in [runtime discovery](runtime-protocol.md).
+
 ## Artifact publication and restore
 
 Bind a dedicated S3 bucket to the project database as the migration owner.
