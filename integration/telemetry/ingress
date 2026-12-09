@@ -138,13 +138,13 @@ else
 fi
 curl -fsS --config "$tmp/alice.curl" "$runtime_url/$run" | jq -e '.state=="completed" and .result.value=="fixture-content-omit"' >/dev/null
 test "$(read_trace alice alpha)" = 200
-observations=2
+expected_observations=2
 if [[ -n ${PARADISE_INFERENCE_BINARY:-} ]]; then
- observations=$((observations+1))
+ expected_observations=$((expected_observations+1))
  grep -iq "^X-Paradise-Trace-ID: $trace$" "$tmp/model-record"
  test "$(sql alpha_owner alpha_state -c "SELECT EXISTS (SELECT FROM paradise_trace.observations r JOIN paradise_trace.observations m USING(run_id) WHERE r.run_id='$run' AND r.source='runtime' AND m.source='inference' AND r.start_ns<=m.start_ns AND m.end_ns<=r.end_ns)")" = t
 fi
-jq -e --arg t "$trace" --argjson count "$observations" --argjson labels "$expected_categories" '.traceId==$t and (.observations|length)==$count and ([.observations[].category]|map(select(.=="neutral"))|length)==$labels' "$tmp/read-result" >/dev/null
+jq -e --arg t "$trace" --argjson count "$expected_observations" --argjson labels "$expected_categories" '.traceId==$t and (.observations|length)==$count and ([.observations[].category]|map(select(.=="neutral"))|length)==$labels' "$tmp/read-result" >/dev/null
 if grep -q 'fixture-content-omit' "$tmp/read-result"; then exit 1; fi
 if [[ -n ${PARADISE_DOCUMENT_NAMESPACE:-} ]]; then
  child=$(jq -er .trace.spanId "$tmp/document-result")

@@ -7,7 +7,7 @@ wait "$trace_pid" || true
 trace_pid=$!
 test "$(post runtime alice "$root")" = 200
 test "$(read_trace alice alpha)" = 200
-jq -e '(.observations|length)==2' "$tmp/read-result" >/dev/null
+jq -e --argjson count "${expected_observations:-2}" '(.observations|length)==$count'  "$tmp/read-result" >/dev/null
 
 sql alpha_owner alpha_state -c "ALTER TABLE paradise_trace.inspections ADD CONSTRAINT fixture_audit_unavailable CHECK (result<>'read') NOT VALID"
 test "$(read_trace alice alpha)" = 503
