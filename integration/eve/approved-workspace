@@ -1,0 +1,26 @@
+# One native Eve turn with its real PostgreSQL World and a live OpenShell workspace.
+(
+  set -euo pipefail
+  jobs_to_stop=()
+  trap 'for job in "${jobs_to_stop[@]}"; do kill "$job" 2>/dev/null || true; done' EXIT
+  app="$PWD/examples/framework-workers/eve"
+  pw=$(openssl rand -hex 32)
+  printf "CREATE ROLE native_eve LOGIN PASSWORD '%s';\nCREATE DATABASE native_eve OWNER native_eve;\n" "$pw" | sql postgres postgres
+  printf 'postgres://native_eve:%s@127.0.0.1:%s/native_eve?sslmode=disable' "$pw" "$(port_of "$container" 5432)" > "$tmp/eve-world"
+  unset pw
+  export NODE_EXTRA_CA_CERTS="$tmp/ca.crt" PARADISE_ISSUER="$issuer" PARADISE_AUDIENCE=paradise-traces
+  export PARADISE_MODEL=document PARADISE_MODEL_TOKEN_FILE="$PARADISE_EVE_WORKSPACE_TOKEN_FILE" PARADISE_MODEL_CONTEXT_TOKENS=2048
+  export PARADISE_MODEL_GATEWAY=http://127.0.0.1:19361/v1/projects/alpha/model/v1
+  export PARADISE_EVE_PORT=19362 PARADISE_EVE_DATABASE_FILE="$tmp/eve-world" WORKFLOW_POSTGRES_DEPLOYMENT_ID=document-v1
+  cp "$PARADISE_EVE_BINDING_FILE" "$tmp/eve-native-binding"
+  export PARADISE_EVE_BINDING_FILE="$tmp/eve-native-binding"
+  node integration/eve/document-model.mjs & jobs_to_stop+=("$!")
+  (cd "$app" && OTEL_SDK_DISABLED=true EVE_TRACES_CONTENT=off ./node_modules/.bin/eve build > "$tmp/document-build" && node start.mjs bootstrap >/dev/null)
+  (cd "$app" && exec node start.mjs) > "$tmp/document-native-log" 2>&1 & jobs_to_stop+=("$!")
+  curl -fsS --retry 15 --retry-connrefused http://127.0.0.1:19362/eve/v1/health >/dev/null
+  local_count(){ sql alpha_owner alpha_state -c "SELECT count(*) FROM paradise_trace.observations WHERE run_id='$run' AND source='sandbox'"; }
+  before=$(local_count)
+  node integration/eve/approve-document.mjs
+  test "$(local_count)" = "$((before+1))"
+  node integration/eve/verify-measurements.mjs "$tmp/document-native-log"
+)

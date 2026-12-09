@@ -25,4 +25,5 @@ curl -fsS --data-urlencode client_id=paradise-local-cli --data-urlencode grant_t
  --data-urlencode username=alice --data-urlencode password@"$tmp/test-password" "$issuer/protocol/openid-connect/token" |
  jq -erj .access_token > "$PARADISE_EVE_WORKSPACE_TOKEN_FILE"
 export PARADISE_EVE_PROJECT_ORIGIN=http://127.0.0.1:19356 PARADISE_EVE_TOOLS_ORIGIN=https://127.0.0.1:19355
+source integration/eve/approved-workspace
 NODE_EXTRA_CA_CERTS="$tmp/ca.crt" PARADISE_EVE_EXPECT_DIGEST="$digest" node integration/sandbox/eve-provider.mjs
