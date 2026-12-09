@@ -1,0 +1,11 @@
+# Shared by the checkout-cluster infrastructure tests.
+registry="paradise-$(cut -c1-8 .paradise-local/id)-registry"
+port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).HostPort}}' "$registry")
+mirror(){
+  local src=$1 name=$2 repo="127.0.0.1:$port/$2" digest
+  docker pull "$src" >&2
+  docker tag "$src" "$repo:fixture"
+  docker push "$repo:fixture" >&2
+  digest=$(docker inspect "$repo:fixture" | jq -er --arg prefix "$repo@" '.[0].RepoDigests[]|select(startswith($prefix))|split("@")[1]')
+  printf '%s:5000/%s@%s' "$registry" "$name" "$digest"
+}
