@@ -30,19 +30,24 @@ curl --silent --show-error --fail --retry 10 --retry-connrefused --retry-delay 1
 repo="$registry/paradise/reference"
 builder=https://builder.example.invalid/fixture
 # Publish a runnable OCI image from the same probe used in cluster conformance.
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$tmp/layer/agent" ./examples/reference-agent
+if [[ ${PARADISE_ADMISSION_CLUSTER:-} == true ]]; then
+  ./scripts/build-go-worker "$(kubectl config current-context)" examples/reference-agent "$tmp/layer/agent"
+else
+  CGO_ENABLED=0 go build -trimpath -o "$tmp/layer/agent" ./examples/reference-agent
+fi
 go build -trimpath -o "$tmp/admission" ./cmd/paradise-admission
+go build -trimpath -o "$tmp/package" ./cmd/paradise-package
+go build -trimpath -o "$tmp/discover" ./quality/runtime-discovery
 cd "$tmp"
-tar --sort=name --mtime=@0 --owner=0 --group=0 -cf layer.tar -C layer agent
-diff_id="sha256:$(sha256sum layer.tar | cut -d' ' -f1)"
-gzip -n layer.tar
-jq -n --arg diff "$diff_id" '{architecture:"amd64",os:"linux",config:{Entrypoint:["/agent"],User:"65532"},rootfs:{type:"layers",diff_ids:[$diff]}}' > config.json
+package_image() { "$tmp/package" --binary layer/agent --capabilities "$source_dir/examples/reference-agent/capabilities.json" --output "$1"; }
+expected=$(package_image layout)
+test "$(package_image second-layout)" = "$expected"
 push_image() {
-  oras push --no-tty --image-spec v1.0 --config config.json:application/vnd.oci.image.config.v1+json \
-    "$1" layer.tar.gz:application/vnd.oci.image.layer.v1.tar+gzip >/dev/null
+  oras cp --from-oci-layout layout:worker "$1" >/dev/null
   oras resolve "$1"
 }
 digest=$(push_image "$repo:fixture")
+test "$digest" = "$expected"
 image="$repo@$digest"
 signer="$tmp/builder"
 verifier="$tmp/verifier"
@@ -73,10 +78,19 @@ verify_signature "$image"
 # The verifier receives public trust material, separate from the signing home.
 test ! -d "$verifier/notation/localkeys"
 
+jq -n --arg code "$(sha256sum "$source_dir/examples/reference-agent/main.go" | cut -d' ' -f1)" \
+  --arg profiles "$(sha256sum "$source_dir/examples/reference-agent/capabilities.json" | cut -d' ' -f1)" \
+  '[{uri:"main.go",digest:{sha256:$code}},{uri:"capabilities.json",digest:{sha256:$profiles}}]' > dependencies.json
+if [[ ${PARADISE_ADMISSION_CLUSTER:-} == true ]]; then
+  recipe=$(sha256sum "$source_dir/config/build/worker.yaml" | cut -d' ' -f1)
+  jq --arg recipe "$recipe" '.+[{uri:"config/build/worker.yaml",digest:{sha256:$recipe}}]' dependencies.json > build-dependencies.json
+else
+  cp dependencies.json build-dependencies.json
+fi
 media=application/vnd.in-toto+json
 publish_statement() {
-  jq -n --arg image "$repo" --arg digest "$1" --arg builder "$2" \
-    '{"_type":"https://in-toto.io/Statement/v1",subject:[{name:$image,digest:{sha256:$digest}}],predicateType:"https://slsa.dev/provenance/v1",predicate:{buildDefinition:{buildType:"https://builder.example.invalid/probe",externalParameters:{},internalParameters:{},resolvedDependencies:[]},runDetails:{builder:{id:$builder},metadata:{invocationId:"fixture"}}}}' > provenance.json
+  jq -n --slurpfile deps build-dependencies.json --arg image "$repo" --arg digest "$1" --arg builder "$2" \
+    '{"_type":"https://in-toto.io/Statement/v1",subject:[{name:$image,digest:{sha256:$digest}}],predicateType:"https://slsa.dev/provenance/v1",predicate:{buildDefinition:{buildType:"https://builder.example.invalid/probe",externalParameters:{},internalParameters:{},resolvedDependencies:$deps[0]},runDetails:{builder:{id:$builder},metadata:{invocationId:"fixture"}}}}' > provenance.json
   oras attach --no-tty --artifact-type "$media" --export-manifest envelope.json \
     "$image" "provenance.json:$media" >/dev/null
   printf '%s@sha256:%s\n' "$repo" "$(sha256sum envelope.json | cut -d' ' -f1)"
@@ -105,6 +119,9 @@ evidence | jq -e --arg image "$image" --arg digest "${valid##*@}" --arg builder 
   '.image==$image and .provenanceDigest==$digest and .builder==$builder' >/dev/null
 evidence --provenance-digest "${valid##*@}" >/dev/null
 check_admission "$image" true ""
+if [[ ${PARADISE_ADMISSION_CLUSTER:-} == true ]]; then
+  "$source_dir/integration/admission/packaged-worker" "$image" "$source_dir" "$tmp"
+fi
 wrong_subject=$(publish_statement "$(printf fixture | sha256sum | cut -d' ' -f1)" "$builder")
 sign "$wrong_subject"
 reject verify_statement "$wrong_subject"

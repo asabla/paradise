@@ -1,0 +1,57 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: build-isolation}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: build}
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 240
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+  initContainers:
+    - name: compile
+      image: docker.io/library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d
+      workingDir: /src
+      command:
+        - sh
+        - -ec
+        - |
+          mkdir /tmp/src
+          for file in /src/*.go /src/*.json; do
+            if test -f "$file"; then cp -L "$file" /tmp/src/; fi
+          done
+          cd /tmp/src
+          exec go build -trimpath -buildvcs=false -o /out/agent .
+      env:
+        - {name: CGO_ENABLED, value: '0'}
+        - {name: GO111MODULE, value: 'off'}
+        - {name: GOPROXY, value: 'off'}
+        - {name: GOSUMDB, value: 'off'}
+        - {name: GOTOOLCHAIN, value: local}
+        - {name: HOME, value: /tmp}
+        - {name: GOCACHE, value: /tmp/cache}
+      resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: '2', memory: 1Gi}}
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumeMounts:
+        - {name: source, mountPath: /src, readOnly: true}
+        - {name: output, mountPath: /out}
+        - {name: temp, mountPath: /tmp}
+  containers:
+    - name: collect
+      image: busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478
+      command: [sleep, '240']
+      resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 100m, memory: 64Mi}}
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumeMounts:
+        - {name: output, mountPath: /out, readOnly: true}
+  volumes:
+    - {name: source, configMap: {name: build-source}}
+    - {name: output, emptyDir: {sizeLimit: 256Mi}}
+    - {name: temp, emptyDir: {sizeLimit: 1Gi}}

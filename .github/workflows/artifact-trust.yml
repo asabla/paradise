@@ -4,6 +4,9 @@ on:
     paths:
       - '.github/workflows/artifact-trust.yml'
       - 'examples/reference-agent/**'
+      - 'config/build/**'
+      - 'cmd/paradise-package/**'
+      - 'scripts/build-go-worker'
       - 'go.mod'
       - 'go.sum'
       - 'cmd/paradise-admission/**'
@@ -17,7 +20,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
