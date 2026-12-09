@@ -1,0 +1,34 @@
+name: Artifact trust fixture
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/artifact-trust.yml'
+      - 'examples/reference-agent/**'
+      - 'scripts/test-artifact-trust'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: .go-version
+      - name: Install fixture tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir artifact-tools
+          cd artifact-tools
+          curl -fsSL --retry 3 https://github.com/oras-project/oras/releases/download/v1.4.0/oras_1.4.0_linux_amd64.tar.gz -o oras.tgz
+          curl -fsSL --retry 3 https://github.com/notaryproject/notation/releases/download/v1.3.2/notation_1.3.2_linux_amd64.tar.gz -o notation.tgz
+          sha256sum -c <<'DIGESTS'
+          d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1  oras.tgz
+          e1a0f060308086bf8020b2d31defb7c5348f133ca0dba6a1a7820ef3cbb6dfe5  notation.tgz
+          DIGESTS
+          tar -xzf oras.tgz oras
+          tar -xzf notation.tgz notation
+          echo "$PWD" >> "$GITHUB_PATH"
+      - run: ./scripts/test-artifact-trust
