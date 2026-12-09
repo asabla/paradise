@@ -47,7 +47,7 @@ jq --rawfile password "$tmp/password" --rawfile secret "$tmp/client-secret" '
    .directAccessGrantsEnabled=false | .serviceAccountsEnabled=true | .secret=$secret)]
 ' dev/realm.json > "$tmp/realm.json"
 kubectl -n "$alpha" create secret generic access-realm --from-file=realm.json="$tmp/realm.json"
-kubectl create --dry-run=client -f dev/identity.yaml -o json |
+kubectl -n "$alpha" create --dry-run=client -f dev/identity.yaml -o json |
  jq 'del(.spec.template.spec.containers[0].env) |
    .spec.template.spec.volumes[0]={name:"realm",secret:{secretName:"access-realm"}}' |
  kubectl -n "$alpha" apply -f -
