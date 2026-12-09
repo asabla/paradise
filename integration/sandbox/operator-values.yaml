@@ -1,0 +1,6 @@
+# Only the disposable cluster's certificate issuer supplies this test identity.
+certManager:
+  enabled: true
+gatewayConfig:
+  openshell.gateway.mtls_auth:
+    operator_enabled: true
