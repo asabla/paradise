@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -108,6 +109,34 @@ func TestVerifiedProjectAccess(t *testing.T) {
 			t.Fatal("wrong observed rollout")
 		}
 	}
+	first := request("alice", "alpha/agents?limit=1", 200)
+	cursor, ok := first["next"].(string)
+	if !ok || cursor == "" {
+		t.Fatal("missing continuation")
+	}
+	names := map[string]bool{}
+	for _, page := range []map[string]any{first, request("alice", "alpha/agents?limit=1&cursor="+url.QueryEscape(cursor), 200)} {
+		rows := page["items"].([]any)
+		if len(rows) != 1 {
+			t.Fatalf("page size %d", len(rows))
+		}
+		item := rows[0].(map[string]any)
+		name := item["name"].(string)
+		names[name] = true
+		if name == "stale" && (item["ready"] != nil || item["generation"] != float64(2) || item["observedGeneration"] != float64(1)) {
+			t.Fatal("stale generation presented as current")
+		}
+	}
+	if !names["shared"] || !names["stale"] {
+		t.Fatal("incorrect paginated catalog")
+	}
+	betaRows := request("alice", "beta/agents", 200)["items"].([]any)
+	if len(betaRows) != 1 || betaRows[0].(map[string]any)["name"] != "shared" {
+		t.Fatal("cross-project catalog data")
+	}
+	request("alice", "beta/agents?cursor="+url.QueryEscape(cursor), 400)
+	request("worker", "beta/agents?limit=invalid", 403)
+	request("alice", "alpha/agents?limit=101", 400)
 	request("worker", "alpha/agents/shared", 200)
 	request("worker", "beta/agents/shared", 403)
 	request("bob", "beta/agents/absent", 403)

@@ -77,6 +77,11 @@ for index in 0 1; do
    internal/contract/testdata/v1alpha1/document-assistant.json | kubectl -n "$ns" create -f -
   kubectl -n "$ns" patch agent/shared --subresource=status --type=merge -p '{"status":{"observedGeneration":1}}'
 done
+# A second alpha Agent has a Ready condition from a previous generation.
+jq '.metadata.name="stale"' internal/contract/testdata/v1alpha1/document-assistant.json |
+ kubectl -n "$alpha" create -f -
+kubectl -n "$alpha" patch agent/stale --subresource=status --type=merge -p '{"status":{"observedGeneration":1,"conditions":[{"type":"Ready","status":"True","observedGeneration":1,"reason":"Available","message":"Initial generation","lastTransitionTime":"2026-01-01T00:00:00Z"}]}}'
+kubectl -n "$alpha" patch agent/stale --type=merge -p '{"spec":{"replicas":3}}'
 
 # Start with zero memberships. Request tokens never enter argv or CI output.
 printf '{"projects":{}}\n' > "$tmp/policy.json"

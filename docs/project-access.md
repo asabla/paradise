@@ -39,7 +39,7 @@ unreadable configuration fails closed. Startup requires a valid initial file.
 The API uses its in-cluster service account or an explicitly supplied
 `--kubeconfig`. In each configured namespace, apply
 `config/project-reader/role.yaml` and bind the Role to the API service account.
-It needs only `get` on Agents. For example, with an existing API service account
+It needs `get` and `list` on Agents. For example, with an existing API service account
 in the `paradise-system` namespace:
 
 ```sh
@@ -62,3 +62,24 @@ that change or invoke an Agent.
 Run `./scripts/test-project-access` after `./scripts/local up` for the
 two-project acceptance suite. It creates a separate Keycloak realm instance,
 two users, a client-credentials identity and two same-name Agents.
+
+## Project Agent catalog
+
+Request `GET /v1/projects/{project}/agents?limit=25` for one page. List access
+uses the same project read roles as an individual definition and status. Bind
+the updated reader Role in each served namespace to allow `list` on Agents.
+The default page size is 25 and the accepted range is 1–100. The response has
+an `items` array and, when more records exist, a `next` cursor. Pass its exact
+value in `cursor` on the next request to the same project. Kubernetes supplies
+the consistent list snapshot. Restart the list if its cursor expires.
+
+Each entry contains the Agent name, UID, framework, generation, observed
+generation and readiness. Readiness is null while deleting, while waiting for
+the controller to observe a spec change, or when the current Ready condition
+is missing or unknown. A current Ready condition supplies true or false.
+
+Project read errors have a stable JSON `code`. Invalid query parameters or
+cursors return `invalid_request` (400), a denied project returns
+`project_access_denied` (403), and an absent authorized Agent returns
+`agent_not_found` (404). An expired list snapshot returns `page_expired` (410).
+Backend or policy failures return `service_unavailable` (503).
