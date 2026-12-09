@@ -9,6 +9,7 @@ on:
       - 'scripts/test-openshell-gateway'
       - 'scripts/install-openshell-gateway'
       - 'integration/sandbox/**'
+      - 'examples/framework-workers/eve/**'
       - 'cmd/paradise-sandbox-worker/**'
       - 'internal/sandbox/**'
       - 'internal/tracereporter/**'
@@ -28,6 +29,9 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version-file: .go-version
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
       - uses: ./.github/actions/local-tools
       - name: Install Helm
         working-directory: ${{ runner.temp }}
@@ -39,6 +43,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12.16'
+      - run: npm ci --ignore-scripts --no-audit --no-fund --prefix examples/framework-workers/eve
       - run: ./scripts/local up
       - run: ./scripts/test-agent-sandbox
       - run: ./scripts/test-openshell-gateway

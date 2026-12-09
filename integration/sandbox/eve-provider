@@ -1,0 +1,28 @@
+# Use the fixture's verified owner and an independent, namespace-bound API account.
+kubectl -n "$ns" create sa eve-workspace-api
+kubectl -n "$ns" apply -f config/workspace/requester-role.yaml
+kubectl -n "$ns" create rolebinding eve-workspace-api --role=paradise-workspace-requests --serviceaccount="$ns:eve-workspace-api"
+kubectl -n "$ns" create token eve-workspace-api --duration=15m > "$tmp/eve-kube-token"
+kubectl config view --minify --flatten --raw -o json |
+  jq --rawfile token "$tmp/eve-kube-token" '.users=[{name:"eve-api",user:{token:($token|rtrimstr("\n"))}}]|.contexts[0].context.user="eve-api"' > "$tmp/eve-kubeconfig"
+sql postgres postgres -c 'CREATE ROLE eve_audit LOGIN'
+sql postgres postgres -v retention_seconds=3600 -v writer_role=eve_audit < config/audit/v1.sql
+sql postgres postgres < config/audit/workspaces-v1.sql
+pw=$(openssl rand -hex 32)
+printf "ALTER ROLE eve_audit PASSWORD '%s';\n" "$pw" | sql postgres postgres
+printf 'postgres://eve_audit:%s@127.0.0.1:%s/postgres?sslmode=disable\n' "$pw" "$(port_of "$container" 5432)" > "$tmp/eve-audit"
+unset pw
+jq --arg who "$owner" '(.projects.alpha.assignments[]|select(.subject==$who)).role="operator"' "$tmp/tools-policy" > "$tmp/eve-policy"
+go build -o "$tmp/eve-project-api" ./cmd/paradise-api
+"$tmp/eve-project-api" --listen 127.0.0.1:19356 --issuer "$issuer" --audience paradise-traces --project-policy "$tmp/eve-policy" \
+ --kubeconfig "$tmp/eve-kubeconfig" --enable-workspaces --audit-dsn-file "$tmp/eve-audit" > "$tmp/eve-api.log" 2>&1 &
+eve_api=$!
+trap 'kill "$eve_api" "$tool_pid" 2>/dev/null || true' EXIT
+curl -fsS --retry 8 --retry-connrefused --config "$tmp/alice.curl" http://127.0.0.1:19356/v1/identity > /dev/null
+export PARADISE_EVE_BINDING_FILE="$tmp/eve-binding" PARADISE_EVE_WORKSPACE_TOKEN_FILE="$tmp/eve-token"
+jq -n --arg session "$observed_session" --arg run "$run" '{session:$session,run:$run,project:"alpha",eveSession:"document-reader"}' > "$PARADISE_EVE_BINDING_FILE"
+curl -fsS --data-urlencode client_id=paradise-local-cli --data-urlencode grant_type=password \
+ --data-urlencode username=alice --data-urlencode password@"$tmp/test-password" "$issuer/protocol/openid-connect/token" |
+ jq -erj .access_token > "$PARADISE_EVE_WORKSPACE_TOKEN_FILE"
+export PARADISE_EVE_PROJECT_ORIGIN=http://127.0.0.1:19356 PARADISE_EVE_TOOLS_ORIGIN=https://127.0.0.1:19355
+NODE_EXTRA_CA_CERTS="$tmp/ca.crt" PARADISE_EVE_EXPECT_DIGEST="$digest" node integration/sandbox/eve-provider.mjs

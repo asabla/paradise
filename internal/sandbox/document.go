@@ -70,7 +70,7 @@ func (s Documents) current(ctx context.Context, session string) (*agents.AgentWo
 	return &w, nil
 }
 
-func (s Documents) Measure(ctx context.Context, run string) (DocumentResult, error) {
+func (s Documents) Measure(ctx context.Context, run, expectedSession, expectedWorkspace string) (DocumentResult, error) {
 	var result DocumentResult
 	if _, err := s.Policy.Authorize(ctx, s.Project, project.Run); err != nil {
 		return result, err
@@ -80,9 +80,15 @@ func (s Documents) Measure(ctx context.Context, run string) (DocumentResult, err
 	if err != nil {
 		return result, err
 	}
+	if expectedSession != "" && b.SessionID != expectedSession {
+		return result, ErrDocumentMissing
+	}
 	w, err := s.current(ctx, b.SessionID)
 	if err != nil {
 		return result, err
+	}
+	if expectedWorkspace != "" && string(w.UID) != expectedWorkspace {
+		return result, ErrDocumentMissing
 	}
 	start := time.Now()
 	raw, err := s.Native.call(ctx, "exec", "--no-tty", "--no-login-shell", "--timeout", "10", name(string(w.UID)), "--", "/usr/local/bin/paradise-document")
