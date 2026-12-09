@@ -37,7 +37,8 @@ VALUES (now()-interval '2 hours','old','old','old','agent.retire','old','old','1
 SQL
 port=$(docker port "$container" 5432/tcp | cut -d: -f2)
 printf 'postgres://audit_writer:%s@127.0.0.1:%s/postgres?sslmode=disable\n' "$writer_password" "$port" > "$tmp/writer"
-PARADISE_AUDIT_TEST_CONFIG="$tmp/writer" go test -tags=integration -count=1 -race ./internal/audit
+printf 'postgres://postgres:%s@127.0.0.1:%s/postgres?sslmode=disable\n' "$password" "$port" > "$tmp/migration-owner"
+PARADISE_AUDIT_TEST_ADMIN_CONFIG="$tmp/migration-owner" PARADISE_AUDIT_TEST_CONFIG="$tmp/writer" go test -tags=integration -count=1 -race ./internal/audit
 test "$(admin -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE issuer='old'")" = 0
 test "$(admin -c "SELECT count(DISTINCT result) FROM paradise_audit.lifecycle_events
  WHERE issuer='https://issuer.example.invalid' AND subject='fixture-user' AND project='weather' AND agent='forecast'
