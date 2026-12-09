@@ -11,6 +11,7 @@ docker build --build-arg FRAMEWORK=crewai -t forecast:dev ./forecast
 
 | Starter | Editable application | Local behavior |
 | --- | --- | --- |
+| `claude-agent-sdk` | `application.mjs` | Private native worker and authenticated host. Set both immutable image references for the generated Deployment. See the [Claude worker guide](claude-worker.md). |
 | `custom` | `main.go` | Standalone Go health and discovery endpoints. Run `go test ./...` in the project, then `go run .`. |
 | `crewai`, `llamaindex` | `<framework>/application.py` | Native offline workflows. Use Python 3.12 and the hashed requirements. |
 | `pydantic`, `openai-python` | `<framework>/application.py` | Native Python SDKs with an explicitly configured model gateway. |

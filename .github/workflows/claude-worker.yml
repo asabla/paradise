@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/claude-worker.yml'
+      - 'cmd/paradise/init.go'
+      - 'examples/starters.go'
       - 'examples/framework-workers/claude/**'
       - 'integration/runtime/claude/**'
       - 'scripts/test-claude-worker'

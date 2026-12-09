@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/asabla/paradise/examples"
 	"github.com/asabla/paradise/internal/contract"
@@ -17,7 +18,8 @@ import (
 // Profile names are the Agent CRD values. The two BYOC workflows use custom.
 var starterProfiles = map[string]string{
 	"crewai": "custom", "llamaindex": "custom", "custom": "custom",
-	"openai-python": "openai-agents", "openai-typescript": "openai-agents",
+	"claude-agent-sdk": "claude-agent-sdk",
+	"openai-python":    "openai-agents", "openai-typescript": "openai-agents",
 	"pydantic": "pydantic-ai", "vercel": "ai-sdk",
 }
 
@@ -26,16 +28,20 @@ func initAgent(args []string, out io.Writer) error {
 	flags.SetOutput(io.Discard)
 	framework := flags.String("framework", "", "starter framework")
 	name := flags.String("name", "", "Agent name")
+	hostImage := flags.String("host-image", "", "immutable trusted framework host image for the Claude worker")
 	image := flags.String("image", "", "optional immutable image reference")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	profile, ok := starterProfiles[*framework]
 	if !ok || !contract.ValidName(*name) || flags.NArg() != 1 {
-		return errors.New("usage: paradise init --framework custom|crewai|llamaindex|pydantic|vercel|openai-python|openai-typescript --name AGENT [--image DIGEST_REF] NEW_DIRECTORY")
+		return errors.New("usage: paradise init --framework claude-agent-sdk|custom|crewai|llamaindex|pydantic|vercel|openai-python|openai-typescript --name AGENT [--image DIGEST_REF] NEW_DIRECTORY")
 	}
 	if *image != "" && !contract.ValidImage(*image) {
 		return errors.New("image must include its registry, repository and digest")
+	}
+	if *hostImage != "" && (*framework != "claude-agent-sdk" || !contract.ValidImage(*hostImage)) {
+		return errors.New("--host-image requires the Claude starter and a digest-pinned framework host")
 	}
 	files := map[string]string{}
 	add := func(dir string, names ...string) {
@@ -45,6 +51,8 @@ func initAgent(args []string, out io.Writer) error {
 	}
 	src := "framework-workers"
 	switch *framework {
+	case "claude-agent-sdk":
+		add(path.Join(src, "claude"), "Dockerfile", "application.mjs", "worker.mjs", "package.json", "package-lock.json")
 	case "custom":
 		add("reference-agent", "main.go", "health_test.go", "Dockerfile", "capabilities.json")
 	case "vercel", "openai-typescript":
@@ -118,9 +126,19 @@ func initAgent(args []string, out io.Writer) error {
 			return err
 		}
 	}
-	if err := write("agent.json", append(data, '\n')); err != nil {
+	manifestName := "agent.json"
+	data = append(data, '\n')
+	if *framework == "claude-agent-sdk" {
+		manifestName = "deployment.yaml"
+		template, err := examples.Starters.ReadFile("framework-workers/claude/workload.yaml.tmpl")
+		if err != nil {
+			return err
+		}
+		data = []byte(strings.NewReplacer("WORKLOAD_NAME", *name, "WORKER_IMAGE", *image, "HOST_IMAGE", *hostImage).Replace(string(template)))
+	}
+	if err := write(manifestName, data); err != nil {
 		return err
 	}
 	done = true
-	return writeJSON(out, map[string]string{"directory": dest, "framework": *framework, "manifest": filepath.Join(dest, "agent.json")})
+	return writeJSON(out, map[string]string{"directory": dest, "framework": *framework, "manifest": filepath.Join(dest, manifestName)})
 }
