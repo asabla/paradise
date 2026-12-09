@@ -41,12 +41,12 @@ func TestVerifiedProjectAccess(t *testing.T) {
 	}
 
 	// The maintainer's expected outcomes are independent of the production grant logic.
-	operations := []project.Operation{project.ReadDefinition, project.ReadStatus, project.Submit, project.Update, project.Run, project.Stop, project.Delete, project.Rollback, "secrets.read", "membership.change", ""}
+	operations := []project.Operation{project.ReadDefinition, project.ReadStatus, project.Submit, project.Update, project.Run, project.Stop, project.Delete, project.Rollback, "secrets.read", "membership.change", "", project.ReviewRelease}
 	cases := []struct{ user, project, want string }{
-		{"alice", "alpha", "11000000000"}, {"alice", "beta", "11111111000"},
-		{"bob", "alpha", "11111000000"}, {"bob", "beta", "00000000000"},
-		{"worker", "alpha", "11111111000"}, {"worker", "beta", "00000000000"},
-		{"alice", "unknown", "00000000000"},
+		{"alice", "alpha", "110000000000"}, {"alice", "beta", "111111110001"},
+		{"bob", "alpha", "111110000000"}, {"bob", "beta", "000000000000"},
+		{"worker", "alpha", "111111110001"}, {"worker", "beta", "000000000000"},
+		{"alice", "unknown", "000000000000"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.user+"-"+tc.project, func(t *testing.T) {
@@ -154,6 +154,11 @@ func TestVerifiedProjectAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { replace(string(original)) })
 	replace(`{"projects":{}}`)
 	request("alice", "alpha/agents/shared", 403)
 	replace("{")
