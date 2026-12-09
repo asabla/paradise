@@ -27,3 +27,11 @@ docker build --build-arg FRAMEWORK="$FRAMEWORK" -t "$FRAMEWORK-worker:local" "$b
 ```
 
 Record the pushed digest and declare the profiles in `examples/framework-workers/capabilities.json`. Both examples support host-scoped service, job and process-local session runs, approval, cancellation and event replay. They use no model, external tools or cloud account. The examples exercise CrewAI Flows and LlamaIndex Workflows specifically. Install only the dependencies of the selected framework.
+
+## Pydantic AI and Vercel AI SDK
+
+The Python Pydantic AI 2.80.0 example uses a FunctionModel bound to the project gateway and a typed output function. The TypeScript example uses AI SDK 7.1.3, the OpenAI-compatible provider and a strict Zod schema. Both accept one text input and require a JSON object with one string field named `value`. A malformed response, disconnect or denied gateway request fails the run. The Python and TypeScript workers cancel the in-flight provider operation when the host closes the private socket. Output events follow successful validation. Run history and session memory live in the host process.
+
+Configure `PARADISE_MODEL_GATEWAY` with the project URL ending in `/v1/projects/<project>/model/v1`, `PARADISE_MODEL` with its approved model name, and `PARADISE_MODEL_TOKEN_FILE` with a read-only, rotating credential for that project. The samples read the current token on each invocation. Use the project's TLS Kubernetes Service DNS name. Loopback HTTP is supported for a colocated gateway. Supply private CA trust with `PARADISE_MODEL_CA` for Python or `NODE_EXTRA_CA_CERTS` at process startup for Node. These examples configure one provider, keep automatic tracing off, and register no framework tools.
+
+Use the Pydantic build argument and Vercel Dockerfile from `integration/runtime/framework-pod`. CI runs the two actual SDKs through the Go host, Keycloak and the real budget-enforcing gateway. A deterministic loopback model supplies valid, malformed, delayed and disconnected responses. The independent local inference suite exercises the same gateway with the in-cluster vLLM model.

@@ -1,0 +1,73 @@
+# Sourced by the offline framework conformance fixture for code-first workers.
+configure_model(){
+  "${k[@]}" apply -f config/inference/budget-rbac.yaml
+  "${k[@]}" create configmap paradise-model-budget --from-literal=project=alpha --from-literal=model=fixture \
+    --from-literal=dailyOutputTokens=10000 --from-literal=day=2000-01-01 --from-literal=reserved=0
+  "${k[@]}" create configmap synthetic-model --from-file=model.py=integration/runtime/model-fixture.py
+  "${k[@]}" create secret generic sdk-model-token --from-literal=token=pending
+  CGO_ENABLED=0 go build -trimpath -o "$tmp/paradise-gateway" ./cmd/paradise-model-gateway
+  mkdir "$tmp/model-image"
+  cp "$tmp/paradise-gateway" "$tmp/model-image/paradise-reference-runtime"
+  docker build -q -f integration/runtime/Dockerfile -t "$repo:model-gateway" "$tmp/model-image"
+  docker push "$repo:model-gateway" >/dev/null
+  local gw
+  gw=$(docker inspect "$repo:model-gateway" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
+  jq --arg image "$registry:5000/reference-runtime@$gw" --arg ns "$ns" '
+    .spec.serviceAccountName="paradise-model-gateway" |
+    .spec.volumes += [
+      {name:"synthetic",configMap:{name:"synthetic-model"}},
+      {name:"sdk-token",secret:{secretName:"sdk-model-token"}},
+      {name:"budget-account",projected:{sources:[{serviceAccountToken:{path:"token",expirationSeconds:1800}},
+           {configMap:{name:"kube-root-ca.crt",items:[{key:"ca.crt",path:"ca.crt"}]}}]}}
+    ] |
+    .spec.containers[0].securityContext as $restricted |
+    .spec.containers[0].env=[{name:"PARADISE_MODEL_GATEWAY",value:"http://127.0.0.1:18084/v1/projects/alpha/model/v1"},
+      {name:"PARADISE_MODEL",value:"fixture"},{name:"PARADISE_MODEL_TOKEN_FILE",value:"/model-credential/token"}] |
+    .spec.containers[0].volumeMounts += [{name:"sdk-token",mountPath:"/model-credential",readOnly:true}] |
+    .spec.containers += [
+      {name:"synthetic",image:"python:3.12.16-slim-bookworm@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d",
+       command:["python","-IB","/fixture/model.py"],volumeMounts:[{name:"synthetic",mountPath:"/fixture",readOnly:true}],securityContext:$restricted},
+      {name:"model-gateway",image:$image,args:["--issuer","http://127.0.0.1:8080/realms/paradise-local","--audience","paradise-runtime",
+       "--project-policy","/policy/projects.json","--project","alpha","--budget-namespace",$ns,"--model","fixture","--backend","http://127.0.0.1:18083","--listen","127.0.0.1:18084"],
+       volumeMounts:[{name:"policy",mountPath:"/policy",readOnly:true},{name:"budget-account",mountPath:"/var/run/secrets/kubernetes.io/serviceaccount",readOnly:true}],
+       securityContext:$restricted}]' "$tmp/pod" > "$tmp/code-first"
+  mv "$tmp/code-first" "$tmp/pod"
+  # The budget client needs only its pinned Kubernetes API. No public model endpoint is reachable.
+  local api_ip svc_ip
+  api_ip=$(kubectl -n default get endpoints kubernetes -o jsonpath='{.subsets[0].addresses[0].ip}')
+  svc_ip=$(kubectl -n default get svc kubernetes -o jsonpath='{.spec.clusterIP}')
+  jq -n --arg ip "$api_ip/32" --arg svc "$svc_ip/32" '{apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",metadata:{name:"budget-api"},
+    spec:{podSelector:{},policyTypes:["Egress"],egress:[{to:[{ipBlock:{cidr:$ip}},{ipBlock:{cidr:$svc}}],ports:[{port:443,protocol:"TCP"},{port:6443,protocol:"TCP"}]}]}}' |
+    "${k[@]}" create -f -
+}
+project_model_token(){
+  "${k[@]}" create secret generic sdk-model-token --from-file=token="$tmp/bob.token" --dry-run=client -o yaml | "${k[@]}" apply -f - >/dev/null
+  "${k[@]}" annotate pod/runtime "fixture.paradise.dev/refresh=$(date +%s%N)" --overwrite >/dev/null
+  local hash
+  hash=$(sha256sum "$tmp/bob.token" | cut -d' ' -f1)
+  for ((i=0;i<100;i++)); do
+    if [[ $("${k[@]}" exec runtime -c runtime -- sha256sum /model-credential/token | cut -d' ' -f1) == "$hash" ]]; then return; fi
+    sleep 1
+  done
+  echo 'model identity projection unavailable' >&2
+  return 1
+}
+check_model_errors(){
+  local value expected id state
+  for value in fixture-invalid fixture-disconnect fixture-delay; do
+    expected=failed
+    id=$(curl -fsS --config "$tmp/bob.curl" --json "$(jq -nc --arg v "$value" '{profile:"job",input:{value:$v}}')" "$runs" | jq -er .id)
+    if [[ $value == fixture-delay ]]; then
+      jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/worker.token" > "$tmp/worker.curl"
+      curl -fsS --config "$tmp/worker.curl" -X POST "$runs/$id/cancel"
+      expected=cancelled
+    fi
+    for ((i=0;i<60;i++)); do
+      state=$(curl -fsS --config "$tmp/bob.curl" "$runs/$id" | jq -er .state)
+      [[ $state == "$expected" ]] && break
+      sleep .2
+    done
+    test "$state" = "$expected"
+  done
+  test "$("${k[@]}" get configmap paradise-model-budget -o jsonpath='{.data.reserved}')" -ge 128
+}

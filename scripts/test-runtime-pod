@@ -58,6 +58,12 @@ jq --arg issuer "$issuer" '
 "${k[@]}" create --dry-run=client -f integration/runtime/pod.yaml -o json |
  jq --arg image "$registry:5000/reference-runtime@$digest" '.spec.containers[0].image=$image' > "$tmp/pod"
 if [[ -n $framework ]]; then configure_framework; fi
+code_first=false
+if [[ $framework == pydantic || $framework == vercel ]]; then
+  code_first=true
+  source integration/runtime/model-pod
+  configure_model
+fi
 start(){
   "${k[@]}" create -f "$tmp/pod"
   "${k[@]}" wait --for=condition=Ready pod/runtime --timeout=5m
@@ -72,6 +78,7 @@ tokens(){
       http://127.0.0.1:13800/realms/paradise-local/protocol/openid-connect/token |
       jq -erj .access_token > "$tmp/$user.token"
   done
+  if $code_first; then project_model_token; fi
   jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/bob.token" > "$tmp/bob.curl"
 }
 start
@@ -86,6 +93,7 @@ if [[ -n $framework ]]; then
 fi
 go test -tags=integration -count=1 -timeout=90s ./integration/runtime
 runs="$PARADISE_RUNTIME_TEST_URL/runtime/v1/projects/alpha/runs"
+if $code_first; then check_model_errors; fi
 id=$(curl -fsS --config "$tmp/bob.curl" --json '{"profile":"session","input":{"value":"restart","requireApproval":true}}' "$runs" | jq -er .id)
 curl -fsS --config "$tmp/bob.curl" "$runs/$id" | jq -e '.id!=null' >/dev/null
 curl -fsS --config "$tmp/bob.curl" "$runs/$id/origin-receipt" > "$tmp/origin-receipt"
