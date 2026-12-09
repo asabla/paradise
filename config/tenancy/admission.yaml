@@ -1,0 +1,61 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: project-pods.agents.paradise.dev
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  validations:
+    - expression: 'has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken'
+      message: Project workloads must explicitly disable Kubernetes token mounting.
+    - expression: 'namespaceObject != null && has(namespaceObject.metadata.labels) && "agents.paradise.dev/provisioned" in namespaceObject.metadata.labels && namespaceObject.metadata.labels["agents.paradise.dev/provisioned"] == "true"'
+      message: Project provisioning must complete before workloads start.
+    - expression: '!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.projected) || v.projected.sources.all(s, !has(s.serviceAccountToken)))'
+      message: Project workloads cannot project Kubernetes service account tokens.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: project-pods.agents.paradise.dev
+spec:
+  policyName: project-pods.agents.paradise.dev
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: agents.paradise.dev/project
+          operator: Exists
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: project-token-secrets.agents.paradise.dev
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [secrets]
+  validations:
+    - expression: 'object.type != "kubernetes.io/service-account-token"'
+      message: Project namespaces cannot contain long-lived Kubernetes token Secrets.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: project-token-secrets.agents.paradise.dev
+spec:
+  policyName: project-token-secrets.agents.paradise.dev
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: agents.paradise.dev/project
+          operator: Exists

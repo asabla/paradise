@@ -20,7 +20,10 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: paradise frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST")
+		return errors.New("usage: paradise frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
+	}
+	if args[0] == "provision-project" {
+		return provisionProject(args[1:], out)
 	}
 	if args[0] == "frameworks" && len(args) == 1 {
 		return writeJSON(out, contract.Frameworks())

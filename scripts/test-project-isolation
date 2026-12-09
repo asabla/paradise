@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+./scripts/local status >/dev/null
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+tmp=$(mktemp -d)
+id=$(openssl rand -hex 5)
+alpha="project-alpha-$id"
+beta="project-beta-$id"
+cleanup() {
+  result=$?
+  for ns in "$alpha" "$beta"; do
+    owner=$(kubectl get ns "$ns" --ignore-not-found -o jsonpath='{.metadata.labels.agents\.paradise\.dev/project}')
+    if [[ $owner == "$ns" ]]; then kubectl delete ns "$ns" --timeout=2m || result=1; fi
+  done
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+go build -o "$tmp/paradise" ./cmd/paradise
+kubectl apply -f config/tenancy/admission.yaml
+jq -n --arg a "$alpha" --arg b "$beta" \
+ '{projects:{($a):{namespace:$a,assignments:[]},($b):{namespace:$b,assignments:[]},foreign:{namespace:"paradise-local",assignments:[]}}}' > "$tmp/projects"
+echo '{"pods":"5","requests.cpu":"2","requests.memory":"2Gi","persistentvolumeclaims":"0"}' > "$tmp/limits"
+provision() {
+ "$tmp/paradise" provision-project --project "$1" --project-policy "$tmp/projects" --issuer https://issuer.example.invalid --quota "$tmp/limits" --kubeconfig "$KUBECONFIG"
+}
+if provision foreign > "$tmp/foreign" 2>&1; then echo 'adopted existing namespace' >&2; exit 1; fi
+grep -F 'different owner' "$tmp/foreign" >/dev/null
+for ns in "$alpha" "$beta"; do
+  provision "$ns"
+  old=$(kubectl -n "$ns" get netpol/paradise-default-deny -o jsonpath='{.metadata.uid}')
+  provision "$ns"
+  test "$(kubectl -n "$ns" get netpol/paradise-default-deny -o jsonpath='{.metadata.uid}')" = "$old"
+  kubectl get ns "$ns" -o json | jq -e --arg ns "$ns" '.metadata.labels["agents.paradise.dev/project"]==$ns and .metadata.labels["pod-security.kubernetes.io/enforce"]=="restricted" and .metadata.labels["agents.paradise.dev/provisioned"]=="true"' >/dev/null
+  kubectl -n "$ns" create --dry-run=client -f dev/network/peer.yaml -o json |
+    jq '.spec.containers[0].resources={requests:{cpu:"10m",memory:"16Mi"},limits:{cpu:"50m",memory:"32Mi"}}' > "$tmp/$ns-pod"
+  kubectl -n "$ns" create -f "$tmp/$ns-pod"
+  kubectl -n "$ns" wait --for=condition=Ready pod/peer --timeout=2m
+  kubectl -n "$ns" exec pod/peer -- test ! -f /var/run/secrets/kubernetes.io/serviceaccount/token
+done
+deny_pod() {
+  jq "$1 | .metadata.name=\"rejected\"" "$tmp/$alpha-pod" > "$tmp/invalid"
+  if kubectl -n "$alpha" create --dry-run=server -f "$tmp/invalid" > "$tmp/error" 2>&1; then echo 'accepted forbidden Pod' >&2; exit 1; fi
+  grep -F "$2" "$tmp/error" >/dev/null || { cat "$tmp/error" >&2; exit 1; }
+}
+deny_pod '.spec.automountServiceAccountToken=true' 'explicitly disable'
+deny_pod '.spec.volumes+=[{name:"token",projected:{sources:[{serviceAccountToken:{path:"token"}}]}}]' 'cannot project'
+deny_pod '.spec.securityContext.runAsNonRoot=false' 'violates PodSecurity'
+test "$(kubectl auth can-i list secrets --as="system:serviceaccount:$alpha:default" -n "$beta" || true)" = no
+test "$(kubectl auth can-i get persistentvolumeclaims --as="system:serviceaccount:$alpha:paradise-job" -n "$beta" || true)" = no
+if kubectl -n "$alpha" create -f - > "$tmp/claim" 2>&1 <<'YAML'
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: ungranted}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Mi}}
+YAML
+then echo 'accepted ungranted storage' >&2; exit 1; fi
+grep -F 'exceeded quota: paradise-project' "$tmp/claim" >/dev/null
+a_ip=$(kubectl -n "$alpha" get pod peer -o jsonpath='{.status.podIP}')
+b_ip=$(kubectl -n "$beta" get pod peer -o jsonpath='{.status.podIP}')
+expect() {
+  local ns=$1 ip=$2 want=$3 value
+  for ((i=0;i<15;i++)); do
+    value=$(kubectl -n "$ns" exec pod/peer -- sh -ec 'if b=$(wget -q -T 2 -O - "http://$1:8080/healthz"); then echo "$b"; else echo unreachable; fi' sh "$ip")
+    [[ $value == "$want" ]] && return 0
+    sleep 1
+  done
+  echo "connection from $ns expected $want, got $value" >&2
+  return 1
+}
+expect "$alpha" "$b_ip" unreachable
+expect "$beta" "$a_ip" unreachable
+# Only the administrator's exact synthetic peer and port receive access.
+for ns in "$alpha" "$beta"; do
+  if [[ $ns == "$alpha" ]]; then kind=egress; peer=$beta; direction=to; else kind=ingress; peer=$alpha; direction=from; fi
+  jq -n --arg kind "$kind" --arg peer "$peer" --arg direction "$direction" \
+  '{apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",metadata:{name:"approved-test-peer"},spec:{podSelector:{matchLabels:{app:"network-test-peer"}},policyTypes:[(if $kind=="egress" then "Egress" else "Ingress" end)],($kind):[{($direction):[{namespaceSelector:{matchLabels:{"kubernetes.io/metadata.name":$peer}},podSelector:{matchLabels:{app:"network-test-peer"}}}],ports:[{port:8080,protocol:"TCP"}]}]}}' |
+  kubectl -n "$ns" create -f -
+done
+expect "$alpha" "$b_ip" "$beta"
+expect "$beta" "$a_ip" unreachable
+kubectl -n "$alpha" delete netpol/approved-test-peer
+expect "$alpha" "$b_ip" unreachable

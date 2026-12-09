@@ -136,3 +136,17 @@ func (p *Policy) Authorize(ctx context.Context, project string, op Operation) (s
 	}
 	return "", ErrDenied
 }
+
+// ProvisioningNamespace resolves the project for an administrator provisioning
+// infrastructure. Request handlers must use Authorize with a verified caller.
+func (p *Policy) ProvisioningNamespace(name string) (string, error) {
+	doc, err := p.read()
+	if err != nil {
+		return "", err
+	}
+	cfg, ok := doc.Projects[name]
+	if !ok {
+		return "", fmt.Errorf("unknown project %q", name)
+	}
+	return cfg.Namespace, nil
+}
