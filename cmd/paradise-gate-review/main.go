@@ -30,22 +30,22 @@ type service struct {
 
 func (s service) review(w http.ResponseWriter, r *http.Request) {
 	if s.project != r.PathValue("project") {
-		http.Error(w, "forbidden", 403)
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	if _, err := s.policy.Authorize(ctx, s.project, project.ReviewRelease); err != nil {
 		if errors.Is(err, project.ErrDenied) {
-			http.Error(w, "forbidden", 403)
+			http.Error(w, "forbidden", http.StatusForbidden)
 		} else {
-			http.Error(w, "project policy unavailable", 503)
+			http.Error(w, "project policy unavailable", http.StatusServiceUnavailable)
 		}
 		return
 	}
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil || id == uuid.Nil || id.String() != r.PathValue("id") || r.URL.RawQuery != "" {
-		http.Error(w, "invalid review", 400)
+		http.Error(w, "invalid review", http.StatusBadRequest)
 		return
 	}
 	var review struct {
@@ -54,17 +54,17 @@ func (s service) review(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2048))
 	if err != nil {
-		http.Error(w, "invalid review", 400)
+		http.Error(w, "invalid review", http.StatusBadRequest)
 		return
 	}
 	issues, err := strict.UnmarshalStrict(data, &review)
 	if err != nil || len(issues) > 0 || !referenceID.MatchString(review.Reference) || (review.Action != "approve" && review.Action != "reject" && review.Action != "override") {
-		http.Error(w, "invalid review", 400)
+		http.Error(w, "invalid review", http.StatusBadRequest)
 		return
 	}
 	db, err := routing.Open(ctx, s.database, s.project)
 	if err != nil {
-		http.Error(w, "review database unavailable", 503)
+		http.Error(w, "review database unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	defer db.Close(ctx)
@@ -72,14 +72,14 @@ func (s service) review(w http.ResponseWriter, r *http.Request) {
 	if err = db.ReviewGate(ctx, id.String(), principal.Issuer, principal.Subject, review.Action, review.Reference); err != nil {
 		var pg *pgconn.PgError
 		if errors.As(err, &pg) && pg.Code == "P0002" {
-			http.Error(w, "unavailable decision or reviewer", 403)
+			http.Error(w, "unavailable decision or reviewer", http.StatusForbidden)
 			return
 		}
 		if errors.As(err, &pg) && pg.Code == "P0001" {
-			http.Error(w, "review conflicts with the gate", 409)
+			http.Error(w, "review conflicts with the gate", http.StatusConflict)
 			return
 		}
-		http.Error(w, "review database unavailable", 503)
+		http.Error(w, "review database unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
