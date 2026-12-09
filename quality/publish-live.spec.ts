@@ -9,8 +9,8 @@ test.skip(!fixture, 'Requires the project API, registry trust, OIDC and Kubernet
 
 test('review an immutable image and publish a new project Agent', async ({page}, info) => {
   const token = await readFile(join(fixture!, 'portal-access'), 'utf8');
-  await page.route(origin + '/**', route => route.continue({
-    headers: {...route.request().headers(), authorization: 'Bearer ' + token}
+  await page.route(origin + '/**', async route => route.continue({
+    headers: {...await route.request().allHeaders(), authorization: 'Bearer ' + token}
   }));
   await page.goto(origin + '/projects/alpha/new');
   await page.getByLabel('Agent name').fill('portal-example');
