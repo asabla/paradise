@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Cold recovery of a disposable, single-server K3s SQLite cluster on Linux.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+owner=$(cat /proc/sys/kernel/random/uuid)
+cluster=dr-${owner:0:12}
+node=k3d-$cluster-server-0
+label=dev.paradise.recovery
+image=rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956
+busybox=busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478
+export KUBECONFIG="$tmp/kubeconfig" RESTIC_REPOSITORY="$tmp/repository" RESTIC_PASSWORD_FILE="$tmp/repository-key" RESTIC_CACHE_DIR="$tmp/cache"
+mkdir "$tmp/backup" "$tmp/restore"
+openssl rand -hex 32 >"$RESTIC_PASSWORD_FILE"
+openssl rand -hex 32 >"$tmp/backup/join-token"
+volumes=()
+owns_node(){ [[ $(docker inspect -f "{{index .Config.Labels \"$label\"}}" "$node") == "$owner" ]]; }
+cleanup(){
+  local status=$? v
+  if docker inspect "$node" >/dev/null 2>&1 && owns_node; then k3d cluster delete "$cluster" || status=1; fi
+  for v in "${volumes[@]}"; do
+    if [[ $(docker volume inspect -f "{{index .Labels \"$label\"}}" "$v") == "$owner" ]]; then docker volume rm "$v" >/dev/null || status=1; fi
+  done
+  rm -rf "$tmp"
+  exit "$status"
+}
+trap cleanup EXIT
+create(){
+  local token_file=$1
+  shift
+  cat >"$tmp/cluster.yaml" <<YAML
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata: {name: $cluster}
+image: $image
+token: "$(cat "$token_file")"
+YAML
+  k3d cluster create --config "$tmp/cluster.yaml" --api-port 127.0.0.1:0 --no-lb \
+    --runtime-label "$label=$owner@server:0" --k3s-arg '--secrets-encryption@server:0' \
+    --kubeconfig-update-default=false --kubeconfig-switch-context=false --timeout 5m "$@"
+  owns_node
+  k3d kubeconfig get "$cluster" >"$KUBECONFIG"
+  local api_port
+  api_port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "6443/tcp") 0).HostPort}}' "$node")
+  kubectl config set-cluster "k3d-$cluster" --server="https://127.0.0.1:$api_port" >/dev/null
+  kubectl wait --for=condition=Ready nodes --all --timeout=150s
+}
+create "$tmp/backup/join-token"
+docker exec "$node" test -f /var/lib/rancher/k3s/server/db/state.db
+kubectl apply -f config/crd
+kubectl wait --for=condition=Established crd/agents.agents.paradise.dev crd/agentworkspaces.agents.paradise.dev --timeout=60s
+for namespace in alpha beta; do
+  kubectl create namespace "$namespace"
+  kubectl label ns "$namespace" pod-security.kubernetes.io/enforce=restricted
+  kubectl -n "$namespace" create serviceaccount reader
+done
+k=(kubectl -n alpha)
+"${k[@]}" create role agent-reader --verb=get --resource=agents.agents.paradise.dev
+"${k[@]}" create rolebinding agent-reader --role=agent-reader --serviceaccount=alpha:reader
+"${k[@]}" create -f examples/document-assistant.json
+openssl rand -hex 24 >"$tmp/known"
+"${k[@]}" create secret generic checkpoint --from-file=bytes="$tmp/known"
+"${k[@]}" create -f - <<'YAML'
+apiVersion: agents.paradise.dev/v1alpha1
+kind: AgentWorkspace
+metadata: {name: stopped}
+spec:
+  owner: {project: alpha, issuer: https://identity.invalid, subject: fixture}
+  session: 563d2654-2a14-4397-9eab-e78dc471ab32
+  desired: Stopped
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: files}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 8Mi}}}
+YAML
+workspace=$("${k[@]}" get agentworkspace stopped -o jsonpath='{.metadata.uid}')
+"${k[@]}" patch pvc files --type=merge -p "$(jq -nc --arg uid "$workspace" '{metadata:{ownerReferences:[{apiVersion:"agents.paradise.dev/v1alpha1",kind:"AgentWorkspace",name:"stopped",uid:$uid}]}}')"
+probe(){
+  local action=$1
+  "${k[@]}" create -f - <<YAML
+apiVersion: v1
+kind: Pod
+metadata: {name: volume-check}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+  containers:
+  - name: probe
+    image: $busybox
+    command: [sh, -ec, '$action']
+    securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+    volumeMounts: [{name: files, mountPath: /files}, {name: checkpoint, mountPath: /expected, readOnly: true}]
+  volumes: [{name: files, persistentVolumeClaim: {claimName: files}}, {name: checkpoint, secret: {secretName: checkpoint}}]
+YAML
+  "${k[@]}" wait --for=jsonpath='{.status.phase}'=Succeeded pod/volume-check --timeout=3m
+  "${k[@]}" delete pod volume-check --wait
+}
+identity(){
+  "${k[@]}" get agent/document-assistant agentworkspace/stopped pvc/files secret/checkpoint -o json |
+    jq -Sc '[.items[]|{kind,uid:.metadata.uid,owners:.metadata.ownerReferences,spec} ]|sort_by(.kind)'
+}
+access(){
+  "${k[@]}" auth can-i get agents.agents.paradise.dev --as=system:serviceaccount:alpha:reader | grep -Fx yes
+  local denied
+  if denied=$("${k[@]}" auth can-i get agents.agents.paradise.dev --as=system:serviceaccount:beta:reader); then return 1; fi
+  [[ $denied == no ]]
+}
+probe 'cp /expected/bytes /files/checkpoint && sync'
+access
+identity >"$tmp/expected"
+old=$(docker inspect -f '{{.Id}}' "$node")
+k3d cluster stop "$cluster"
+owns_node
+[[ $(docker inspect -f '{{.State.Running}}' "$node") == false ]]
+declare -A paths=([server]=/var/lib/rancher/k3s/server [identity]=/etc/rancher/node [storage]=/var/lib/rancher/k3s/storage)
+for part in server identity storage; do
+  docker cp "$node:${paths[$part]}/." - >"$tmp/backup/$part.tar"
+done
+restic init >/dev/null
+(cd "$tmp/backup" && restic backup --json --stdin-filename cluster.tar --stdin-from-command -- \
+  tar -cf - join-token server.tar identity.tar storage.tar) >"$tmp/receipt"
+snapshot=$(jq -er 'select(.message_type=="summary")|.snapshot_id' "$tmp/receipt")
+[[ $snapshot =~ ^[0-9a-f]{64}$ ]]
+k3d cluster delete "$cluster"
+[[ -z $(docker ps -aq --filter "label=k3d.cluster=$cluster") ]]
+rm -rf "$tmp/backup" "$tmp/cluster.yaml" "$KUBECONFIG"
+restic check --read-data
+restic dump "$snapshot" cluster.tar | tar --no-same-owner -xf - -C "$tmp/restore"
+mounts=()
+for part in server identity storage; do
+  volume=$(docker volume create --label "$label=$owner" "$cluster-restored-$part")
+  volumes+=("$volume")
+  docker run --rm -i --network none --mount "type=volume,source=$volume,target=/restore" \
+    "$busybox" tar -xpf - -C /restore <"$tmp/restore/$part.tar"
+  mounts+=(--volume "$volume:${paths[$part]}@server:0")
+done
+create "$tmp/restore/join-token" "${mounts[@]}"
+[[ $(docker inspect -f '{{.Id}}' "$node") != "$old" ]]
+identity | cmp - "$tmp/expected"
+"${k[@]}" get secret checkpoint -o jsonpath='{.data.bytes}' | base64 -d | cmp - "$tmp/known"
+access
+probe 'cmp /files/checkpoint /expected/bytes'
+echo "Recovered the original Agent, workspace and volume identities, stored Secret, file bytes and reader grants on a replacement server."

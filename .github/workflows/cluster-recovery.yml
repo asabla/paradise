@@ -1,0 +1,21 @@
+name: Cold cluster recovery
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cluster-recovery.yml'
+      - 'scripts/test-cold-cluster-restore'
+      - 'scripts/install-backup-test-tools'
+      - 'config/crd/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: ./.github/actions/local-tools
+      - run: |
+          ./scripts/install-backup-test-tools "$RUNNER_TEMP/backup-tools"
+          PATH="$RUNNER_TEMP/backup-tools:$PATH" ./scripts/test-cold-cluster-restore
