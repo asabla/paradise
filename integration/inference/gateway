@@ -57,7 +57,14 @@ post 18242 "$chat" "$request" > "$tmp/status-2" & second=$!
 wait "$first"; wait "$second"
 test "$(printf '%s\n' "$(cat "$tmp/status-1")" "$(cat "$tmp/status-2")" | sort | paste -sd,)" = 200,429
 test "$("${k[@]}" get configmap paradise-model-budget -o jsonpath='{.data.reserved}')" = 24
-"${k[@]}" patch configmap paradise-model-budget --type=merge -p '{"data":{"dailyOutputTokens":"36"}}'
+# Bind an actual model score to a retained owner-consented trace through the local gateway.
+"${k[@]}" patch configmap paradise-model-budget --type=merge -p '{"data":{"dailyOutputTokens":"32"}}'
+curl -fsS --data-urlencode client_id=paradise-local-cli --data-urlencode username=developer \
+  --data-urlencode password@.paradise-local/password --data-urlencode grant_type=password \
+  "$issuer/protocol/openid-connect/token" | jq -erj .access_token > "$tmp/judge-token"
+PARADISE_JUDGE_FIXTURE_TOKEN="$tmp/judge-token" ./scripts/test-checkpoint-store --trace-ingress
+test "$("${k[@]}" get configmap paradise-model-budget -o jsonpath='{.data.reserved}')" = 32
+"${k[@]}" patch configmap paradise-model-budget --type=merge -p '{"data":{"dailyOutputTokens":"44"}}'
 "${k[@]}" scale deploy/local-model --replicas=0
 "${k[@]}" wait --for=delete pod -l app.kubernetes.io/name=paradise-local-model --timeout=90s
 test "$(post 18242 "$chat" "$request")" = 503

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,7 +79,11 @@ type message struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
 }
+type choices struct {
+	Choice []string `json:"choice"`
+}
 type request struct {
+	Output      *choices  `json:"structured_outputs,omitempty"`
 	Model       string    `json:"model"`
 	Messages    []message `json:"messages"`
 	MaxTokens   int64     `json:"max_tokens"`
@@ -157,6 +162,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (r request) valid() bool {
+	if r.Output != nil && !slices.Equal(r.Output.Choice, []string{"OK", "REVIEW"}) {
+		return false
+	}
 	if r.Model == "" || r.MaxTokens < 1 || r.MaxTokens > 256 || r.Stream || len(r.Messages) == 0 || len(r.Messages) > 32 {
 		return false
 	}
