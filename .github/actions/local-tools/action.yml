@@ -1,0 +1,15 @@
+name: Install local cluster tools
+description: Install the pinned Linux amd64 k3d and kubectl clients
+runs:
+  using: composite
+  steps:
+    - name: Install cluster tools
+      shell: bash
+      run: |
+        cd "$RUNNER_TEMP"
+        curl -fsSL --retry 3 https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64 -o k3d
+        curl -fsSL --retry 3 https://dl.k8s.io/release/v1.37.3/bin/linux/amd64/kubectl -o kubectl
+        echo '06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0  k3d' | sha256sum -c
+        echo '9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c  kubectl' | sha256sum -c
+        chmod +x k3d kubectl
+        echo "$RUNNER_TEMP" >> "$GITHUB_PATH"

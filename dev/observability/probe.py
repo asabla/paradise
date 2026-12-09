@@ -1,0 +1,139 @@
+"""Exercise the synthetic observability installation in a disposable test cluster."""
+import base64
+import contextlib
+import json
+import re
+import secrets
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+KUBECTL = ["kubectl", "-n", "paradise-telemetry"]
+
+
+def kubectl(*args):
+    return subprocess.check_output(KUBECTL + list(args), text=True)
+
+
+@contextlib.contextmanager
+def forward(service, port):
+    # Kubernetes selects a free loopback port and reports it once ready.
+    proc = subprocess.Popen(
+        KUBECTL + ["port-forward", "--address", "127.0.0.1", "svc/" + service, ":" + str(port)],
+        stdout=subprocess.PIPE, text=True,
+    )
+    try:
+        line = proc.stdout.readline()
+        match = re.match(r"Forwarding from 127\.0\.0\.1:(\d+) ->", line)
+        if not match:
+            raise RuntimeError(f"Port forward to {service} failed")
+        yield "http://127.0.0.1:" + match[1]
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+        proc.stdout.close()
+
+
+def api(url, data=None, authorization=None):
+    headers = {"Accept": "application/json"}
+    if authorization:
+        headers["Authorization"] = authorization
+    if data is not None:
+        data = json.dumps(data).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers)
+    with urllib.request.urlopen(req, timeout=8) as response:
+        return json.load(response)
+
+
+def eventually(label, check):
+    deadline = time.monotonic() + 180
+    last_error = "condition was false"
+    while time.monotonic() < deadline:
+        try:
+            if check():
+                print(label, flush=True)
+                return
+        except (urllib.error.URLError, TimeoutError) as error:
+            last_error = str(error)
+        time.sleep(2)
+    raise RuntimeError(f"{label}: {last_error}")
+
+
+def emit(collector):
+    trace_id, span_id = secrets.token_hex(16), secrets.token_hex(8)
+    now = time.time_ns()
+    name = "paradise-probe"
+    resource = {"attributes": [{"key": "service.name", "value": {"stringValue": name}}]}
+    scope = {"name": name}
+    metric = {"name": "paradise_probe", "gauge": {"dataPoints": [
+        {"timeUnixNano": str(now), "asInt": "1"}]}}
+    record = {"timeUnixNano": str(now), "traceId": trace_id, "spanId": span_id,
+              "body": {"stringValue": "Synthetic probe " + trace_id}}
+    span = {"name": name, "traceId": trace_id, "spanId": span_id, "kind": 2,
+            "startTimeUnixNano": str(now - 1000000), "endTimeUnixNano": str(now)}
+    for path, group, bucket, items, item in [
+        ("metrics", "resourceMetrics", "scopeMetrics", "metrics", metric),
+        ("logs", "resourceLogs", "scopeLogs", "logRecords", record),
+        ("traces", "resourceSpans", "scopeSpans", "spans", span),
+    ]:
+        result = api(collector + "/v1/" + path,
+                     {group: [{"resource": resource, bucket: [{"scope": scope, items: [item]}]}]})
+        if any(result.get("partialSuccess", {}).values()):
+            raise RuntimeError(f"Collector rejected {path} data")
+    return trace_id, now
+
+
+def main():
+    with contextlib.ExitStack() as stack:
+        prom = stack.enter_context(forward("prometheus", 80))
+        loki = stack.enter_context(forward("loki", 3100))
+        tempo = stack.enter_context(forward("tempo", 3200))
+        langfuse = stack.enter_context(forward("langfuse-web", 3000))
+        grafana = stack.enter_context(forward("grafana", 80))
+        keys = json.loads(kubectl("get", "secret", "grafana", "-o", "json"))["data"]
+        admin = b":".join(base64.b64decode(keys[k]) for k in ("admin-user", "admin-password"))
+        admin_auth = "Basic " + base64.b64encode(admin).decode()
+        auth = base64.b64decode(json.loads(kubectl("get", "secret", "langfuse-probe-auth",
+                                                   "-o", "json"))["data"]["authorization"]).decode()
+        eventually("Grafana dashboard provisioned", lambda: api(
+            grafana + "/api/dashboards/uid/paradise-health", authorization=admin_auth
+        )["dashboard"]["title"] == "Paradise telemetry")
+        eventually("Langfuse ready", lambda: api(langfuse + "/api/public/health")["status"] == "OK")
+
+        def query(expr):
+            return api(prom + "/api/v1/query?" + urllib.parse.urlencode({"query": expr}))["data"]["result"]
+
+        def signals():
+            with forward("collector", 4318) as collector:
+                trace, now = emit(collector)
+            eventually("Fresh metric in Prometheus", lambda: any(
+                float(row["value"][1]) >= now / 1e9 - 0.001
+                for row in query("timestamp(paradise_probe)")))
+            expr = '{service_name="paradise-probe"} |= "' + trace + '"'
+            eventually("Correlated log in Loki", lambda: api(
+                loki + "/loki/api/v1/query_range?" + urllib.parse.urlencode({"query": expr})
+            )["data"]["result"])
+            eventually("Trace in Tempo", lambda: "paradise-probe" in json.dumps(api(
+                tempo + "/api/traces/" + trace)))
+            eventually("Trace in Langfuse project", lambda: api(
+                langfuse + "/api/public/traces/" + trace, authorization=auth
+            )["id"] == trace)
+
+        signals()
+        kubectl("scale", "deployment/collector", "--replicas=0")
+        try:
+            eventually("Collector outage alert fired", lambda: query(
+                'ALERTS{alertname="ParadiseCollectorUnavailable",alertstate="firing"}'))
+        finally:
+            kubectl("scale", "deployment/collector", "--replicas=1")
+            kubectl("rollout", "status", "deployment/collector", "--timeout=3m")
+        signals()
+        eventually("Collector alert cleared", lambda: query('up{job="paradise-collector"} == 1')
+                   and not query('ALERTS{alertname="ParadiseCollectorUnavailable"}'))
+
+
+if __name__ == "__main__":
+    main()

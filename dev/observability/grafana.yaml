@@ -1,0 +1,42 @@
+fullnameOverride: grafana
+grafana.ini:
+  analytics:
+    reporting_enabled: false
+    check_for_updates: false
+    check_for_plugin_updates: false
+  plugins:
+    preinstall_disabled: true
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - {name: Prometheus, uid: prometheus, type: prometheus, access: proxy, url: "http://prometheus", isDefault: true}
+      - {name: Tempo, uid: tempo, type: tempo, access: proxy, url: "http://tempo:3200"}
+      - {name: Loki, uid: loki, type: loki, access: proxy, url: "http://loki:3100"}
+dashboardProviders:
+  dashboardproviders.yaml:
+    apiVersion: 1
+    providers:
+      - name: paradise
+        orgId: 1
+        folder: Paradise
+        type: file
+        options: {path: /var/lib/grafana/dashboards/paradise}
+dashboards:
+  paradise:
+    health:
+      json: |
+        {
+          "title": "Paradise telemetry", "uid": "paradise-health", "schemaVersion": 39,
+          "refresh": "10s", "time": {"from": "now-15m", "to": "now"},
+          "panels": [
+            {"id": 1, "type": "timeseries", "title": "Collector availability",
+             "datasource": {"type": "prometheus", "uid": "prometheus"},
+             "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+             "targets": [{"refId": "A", "expr": "up{job=\"paradise-collector\"}"}]},
+            {"id": 2, "type": "logs", "title": "Synthetic probe logs",
+             "datasource": {"type": "loki", "uid": "loki"},
+             "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+             "targets": [{"refId": "A", "expr": "{service_name=\"paradise-probe\"}"}]}
+          ]
+        }

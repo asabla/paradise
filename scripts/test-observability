@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "${BASH_SOURCE[0]%/*}/.."
+# The outage test exclusively owns its cluster and its checkout credentials.
+tmp=$(mktemp -d)
+cleanup() {
+  result=$?
+  if [[ -s $tmp/.paradise-local/id ]]; then
+    if (( result != 0 )) && [[ -s $tmp/.paradise-local/kubeconfig ]]; then
+      kubectl --kubeconfig "$tmp/.paradise-local/kubeconfig" get pods,pvc -A -o wide || true
+    fi
+    "$tmp/scripts/local" down || result=1
+  fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+git archive HEAD | tar -x -C "$tmp"
+cd "$tmp"
+./scripts/local up
+./scripts/local-observability
+KUBECONFIG="$tmp/.paradise-local/kubeconfig" python3 dev/observability/probe.py

@@ -61,3 +61,5 @@ next bootstrap, which starts a fresh development login session.
 
 The API currently has a caller-identity endpoint. Project operations and role
 mapping depend on the owner-approved authorization matrix in #22.
+
+[Run the synthetic observability stack](local-observability.md)

@@ -1,0 +1,20 @@
+langfuse:
+  replicas: 1
+  features: {telemetryEnabled: false, signUpDisabled: true}
+  nextauth: {url: "http://localhost:3000"}
+  additionalEnvFrom:
+    - secretRef: {name: langfuse-local-project}
+postgresql:
+  storage: {requestedSize: 2Gi}
+redis:
+  dataStorage: {enabled: true, requestedSize: 1Gi}
+clickhouse:
+  cluster:
+    replicas: 1
+    storage: {size: 5Gi}
+  keeper:
+    replicas: 1
+    storage: {size: 1Gi}
+s3:
+  allInOne:
+    data: {type: persistentVolumeClaim, size: 2Gi}

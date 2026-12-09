@@ -1,0 +1,4 @@
+fullnameOverride: tempo
+tempo:
+  reportingEnabled: false
+persistence: {enabled: true, size: 2Gi}

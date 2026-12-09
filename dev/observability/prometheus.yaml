@@ -1,0 +1,39 @@
+server:
+  fullnameOverride: prometheus
+  extraFlags: [web.enable-lifecycle, web.enable-otlp-receiver]
+  global:
+    scrape_interval: 5s
+    scrape_timeout: 4s
+    evaluation_interval: 5s
+  persistentVolume:
+    size: 2Gi
+rbac:
+  create: false
+scrapeConfigs:
+  kubernetes-api-servers: {enabled: false}
+  kubernetes-nodes: {enabled: false}
+  kubernetes-nodes-cadvisor: {enabled: false}
+  kubernetes-service-endpoints: {enabled: false}
+  kubernetes-service-endpoints-slow: {enabled: false}
+  prometheus-pushgateway: {enabled: false}
+  kubernetes-services: {enabled: false}
+  kubernetes-pods: {enabled: false}
+  kubernetes-pods-slow: {enabled: false}
+extraScrapeConfigs: |
+  - job_name: paradise-collector
+    static_configs:
+      - targets: ["collector:8888"]
+serverFiles:
+  alerting_rules.yml:
+    groups:
+      - name: paradise
+        rules:
+          - alert: ParadiseCollectorUnavailable
+            expr: up{job="paradise-collector"} == 0
+            for: 15s
+            annotations:
+              summary: The telemetry collector is unreachable.
+alertmanager: {enabled: false}
+kube-state-metrics: {enabled: false}
+prometheus-node-exporter: {enabled: false}
+prometheus-pushgateway: {enabled: false}
