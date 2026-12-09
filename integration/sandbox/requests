@@ -102,3 +102,8 @@ phase retire Retired
 "${cli[@]}" list --selector "paradise-request=$uid" -o json | jq -e '.sandboxes|length==1 and (.[0].phase|ascii_downcase)=="stopped"'
 kubectl -n "$workspace" get pods -l openshell.ai/boundary-role=workload -o json | jq -e '.items==[]'
 test "$(kubectl -n "$workspace" get pvc -o json | jq -er '.items|select(length==1)|.[0].metadata.uid')" = "$retained_claim"
+
+# Correlate a native framework session with a document operation inside its own workspace.
+export PARADISE_DOCUMENT_NAMESPACE="$project_ns" PARADISE_DOCUMENT_WORKSPACE="$workspace"
+export PARADISE_DOCUMENT_OPENSHELL="$tmp/openshell" PARADISE_DOCUMENT_KUBECONFIG="$tmp/worker-kubeconfig"
+scripts/test-checkpoint-store --trace-ingress

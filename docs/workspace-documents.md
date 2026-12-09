@@ -1,0 +1,7 @@
+# Read the digest of a workspace document
+
+The `paradise-tool-server` project endpoint accepts a bodyless POST to `/v1/projects/{project}/runs/{run}/tools/document-digest`. It resolves the verified owner’s recorded session, looks up its running AgentWorkspace, and uses the operator's pinned OpenShell gateway and native ID. The runtime image must include `paradise-document` at `/usr/local/bin/paradise-document`. The helper hashes a regular file named `/sandbox/document.txt` up to 64 KiB.
+
+Configure a separate Kubernetes reader for AgentWorkspaces in the project's mapped namespace and GET on the named OpenShell namespace. Give the project's database login CONNECT, USAGE on `paradise_trace` and EXECUTE on `paradise_trace.lookup_run(uuid,text,text)`. Keep the OpenShell profile, database login and sandbox reporter certificate in the tool-server process. Use the same project-scoped access-token audience for the tool server and its private observation ingress.
+
+Set `--trace-origin` to the private HTTPS ingress and supply `--trace-ca`, `--reporter-cert` and `--reporter-key`. The reporter sends the verified bearer only to that configured ingress, along with the measured interval and its binding. A successful response carries the file digest and the acknowledged trace link. The link is null when sampling omitted the interval. Workload output and document bytes stay out of the observation.

@@ -114,6 +114,7 @@ for ((i=0;i<100;i++)); do
 done
 approval=$(jq -er '.approval|select(length>0)' "$tmp/observed-status")
 test "$(curl -sS --config "$tmp/alice.curl" -o /dev/null -w '%{http_code}' "$runtime_url/$run/observation")" = 409
+if [[ -n ${PARADISE_DOCUMENT_NAMESPACE:-} ]]; then (source integration/sandbox/trace-document); fi
 curl -fsS --config "$tmp/alice.curl" --json '{"allow":true}' "$runtime_url/$run/approvals/$approval"
 for ((i=0;i<100;i++)); do
   code=$(curl -sS --config "$tmp/alice.curl" -o "$tmp/real-interval" -w '%{http_code}' "$runtime_url/$run/observation")
@@ -125,13 +126,23 @@ root=$(jq -ce --arg session "$observed_session" 'select(.outcome=="succeeded" an
 test "$(post runtime alice "$root")" = 200
 trace=$(jq -er .traceId "$tmp/result"); parent=$(jq -er .spanId "$tmp/result")
 captured=$(observation execute_tool | jq -c '.capture={category:"neutral",authorization:"Bearer fixture-content-omit",prompt:"fixture-content-omit"}')
-test "$(post sandbox alice "$captured")" = 200
-test "$(jq -er .traceId "$tmp/result")" = "$trace"
-test "$(jq -er .spanId "$tmp/result")" != "$parent"
+expected_categories=1
+if [[ -n ${PARADISE_DOCUMENT_NAMESPACE:-} ]]; then
+ expected_categories=0
+ jq -e --arg t "$trace" --arg p "$parent" '.trace.traceId==$t and (.trace.spanId|length)==16 and .trace.spanId!=$p' "$tmp/document-result" >/dev/null
+else
+ test "$(post sandbox alice "$captured")" = 200
+ test "$(jq -er .traceId "$tmp/result")" = "$trace"
+ test "$(jq -er .spanId "$tmp/result")" != "$parent"
+fi
 curl -fsS --config "$tmp/alice.curl" "$runtime_url/$run" | jq -e '.state=="completed" and .result.value=="fixture-content-omit"' >/dev/null
 test "$(read_trace alice alpha)" = 200
-jq -e --arg t "$trace" '.traceId==$t and (.observations|length)==2 and ([.observations[].category]|map(select(.=="neutral"))|length)==1' "$tmp/read-result" >/dev/null
+jq -e --arg t "$trace" --argjson labels "$expected_categories" '.traceId==$t and (.observations|length)==2 and ([.observations[].category]|map(select(.=="neutral"))|length)==$labels' "$tmp/read-result" >/dev/null
 if grep -q 'fixture-content-omit' "$tmp/read-result"; then exit 1; fi
+if [[ -n ${PARADISE_DOCUMENT_NAMESPACE:-} ]]; then
+ child=$(jq -er .trace.spanId "$tmp/document-result")
+ test "$(sql alpha_owner alpha_state -c "SELECT EXISTS (SELECT FROM paradise_trace.observations r JOIN paradise_trace.observations s USING(run_id) WHERE r.run_id='$run' AND r.source='runtime' AND s.source='sandbox' AND s.span_id='$child' AND r.start_ns<=s.start_ns AND s.start_ns<s.end_ns AND s.end_ns<=r.end_ns)")" = t
+fi
 (source integration/evaluation/feedback)
 test "$(read_trace bob alpha)" = 404
 test "$(read_trace alice beta)" = 403
