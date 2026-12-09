@@ -1,5 +1,7 @@
 workload:
   kind: deployment
+workspaceResources:
+  enabled: false
 service:
   type: ClusterIP
 server:
