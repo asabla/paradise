@@ -1,0 +1,25 @@
+name: Claude Agent SDK
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/claude-worker.yml'
+      - 'examples/framework-workers/claude/**'
+      - 'integration/runtime/claude/**'
+      - 'scripts/test-claude-worker'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: .go-version
+      - uses: ./.github/actions/local-tools
+      - run: ./scripts/local up
+      - run: ./scripts/test-claude-worker
+      - if: always()
+        run: ./scripts/local down

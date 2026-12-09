@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: native-claude
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  activeDeadlineSeconds: 300
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: conformance
+      image: claude-worker
+      command: [node, /conformance/native.mjs]
+      env:
+        - {name: TEST_CLAUDE_APPLICATION, value: 'file:///app/application.mjs'}
+      resources:
+        requests: {memory: 256Mi, cpu: 100m}
+        limits: {memory: 1Gi, cpu: '2'}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      volumeMounts:
+        - {name: conformance, mountPath: /conformance, readOnly: true}
+        - {name: state, mountPath: /tmp}
+  volumes:
+    - name: conformance
+      configMap: {name: native-claude}
+    - name: state
+      emptyDir: {sizeLimit: 128Mi}
