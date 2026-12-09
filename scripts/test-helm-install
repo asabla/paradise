@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+./scripts/local status >/dev/null
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+tmp=$(mktemp -d)
+infra='' project_ns='' forward=''
+cleanup(){
+  result=$?
+  if [[ -n $forward ]]; then kill "$forward" 2>/dev/null || true; fi
+  if [[ -n $infra ]]; then
+    if [[ $result != 0 ]]; then
+      kubectl -n "$infra" get pods || true
+      kubectl -n "$infra" logs deploy/core-api --tail=20 || true
+      kubectl -n "$infra" logs deploy/identity --tail=12 || true
+    fi
+    kubectl delete ns "$infra" --timeout=2m || result=1
+  fi
+  if [[ -n $project_ns ]]; then kubectl delete ns "$project_ns" --timeout=2m || result=1; fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+new_ns(){ kubectl create -f - -o jsonpath='{.metadata.name}' <<<"$(jq -nc --arg prefix "$1" '{apiVersion:"v1",kind:"Namespace",metadata:{generateName:$prefix}}')"; }
+infra=$(new_ns paradise-infra-)
+project_ns=$(new_ns paradise-project-)
+kubectl label ns "$project_ns" pod-security.kubernetes.io/enforce=restricted
+k=(kubectl -n "$infra")
+p=(kubectl -n "$project_ns")
+kubectl apply -f config/crd
+kubectl wait --for=condition=Established --timeout=90s crd/agents.agents.paradise.dev
+crd=$(kubectl get crd agents.agents.paradise.dev -o jsonpath='{.metadata.uid}')
+registry="paradise-$(cut -c1-8 .paradise-local/id)-registry"
+port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).HostPort}}' "$registry")
+repo="127.0.0.1:$port/control-plane"
+docker build -t "$repo:fixture" -f deploy/Dockerfile .
+docker push "$repo:fixture" >/dev/null
+digest=$(docker inspect "$repo:fixture" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
+image="$registry:5000/control-plane@$digest"
+identity="identity.$infra.svc"
+api="core-api.$infra.svc"
+issuer="https://$identity:8443/realms/paradise-local"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=fixture-ca -keyout "$tmp/ca.key" -out "$tmp/ca.crt" 2>/dev/null
+certificate(){
+ local host=$1 secret=$2
+ openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$host" -keyout "$tmp/key" -out "$tmp/csr" 2>/dev/null
+ printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$host" > "$tmp/ext"
+ openssl x509 -req -days 1 -CA "$tmp/ca.crt" -CAkey "$tmp/ca.key" -CAcreateserial -in "$tmp/csr" -extfile "$tmp/ext" -out "$tmp/cert" 2>/dev/null
+ "${k[@]}" create secret tls "$secret" --cert="$tmp/cert" --key="$tmp/key"
+}
+certificate "$api" public-api-tls
+certificate "$identity" identity-tls
+"${k[@]}" create configmap site-ca --from-file=ca.crt="$tmp/ca.crt"
+openssl rand -hex 32 | tr -d '\n' > "$tmp/password"
+"${k[@]}" create secret generic demo-login --from-file=password="$tmp/password"
+subject=3c657092-b8cc-48d2-8b5a-37789c0b3920
+jq --arg id "$subject" '.users[0].id=$id' dev/realm.json > "$tmp/realm.json"
+"${k[@]}" create configmap local-realm --from-file=realm.json="$tmp/realm.json"
+jq -n --arg ns "$project_ns" --arg issuer "$issuer" --arg subject "$subject" \
+ '{projects:{alpha:{namespace:$ns,assignments:[{issuer:$issuer,subject:$subject,role:"viewer"}]}}}' > "$tmp/projects.json"
+"${k[@]}" create configmap project-policy --from-file=projects.json="$tmp/projects.json"
+"${k[@]}" create --dry-run=client -f dev/identity.yaml -o json | jq --arg url "https://$identity:8443" '
+ .spec.template.spec.volumes += [{name:"tls",secret:{secretName:"identity-tls"}}] |
+ .spec.template.spec.containers[0] |= (.args += ["--hostname="+$url,"--https-certificate-file=/tls/tls.crt","--https-certificate-key-file=/tls/tls.key","--http-enabled=false"] |
+ .volumeMounts += [{name:"tls",mountPath:"/tls",readOnly:true}] |
+ .ports=[{name:"https",containerPort:8443}] | .readinessProbe.httpGet.port="https" | .readinessProbe.httpGet.scheme="HTTPS")' | "${k[@]}" create -f -
+"${k[@]}" expose deployment identity --name=identity --port=8443 --target-port=https
+"${k[@]}" rollout status deployment/identity --timeout=4m
+jq -n --arg ns "$project_ns" --arg img "$image" --arg issuer "$issuer" \
+ '{image:$img,projectNamespace:$ns,api:{issuer:$issuer,audience:"paradise-api",projectPolicyConfigMap:"project-policy",tlsSecret:"public-api-tls",issuerCAConfigMap:"site-ca"}}' > "$tmp/values.json"
+chart=deploy/charts/paradise
+helm lint "$chart" --kube-version 1.37.3 -n "$infra" -f "$tmp/values.json"
+if helm template core "$chart" --kube-version 1.37.3 -n "$infra" -f "$tmp/values.json" --set image=mutable:latest >/dev/null 2>&1; then exit 1; fi
+helm template core "$chart" --kube-version 1.37.3 -n "$infra" -f "$tmp/values.json" | kubectl apply --dry-run=server -f - >/dev/null
+install(){ helm upgrade --install core "$chart" -n "$infra" -f "$tmp/values.json" --wait --timeout 5m; }
+install
+"${k[@]}" port-forward --address 127.0.0.1 svc/core-api 18443:443 > "$tmp/forward" 2>&1 &
+forward=$!
+curl_api=(curl --noproxy '*' --cacert "$tmp/ca.crt" --resolve "$api:18443:127.0.0.1")
+"${curl_api[@]}" --retry 8 --retry-connrefused -fsS "https://$api:18443/readyz"
+test "$("${curl_api[@]}" -s -o /dev/null -w '%{http_code}' "https://$api:18443/v1/projects/alpha/agents")" = 401
+workload=$(kubectl -n paradise-local get deploy document-assistant -o jsonpath='{.spec.template.spec.containers[0].image}')
+jq --arg img "$workload" '.metadata.name="installed-worker"|.spec.image=$img' internal/contract/testdata/v1alpha1/document-assistant.json | "${p[@]}" create -f -
+"${p[@]}" wait --for=condition=Ready agent/installed-worker --timeout=3m
+owner=$("${p[@]}" get agent installed-worker -o jsonpath='{.metadata.uid}')
+ctrl_uid=$("${k[@]}" get deploy core-controller -o jsonpath='{.metadata.uid}')
+test "$(kubectl auth can-i get secrets --as="system:serviceaccount:$infra:core-api" -n "$project_ns" || true)" = no
+install
+test "$("${k[@]}" get deploy core-controller -o jsonpath='{.metadata.uid}')" = "$ctrl_uid"
+test "$("${p[@]}" get deploy installed-worker -o jsonpath='{.metadata.ownerReferences[0].uid}')" = "$owner"
+helm uninstall core -n "$infra" --wait --timeout 2m
+test -z "$("${k[@]}" get deploy core-api core-controller --ignore-not-found -o name)"
+test -z "$("${p[@]}" get role paradise-project-controller paradise-project-api --ignore-not-found -o name)"
+test "$("${p[@]}" get agent installed-worker -o jsonpath='{.metadata.uid}')" = "$owner"
+test "$(kubectl get crd agents.agents.paradise.dev -o jsonpath='{.metadata.uid}')" = "$crd"
+"${k[@]}" get secret public-api-tls >/dev/null

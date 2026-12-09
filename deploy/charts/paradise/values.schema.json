@@ -1,0 +1,53 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "image",
+    "projectNamespace",
+    "api"
+  ],
+  "properties": {
+    "image": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]*(:[0-9]+)?/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$"
+    },
+    "projectNamespace": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "api": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "issuer",
+        "audience",
+        "projectPolicyConfigMap",
+        "tlsSecret",
+        "issuerCAConfigMap"
+      ],
+      "properties": {
+        "issuer": {
+          "type": "string",
+          "pattern": "^https://[^/?#@ ]+(/[^?# ]*)?$"
+        },
+        "audience": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projectPolicyConfigMap": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+        },
+        "tlsSecret": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+        },
+        "issuerCAConfigMap": {
+          "type": "string",
+          "pattern": "^$|^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+        }
+      }
+    }
+  },
+  "$schema": "https://json-schema.org/draft-07/schema#"
+}

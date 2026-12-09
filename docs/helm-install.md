@@ -1,0 +1,30 @@
+# Install the project control plane
+
+The chart installs the namespaced Agent controller and read-only project catalog API on Kubernetes 1.37.x. The tested toolchain is Helm 4.3.3 and Kubernetes 1.37.3 on Linux amd64. Use one release per managed project. Place the control-plane Pods in a dedicated infrastructure namespace. The release creates two roles and bindings in the project namespace. Its accounts have no cluster-wide role.
+
+1. Provision the cluster, an enforcing CNI, the infrastructure namespace and the project namespace. Configure project Pod Security, default-deny policies, quotas and only the routes required for the chosen integrations. Apply `config/crd` as cluster administrator. The CRDs and namespaces remain administrator-owned across chart upgrades and uninstall.
+2. Build the image with `docker build -f deploy/Dockerfile -t "$CONTROL_REPOSITORY:$REVISION" .` at the chosen Git revision. Push it and record the registry digest in the site configuration. The chart accepts an immutable image reference.
+3. Configure the organization's Keycloak realm and API audience. Put `projects.json` in a ConfigMap in the infrastructure namespace. Configure the project's unique name, exact Kubernetes namespace, verified issuer and subject grants as described in the project access documentation. Create a TLS Secret for the API Service DNS name. Supply a `ca.crt` ConfigMap if the issuer uses private PKI.
+4. Save the settings below in the site values and install. The API Service is internal. Configure authenticated HTTPS ingress separately if users need external access.
+
+```yaml
+image: registry.example.internal/paradise/control@sha256:<published-manifest-digest>
+projectNamespace: alpha-project
+api:
+  issuer: https://identity.example.internal/realms/paradise
+  audience: paradise-api
+  projectPolicyConfigMap: project-policy
+  tlsSecret: public-api-tls
+  issuerCAConfigMap: site-ca
+```
+
+```sh
+helm upgrade --install core deploy/charts/paradise -n paradise-system -f site-values.yaml --wait
+kubectl -n paradise-system get deploy/core-api deploy/core-controller svc/core-api
+```
+
+For Argo CD, render `deploy/gitops/application.yaml.tmpl` with site values and a verified full Git commit in `PARADISE_GIT_REVISION`. Use an AppProject limited to the intended repository and namespaces. The example uses manual sync.
+
+The catalog and base controller can run without a database. For audited mutations, use the PostgreSQL audit migrations, explicit retention and the separate API and worker permissions documented for those operations. Checkpoints, routing and OpenShell use their own project database roles, TLS and storage policies. Install the trusted sandbox gateway, local inference or observability separately when needed. The chart creates no external accounts or database credentials. Apply the artifact admission and tenant policies before admitting untrusted application images.
+
+Helm uninstall removes the control-plane Deployments, Service, accounts and their namespaced RBAC. Existing Agents, workloads, CRDs, TLS keys, policies and persistent data remain under their existing owners. Verify retention and backups before deliberately removing an application or project namespace.
