@@ -22,7 +22,13 @@ source integration/sandbox/registry
 gateway=$(mirror quay.io/ai-openshell/gateway@sha256:ef142dbc8a5dbfdbf16645f66b7e71fac90856649e737f50b8dba8f3e3b6445a openshell-gateway)
 runtime=$(mirror quay.io/ai-openshell/sandbox@sha256:132883ef6eafca662b8774c82b747cb56e2a5376abf2727abb94a8b3e8dd2ccc openshell-runtime)
 supervisor=$(mirror quay.io/ai-openshell/supervisor@sha256:0ba1ba8146511f1a12c132b80c81de812bcf149db08e6686a69b4c7884f34ea6 openshell-supervisor)
-fixture=$(mirror busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 sandbox-fixture)
+mkdir "$tmp/document-image"
+CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$tmp/document-image/paradise-document" ./cmd/paradise-document
+repo="127.0.0.1:$port/sandbox-document"
+docker build -f dev/sandbox/document.Dockerfile -t "$repo:fixture" "$tmp/document-image"
+docker push "$repo:fixture"
+digest=$(docker inspect "$repo:fixture" | jq -er --arg repo "$repo" '.[0].RepoDigests[]|select(startswith($repo+"@"))|split("@")[1]')
+fixture="$registry:5000/sandbox-document@$digest"
 helm pull oci://quay.io/ai-openshell/charts/openshell --version 0.1.12 -d "$tmp"
 chart="$tmp/openshell-0.1.12.tgz"
 ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
