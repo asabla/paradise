@@ -6,6 +6,8 @@ cd "$(dirname "$0")/.."
 export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
 kubectl apply -f config/crd/agents.paradise.dev_agents.yaml
 kubectl wait --for=condition=Established --timeout=60s crd/agents.agents.paradise.dev
+kubectl apply -f config/crd/agents.paradise.dev_agentreleases.yaml
+kubectl wait --for=condition=Established --timeout=60s crd/agentreleases.agents.paradise.dev
 ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
 apiVersion: v1
 kind: Namespace
@@ -19,6 +21,8 @@ k=(kubectl -n "$ns")
 fixture=internal/contract/testdata/v1alpha1/document-assistant.json
 agent=agent/document-assistant
 "${k[@]}" create --validate=strict -f "$fixture" -o json | jq -e --arg ns "$ns" '.metadata.namespace==$ns and (.metadata.uid|length)>0' >/dev/null
+
+integration/releases/records "$ns" "$tmp"
 
 # Ensure a submitted status cannot manufacture a successful observation.
 "${k[@]}" patch "$agent" --type=merge -p '{"status":{"supportedCapabilities":["health"]}}' -o json |

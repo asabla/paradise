@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ns=$1 tmp=$2
+k=(kubectl -n "$ns")
+source_name=release-source
+subject="agent/$source_name"
+release=agentrelease/first
+jq --arg name "$source_name" '.metadata.name=$name' internal/contract/testdata/v1alpha1/document-assistant.json |
+  "${k[@]}" create -f -
+"${k[@]}" get "$subject" -o json > "$tmp/source.json"
+jq --arg proof "sha256:$(printf 'fixture attestation' | sha256sum | cut -d' ' -f1)" '{
+ apiVersion:"agents.paradise.dev/v1alpha1",kind:"AgentRelease",metadata:{name:"first",namespace:.metadata.namespace},
+ spec:{agent:.metadata.name,agentUID:.metadata.uid,agentGeneration:.metadata.generation,
+ provenanceDigest:$proof,protocolVersion:"paradise.runtime/v1",workload:.spec}}' "$tmp/source.json" > "$tmp/first.json"
+"${k[@]}" create --validate=strict -f "$tmp/first.json" -o json > "$tmp/created.json"
+# Each update is valid as a new record but forbidden on the recorded release.
+for patch in '{"spec":{"agentGeneration":2}}' '{"spec":{"workload":{"port":9090}}}' \
+  '{"spec":{"provenanceDigest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'; do
+  if "${k[@]}" patch "$release" --type=merge -p "$patch" > "$tmp/error" 2>&1; then exit 1; fi
+  grep -F 'a release specification is immutable' "$tmp/error" >/dev/null
+done
+if jq '.metadata.name="mutable-image" | .spec.workload.image="registry.example.invalid/worker:latest"' "$tmp/first.json" |
+  "${k[@]}" create -f - > "$tmp/error" 2>&1; then exit 1; fi
+grep -F 'spec.workload.image' "$tmp/error" >/dev/null
+"${k[@]}" patch "$subject" --type=merge -p '{"spec":{"port":9090}}'
+"${k[@]}" delete "$subject" --timeout=90s
+jq 'del(.metadata,.status) | .metadata={name:"release-source"}' "$tmp/source.json" | "${k[@]}" create -f -
+replacement=$("${k[@]}" get "$subject" -o jsonpath='{.metadata.uid}')
+"${k[@]}" get "$release" -o json |
+ jq -e --arg replaced "$replacement" --slurpfile first "$tmp/created.json" \
+   '.metadata.uid==$first[0].metadata.uid and .spec==$first[0].spec and .spec.agentUID!=$replaced' >/dev/null
+"${k[@]}" delete "$subject" --timeout=60s

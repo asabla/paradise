@@ -11,7 +11,7 @@ import (
 var GroupVersion = schema.GroupVersion{Group: "agents.paradise.dev", Version: "v1alpha1"}
 
 func AddToScheme(scheme *runtime.Scheme) error {
-	scheme.AddKnownTypes(GroupVersion, &Agent{}, &AgentList{}, &AgentRetirement{}, &AgentRetirementList{})
+	scheme.AddKnownTypes(GroupVersion, &Agent{}, &AgentList{}, &AgentRetirement{}, &AgentRetirementList{}, &AgentRelease{}, &AgentReleaseList{})
 	metav1.AddToGroupVersion(scheme, GroupVersion)
 	return nil
 }
