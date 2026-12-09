@@ -20,27 +20,32 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: paradise frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST")
+		return errors.New("usage: paradise frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST")
 	}
 	if args[0] == "frameworks" && len(args) == 1 {
 		return writeJSON(out, contract.Frameworks())
 	}
-	var file, namespace string
+	var file, namespace, jobName string
+	var deadline int64
 	switch args[0] {
 	case "validate":
 		if len(args) != 2 {
 			return errors.New("usage: paradise validate MANIFEST")
 		}
 		file = args[1]
-	case "render":
-		flags := flag.NewFlagSet("render", flag.ContinueOnError)
+	case "render", "render-job":
+		flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
 		flags.StringVar(&namespace, "namespace", "", "operator-provisioned namespace")
+		if args[0] == "render-job" {
+			flags.StringVar(&jobName, "name", "", "unique name of this job invocation")
+			flags.Int64Var(&deadline, "timeout-seconds", 0, "wall-clock deadline for this job")
+		}
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
 		if namespace == "" || flags.NArg() != 1 {
-			return errors.New("usage: paradise render --namespace NAMESPACE MANIFEST")
+			return fmt.Errorf("%s requires --namespace and one manifest", args[0])
 		}
 		file = flags.Arg(0)
 	default:
@@ -58,6 +63,13 @@ func run(args []string, out io.Writer) error {
 	if args[0] == "validate" {
 		_, err := fmt.Fprintf(out, "Valid agent: %s\n", manifest.Metadata.Name)
 		return err
+	}
+	if args[0] == "render-job" {
+		job, err := contract.RenderJob(manifest, namespace, jobName, deadline)
+		if err != nil {
+			return err
+		}
+		return writeJSON(out, job)
 	}
 	list, err := contract.Render(manifest, namespace)
 	if err != nil {

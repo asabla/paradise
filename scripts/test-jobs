@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+./scripts/local status >/dev/null
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+tmp=$(mktemp -d)
+ns=''
+cleanup() {
+  result=$?
+  if [[ -n $ns ]]; then
+    if ((result!=0)); then kubectl -n "$ns" get jobs,pods -o wide || true; fi
+    kubectl delete namespace "$ns" --timeout=2m || result=1
+  fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata:
+  generateName: paradise-job-test-
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+YAML
+)
+k=(kubectl -n "$ns")
+"${k[@]}" create -f config/job/namespace.yaml
+"${k[@]}" create configmap job-checkpoint --from-literal=value=retained
+registry="paradise-$(cut -c1-8 .paradise-local/id)-registry"
+port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).HostPort}}' "$registry")
+repo="127.0.0.1:$port/job-fixture"
+go build -o "$tmp/paradise" ./cmd/paradise
+for target in completed waiting; do
+  docker build -q --target "$target" -t "$repo:$target" integration/jobs
+  docker push "$repo:$target" >/dev/null
+  digest=$(docker inspect "$repo:$target" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
+  jq --arg image "$registry:5000/job-fixture@$digest" '.spec.framework="custom" | .spec.image=$image' \
+    examples/document-assistant.json > "$tmp/$target.json"
+done
+submit() {
+  local name=$1 seconds=$2 program=$3
+  "$tmp/paradise" render-job --namespace "$ns" --name "$name" --timeout-seconds "$seconds" "$tmp/$program.json" |
+    "${k[@]}" create -f -
+}
+submit success 90 completed
+"${k[@]}" wait --for=condition=Complete job/success --timeout=90s
+test "$("${k[@]}" logs job/success)" = fixture-complete
+
+submit timeout 10 waiting
+"${k[@]}" wait --for=condition=Failed job/timeout --timeout=90s
+"${k[@]}" get job/timeout -o json |
+  jq -e 'any(.status.conditions[]; .type=="Failed" and .reason=="DeadlineExceeded") and (.status.active // 0)==0' >/dev/null
+
+submit cancelled 120 waiting
+# The Job controller creates its Pod asynchronously.
+"${k[@]}" wait --for='jsonpath={.status.active}=1' job/cancelled --timeout=90s
+"${k[@]}" wait --for=condition=Ready pod -l batch.kubernetes.io/job-name=cancelled --timeout=90s
+"${k[@]}" delete job/cancelled --cascade=foreground --timeout=90s
+"${k[@]}" get pods -l batch.kubernetes.io/job-name=cancelled -o json | jq -e '.items==[]' >/dev/null
+"${k[@]}" get jobs -o json | jq -e '([.items[].metadata.name] | sort)==["success","timeout"]' >/dev/null
+test "$("${k[@]}" get cm/job-checkpoint -o jsonpath='{.data.value}')" = retained
