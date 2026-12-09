@@ -94,3 +94,16 @@ the same name gives it a new UID.
 
 [Provision the project namespace](project-isolation.md) from the same
 administrator-controlled project mapping.
+
+Read `GET /v1/projects/{project}/agents/{agent}/revisions` with a rollout
+status grant to discover the runtime images deployed for that Agent. A row is
+a retained Kubernetes ReplicaSet, identified by UID. Its revision number comes
+from the Deployment controller and can change on rollback. ReplicaSet cleanup
+can remove history. Promotion evidence and immutable release records have
+their own lifecycle.
+
+The API follows the Agent and Deployment controller references before returning
+rows. A label match alone grants no visibility. Missing or foreign Deployments
+yield an empty page for an authorized Agent. A stale ReplicaSet observation
+has a null ready replica count. Continue through pages containing a `next`
+cursor, including an empty page produced by ownership filtering.

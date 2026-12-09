@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Called with the authorized project's existing Agent; no project credentials are logged.
+set -euo pipefail
+tmp=${1:?}
+alpha=${2:?}
+beta=${3:?}
+api=http://127.0.0.1:13222/v1/projects
+for ns in "$alpha" "$beta"; do
+  k=(kubectl -n "$ns")
+  agent=$("${k[@]}" get agent/shared -o jsonpath='{.metadata.uid}')
+  "${k[@]}" create --dry-run=client -f dev/network/peer.yaml -o json |
+   jq --arg uid "$agent" '
+   .spec.containers[0].name="runtime" |
+   {apiVersion:"apps/v1",kind:"Deployment",metadata:{name:"shared",ownerReferences:[{apiVersion:"agents.paradise.dev/v1alpha1",kind:"Agent",name:"shared",uid:$uid,controller:true}]},
+   spec:{replicas:1,selector:{matchLabels:{"agents.paradise.dev/uid":$uid}},template:{metadata:{labels:{"agents.paradise.dev/uid":$uid}},spec:.spec}}}' |
+   "${k[@]}" create -f -
+  "${k[@]}" rollout status deployment/shared --timeout=2m
+done
+# Replace the peer with the known-ready, digest-pinned reference image built
+# by scripts/local. Change its entrypoint and image in a single rollout.
+first_image=$(kubectl -n "$alpha" get deploy shared -o jsonpath='{.spec.template.spec.containers[0].image}')
+second_image=$(kubectl -n paradise-local get deploy document-assistant -o jsonpath='{.spec.template.spec.containers[0].image}')
+[[ $first_image == *@sha256:* && $second_image == *@sha256:* && ${first_image##*@} != "${second_image##*@}" ]]
+patch=$(jq -nc --arg image "$second_image" '[
+  {op:"replace",path:"/spec/template/spec/containers/0/image",value:$image},
+  {op:"remove",path:"/spec/template/spec/containers/0/command"}]')
+kubectl -n "$alpha" patch deploy/shared --type=json -p "$patch"
+kubectl -n "$alpha" rollout status deployment/shared --timeout=2m
+alpha_uid=$(kubectl -n "$alpha" get agent/shared -o jsonpath='{.metadata.uid}')
+# A second controller owns a ReplicaSet with the same Agent label. Filtering by label alone would disclose it.
+kubectl -n "$alpha" get deploy shared -o json |
+ jq 'del(.metadata.uid,.metadata.resourceVersion,.metadata.managedFields,.metadata.generation,.metadata.creationTimestamp,.metadata.ownerReferences,.metadata.annotations,.status)
+ | .metadata.name="unrelated" | .spec.selector.matchLabels.unrelated="true" | .spec.template.metadata.labels.unrelated="true" | .spec.replicas=0' |
+ kubectl -n "$alpha" create -f -
+for ((i=0;i<30;i++)); do
+  count=$(kubectl -n "$alpha" get rs -l "agents.paradise.dev/uid=$alpha_uid" -o json | jq '.items|length')
+  [[ $count == 3 ]] && break
+  sleep 1
+done
+test "$count" = 3
+url="$api/alpha/agents/shared/revisions"
+cursor=''
+> "$tmp/revisions"
+for ((i=0;i<5;i++)); do
+  params=(--get --data-urlencode limit=1)
+  [[ -z $cursor ]] || params+=(--data-urlencode "cursor=$cursor")
+  curl -fsS --config "$tmp/alice.curl" "${params[@]}" "$url" > "$tmp/revision-page"
+  jq -c '.items[]' "$tmp/revision-page" >> "$tmp/revisions"
+  cursor=$(jq -r '.next // ""' "$tmp/revision-page")
+  [[ -n $cursor ]] || break
+  status=$(curl -sS -o "$tmp/revision-error" -w '%{http_code}' --config "$tmp/alice.curl" --get --data-urlencode "cursor=$cursor" "$api/beta/agents/shared/revisions")
+  test "$status" = 400
+done
+test -z "$cursor"
+jq -se --arg first "$first_image" --arg second "$second_image" \
+  'sort_by(.revision)|map({revision,image})==[{revision:1,image:$first},{revision:2,image:$second}]' "$tmp/revisions" >/dev/null
+curl -fsS --config "$tmp/alice.curl" "$api/beta/agents/shared/revisions" | jq -e --arg first "$first_image" '(.items|length)==1 and .items[0].revision==1 and .items[0].image==$first' >/dev/null
+# Bob has a run grant in alpha and no role in beta.
+jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/bob.token" > "$tmp/bob.curl"
+status=$(curl -sS -o "$tmp/revision-error" -w '%{http_code}' --config "$tmp/bob.curl" "$api/beta/agents/shared/revisions")
+test "$status" = 403
