@@ -109,3 +109,5 @@ Run `paradise rollback AGENT` to inspect the source Agent UID, current routing r
 ```
 
 After reviewing the target, run `paradise rollback --apply reviewed.json AGENT`. The API rechecks the live worker, signed evidence, operator grant and evaluation decision. It returns the accepted routing revision. An existing session continues on its pinned worker. After an ambiguous response, retry the same reviewed decision or inspect the current revision.
+
+On the Agent's Releases page, project operators can inspect the current routing revision and review a previous release. The review shows its image digest, provenance and evaluation decision. Type the release UID to enable the final action. Refresh after a conflict or an unavailable response to see the committed routing state.

@@ -73,3 +73,5 @@ main dd { overflow-wrap: anywhere; }
 .deployment-form details label { margin-block: var(--paradise-space-md); }
 .deployment-form button { justify-self: start; }
 .deployment-form p { margin: 0; color: var(--paradise-text-muted); }
+[data-rollback] select { max-width: 100%; }
+[data-rollback] [data-route], [data-rollback] dd { overflow-wrap: anywhere; }

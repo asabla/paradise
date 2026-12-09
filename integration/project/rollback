@@ -29,6 +29,8 @@ SQL
  second=$(decision "$r2" "$w2" 1 "$image2" "$proof2")
  test "$(promote_fixture "$r2" "$w2" 1 "$image2" "$proof2" "$second")" = 2
  decision "$r1" "$w1" 2 "$image1" "$proof1" > "$tmp/rollback-decision"
+ "${k[@]}" apply -f config/project-reader/role.yaml
+ "${k[@]}" create rolebinding rollback-portal-read --role=paradise-project-reader --serviceaccount="$ns:source-api"
  "${k[@]}" apply -f config/project-reader/rollback-role.yaml
  "${k[@]}" create rolebinding rollback-api --role=paradise-rollback-reader --serviceaccount="$ns:source-api"
 }
@@ -57,5 +59,12 @@ exercise_rollback(){
  test "$(sql route_owner rollback_test -c "SELECT current_release FROM paradise_routing.agents WHERE agent='$agent'")" = "$r1"
  test "$(sql route_owner rollback_test -c 'SELECT count(*) FROM paradise_gate.rollbacks')" = 1
  test "$(sql postgres deployment_audit -c "SELECT count(DISTINCT result) FROM paradise_audit.lifecycle_events WHERE target_uid='$agent' AND operation='agent.rollback' AND project='alpha' AND result IN ('received','accepted','conflict')")" = 3
+ if [[ ${PARADISE_ROLLBACK_BROWSER:-} == 1 ]]; then
+   local hash="sha256:$(printf '%064d' 1)"
+   decision "$r2" "$w2" 3 "$image2" "$proof2" > "$tmp/next-rollback"
+   (cd quality && PARADISE_ROLLBACK_TOKEN="$tmp/rollback.token" PARADISE_ROLLBACK_TARGET="$r2" npx --no-install playwright test rollback-live.spec.ts)
+   test "$(sql route_owner rollback_test -c "SELECT current_release FROM paradise_routing.agents WHERE agent='$agent'")" = "$r2"
+   test "$(sql route_owner rollback_test -c 'SELECT count(*) FROM paradise_gate.rollbacks')" = 2
+ fi
  grant developer
 }
