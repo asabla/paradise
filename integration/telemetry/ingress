@@ -15,10 +15,8 @@ jq --rawfile pw "$tmp/test-password" --arg owner "$owner" --arg other "$other" '
  .users=[.users[0] as $base|["alice","bob"]|to_entries[] as $u|$base|.username=$u.value|.email=($u.value+"@example.invalid")|
  .id=([$owner,$other][$u.key])|.credentials[0].value=$pw] |
  .clients[0].protocolMappers[0].config["included.custom.audience"]="paradise-traces"' dev/realm.json > "$tmp/realm.json"
-identity_container=$(docker create -p 127.0.0.1::8080 quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43 start-dev --import-realm)
-# Copy the fixture into the private container with readable file permissions.
 chmod 644 "$tmp/realm.json"
-docker cp "$tmp/realm.json" "$identity_container:/opt/keycloak/data/import/realm.json"
+identity_container=$(docker create --mount "type=bind,source=$tmp/realm.json,target=/opt/keycloak/data/import/realm.json,readonly" -p 127.0.0.1::8080 quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43 start-dev --import-realm)
 docker start "$identity_container" >/dev/null
 port_of(){ docker inspect -f "{{(index (index .NetworkSettings.Ports \"$2/tcp\") 0).HostPort}}" "$1"; }
 issuer="http://127.0.0.1:$(port_of "$identity_container" 8080)/realms/paradise-local"
@@ -39,8 +37,7 @@ service:
     traces: {receivers: [otlp], exporters: [debug]}
 YAML
 chmod 644 "$tmp/collector.yaml"
-collector_container=$(docker create -p 127.0.0.1::4318 ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector@sha256:5dfb40297a8da893e4e9b6b98d3ddbdd9082f73611170d6381e355e08b235334 --config=/etc/otelcol/config.yaml)
-docker cp "$tmp/collector.yaml" "$collector_container:/etc/otelcol/config.yaml"
+collector_container=$(docker create --mount "type=bind,source=$tmp/collector.yaml,target=/etc/otelcol/config.yaml,readonly" -p 127.0.0.1::4318 ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector@sha256:5dfb40297a8da893e4e9b6b98d3ddbdd9082f73611170d6381e355e08b235334 --config=/etc/otelcol/config.yaml)
 docker start "$collector_container" >/dev/null
 collector="http://127.0.0.1:$(port_of "$collector_container" 4318)/v1/traces"
 jq -n --arg a "$owner" --arg b "$other" --arg i "$issuer" '{projects:{alpha:{namespace:"alpha",assignments:[$a,$b|{issuer:$i,subject:.,role:"developer"}]}}}' > "$tmp/projects.json"
