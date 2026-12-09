@@ -19,6 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -60,21 +61,32 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	manifest := contract.Manifest{APIVersion: contract.APIVersion, Kind: "Agent", Metadata: contract.Metadata{Name: agent.Name}, Spec: agent.Spec}
 	desired, err := contract.RenderOwned(manifest, agent.Namespace, string(agent.UID))
 	if err != nil {
-		return ctrl.Result{}, r.status(ctx, &agent, false, "InvalidSpec", err.Error())
+		return ctrl.Result{}, r.status(ctx, &agent, "", false, "InvalidSpec", err.Error())
 	}
 	owner := metav1.NewControllerRef(&agent, agents.GroupVersion.WithKind("Agent"))
 	// Background garbage collection is sufficient. The controller needs no finalizer permission.
 	owner.BlockOwnerDeletion = nil
 	var deployment apps.Deployment
+	var account metav1.OwnerReference
 	for _, item := range desired.Items {
-		applied, err := r.sync(ctx, item, *owner)
+		refs := []metav1.OwnerReference{*owner}
+		if item["kind"] != "ServiceAccount" {
+			if account.UID == "" {
+				return ctrl.Result{}, errors.New("runtime account must be reconciled before workload dependents")
+			}
+			refs = append(refs, account)
+		}
+		applied, err := r.sync(ctx, item, refs)
 		if err != nil {
 			reason := "ReconcileError"
 			if errors.Is(err, errForeign) {
 				reason = "OwnershipConflict"
 			}
-			statusErr := r.status(ctx, &agent, false, reason, fmt.Sprintf("Cannot reconcile %s %s", item["kind"], agent.Name))
+			statusErr := r.status(ctx, &agent, "", false, reason, fmt.Sprintf("Cannot reconcile %s %s", item["kind"], agent.Name))
 			return ctrl.Result{}, errors.Join(err, statusErr)
+		}
+		if applied.GetKind() == "ServiceAccount" {
+			account = metav1.OwnerReference{APIVersion: "v1", Kind: "ServiceAccount", Name: applied.GetName(), UID: applied.GetUID()}
 		}
 		if applied.GetKind() == "Deployment" {
 			// Evaluate the status returned by this exact write, including its workload generation.
@@ -91,14 +103,14 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		deployment.Status.AvailableReplicas == deployment.Status.Replicas && deployment.Status.ReadyReplicas == deployment.Status.Replicas
 	if agent.Spec.Suspended {
 		if settled && (deployment.Status.TerminatingReplicas == nil || *deployment.Status.TerminatingReplicas == 0) {
-			return ctrl.Result{RequeueAfter: time.Minute}, r.status(ctx, &agent, false, "Suspended", "Service scaled to zero")
+			return ctrl.Result{RequeueAfter: time.Minute}, r.status(ctx, &agent, account.UID, false, "Suspended", "Service scaled to zero")
 		}
-		return ctrl.Result{RequeueAfter: 2 * time.Second}, r.status(ctx, &agent, false, "Suspending", "Waiting for service scale-down")
+		return ctrl.Result{RequeueAfter: 2 * time.Second}, r.status(ctx, &agent, account.UID, false, "Suspending", "Waiting for service scale-down")
 	}
 	if !settled {
-		return ctrl.Result{RequeueAfter: 10 * time.Second}, r.status(ctx, &agent, false, "Progressing", "Waiting for the current workload generation to become ready")
+		return ctrl.Result{RequeueAfter: 10 * time.Second}, r.status(ctx, &agent, account.UID, false, "Progressing", "Waiting for the current workload generation to become ready")
 	}
-	return ctrl.Result{RequeueAfter: time.Minute}, r.status(ctx, &agent, true, "Available", "All requested replicas passed the health probe")
+	return ctrl.Result{RequeueAfter: time.Minute}, r.status(ctx, &agent, account.UID, true, "Available", "All requested replicas passed the health probe")
 }
 
 func controlledBy(obj metav1.Object, owner metav1.OwnerReference) bool {
@@ -106,7 +118,7 @@ func controlledBy(obj metav1.Object, owner metav1.OwnerReference) bool {
 	return ref != nil && ref.UID == owner.UID && ref.Name == owner.Name && ref.Kind == owner.Kind && ref.APIVersion == owner.APIVersion
 }
 
-func (r *reconciler) sync(ctx context.Context, item contract.Object, owner metav1.OwnerReference) (*unstructured.Unstructured, error) {
+func (r *reconciler) sync(ctx context.Context, item contract.Object, owners []metav1.OwnerReference) (*unstructured.Unstructured, error) {
 	// Use the same JSON representation as the CLI. Unstructured normalizes numbers for Kubernetes.
 	raw, err := json.Marshal(item)
 	if err != nil {
@@ -116,7 +128,7 @@ func (r *reconciler) sync(ctx context.Context, item contract.Object, owner metav
 	if err := desired.UnmarshalJSON(raw); err != nil {
 		return nil, err
 	}
-	desired.SetOwnerReferences([]metav1.OwnerReference{owner})
+	desired.SetOwnerReferences(owners)
 	var live unstructured.Unstructured
 	live.SetGroupVersionKind(desired.GroupVersionKind())
 	key := client.ObjectKeyFromObject(&desired)
@@ -128,7 +140,7 @@ func (r *reconciler) sync(ctx context.Context, item contract.Object, owner metav
 	if err != nil {
 		return nil, err
 	}
-	if !controlledBy(&live, owner) {
+	if !controlledBy(&live, owners[0]) {
 		return nil, fmt.Errorf("%w: %s %s", errForeign, desired.GetKind(), key)
 	}
 	if !live.GetDeletionTimestamp().IsZero() {
@@ -140,8 +152,9 @@ func (r *reconciler) sync(ctx context.Context, item contract.Object, owner metav
 	return &desired, r.client.Apply(ctx, client.ApplyConfigurationFromUnstructured(&desired), client.FieldOwner(fieldManager), client.ForceOwnership)
 }
 
-func (r *reconciler) status(ctx context.Context, agent *agents.Agent, ready bool, reason, message string) error {
+func (r *reconciler) status(ctx context.Context, agent *agents.Agent, account types.UID, ready bool, reason, message string) error {
 	previous := agent.DeepCopy().Status
+	agent.Status.RuntimeAccountUID = account
 	condition := metav1.ConditionFalse
 	agent.Status.SupportedCapabilities = nil
 	if ready {

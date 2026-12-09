@@ -163,6 +163,11 @@ spec:
                 format: int64
                 minimum: 0
                 type: integer
+              runtimeAccountUID:
+                description: |-
+                  RuntimeAccountUID identifies the account that co-owns the runtime resources.
+                  The controller sets it after reconciling all ownership references.
+                type: string
               supportedCapabilities:
                 description: |-
                   SupportedCapabilities lists verified runtime capabilities for that generation.

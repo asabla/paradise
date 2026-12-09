@@ -5,6 +5,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 var GroupVersion = schema.GroupVersion{Group: "agents.paradise.dev", Version: "v1alpha1"}
@@ -32,6 +33,9 @@ type AgentStatus struct {
 	// ObservedGeneration identifies the spec generation used for this observation.
 	// +kubebuilder:validation:Minimum=0
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// RuntimeAccountUID identifies the account that co-owns the runtime resources.
+	// The controller sets it after reconciling all ownership references.
+	RuntimeAccountUID types.UID `json:"runtimeAccountUID,omitempty"`
 	// SupportedCapabilities lists verified runtime capabilities for that generation.
 	// Omission means there are no verified capabilities to advertise.
 	// +listType=set
