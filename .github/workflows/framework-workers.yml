@@ -1,0 +1,34 @@
+name: BYOC framework conformance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/framework-workers.yml'
+      - 'examples/framework-workers/**'
+      - 'cmd/paradise-reference-runtime/**'
+      - 'internal/runtimehost/**'
+      - 'internal/identity/**'
+      - 'internal/project/policy.go'
+      - 'api/runtime/v1/**'
+      - 'integration/runtime/**'
+      - 'scripts/test-runtime-pod'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  framework:
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [crewai, llamaindex]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: .go-version
+      - uses: ./.github/actions/local-tools
+      - run: ./scripts/local up
+      - run: ./scripts/test-runtime-pod "${{ matrix.name }}"
+      - if: always()
+        run: ./scripts/local down
