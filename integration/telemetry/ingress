@@ -107,6 +107,7 @@ curl -fsS --config "$tmp/alice.curl" "$runtime_url/$run" | jq -e '.state=="pause
 test "$(read_trace alice alpha)" = 200
 jq -e --arg t "$trace" '.traceId==$t and (.observations|length)==2 and ([.observations[].category]|map(select(.=="neutral"))|length)==1' "$tmp/read-result" >/dev/null
 if grep -q 'fixture-content-omit' "$tmp/read-result"; then exit 1; fi
+(source integration/evaluation/feedback)
 test "$(read_trace bob alpha)" = 404
 test "$(read_trace alice beta)" = 403
 docker exec "$container" pg_dump -a -n paradise_trace -U alpha_owner alpha_state > "$tmp/stored-trace"
