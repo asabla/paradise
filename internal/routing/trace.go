@@ -11,6 +11,12 @@ import (
 
 var ErrRunNotFound = errors.New("run binding unavailable")
 
+// RecordRun commits the original run only when the observed route still matches the project database.
+func (s *Store) RecordRun(ctx context.Context, agent, session, pod, instance, run string, caller identity.Principal) error {
+	_, err := s.conn.Exec(ctx, "SELECT paradise_trace.record_run($1,$2,$3,$4,$5,$6,$7)", agent, session, pod, instance, run, caller.Issuer, caller.Subject)
+	return err
+}
+
 // TraceBinding uses a separate login with only access to the owner-scoped lookup.
 func TraceBinding(ctx context.Context, file, project, run string, caller identity.Principal) (telemetry.Binding, error) {
 	c, err := connect(ctx, file)
@@ -25,4 +31,9 @@ func TraceBinding(ctx context.Context, file, project, run string, caller identit
 		return telemetry.Binding{}, ErrRunNotFound
 	}
 	return b, err
+}
+
+func (s *Store) ActivePin(ctx context.Context, agent, session string) (release, worker, pod, incarnation string, err error) {
+	err = s.conn.QueryRow(ctx, "SELECT release_id::text,worker_id::text,pod_id::text,incarnation FROM paradise_trace.active_pin($1,$2)", agent, session).Scan(&release, &worker, &pod, &incarnation)
+	return
 }

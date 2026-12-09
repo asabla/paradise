@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/asabla/paradise/internal/identity"
+	"github.com/asabla/paradise/internal/runproof"
 	"github.com/google/uuid"
 )
 
@@ -43,6 +44,7 @@ type scope struct {
 	principal identity.Principal
 }
 type record struct {
+	originKey string
 	Status
 	lastCompleted json.RawMessage
 	owner         scope
@@ -136,7 +138,7 @@ func (e *Engine) submit(owner scope, in Invocation) (Status, error) {
 		in.Session = uuid.NewString()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &record{Status: Status{ID: uuid.NewString(), Profile: in.Profile, Session: in.Session, State: "running"}, lastCompleted: previous, owner: owner, changed: make(chan struct{}), cancel: cancel}
+	r := &record{originKey: runproof.Random(), Status: Status{ID: uuid.NewString(), Profile: in.Profile, Session: in.Session, State: "running"}, lastCompleted: previous, owner: owner, changed: make(chan struct{}), cancel: cancel}
 	p.runs[r.ID] = r
 	p.order = append(p.order, r.ID)
 	if in.Session != "" {

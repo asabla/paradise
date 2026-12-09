@@ -10,6 +10,8 @@ install_trace_fixture(){
   sql postgres postgres -c 'CREATE ROLE alpha_ingress LOGIN'
   sql alpha_owner alpha_state -v project_name=alpha -v project_database=alpha_state -v writer_role=alpha_writer \
     -v router_role=alpha_router -v ingress_role=alpha_ingress < config/telemetry/runs-v1.sql
+  sql alpha_owner alpha_state -v project_name=alpha -v project_database=alpha_state -v router_role=alpha_router < config/telemetry/origin-v1.sql
+  test "$(sql alpha_router alpha_state -c "SELECT * FROM paradise_trace.active_pin('$route_agent','$session2')")" = "$release2|$worker2|$worker2|container://first"
   expect_routing_error 'query returned no rows' trace_register container://replacement alice
   trace_register container://first alice & local a=$!
   trace_register container://first alice & local b=$!
