@@ -115,6 +115,10 @@ func (s Deployments) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(422, "denied", "artifact_unverified", nil)
 		return
 	}
+	if expected := r.Header.Get("X-Paradise-Expected-Provenance"); expected != "" && expected != evidence.ProvenanceDigest {
+		reply(409, "conflict", "artifact_evidence_changed", nil)
+		return
+	}
 	if current, err := s.Policy.Authorize(ctx, p, op); err != nil || current != ns {
 		if err != nil && !errors.Is(err, ErrDenied) {
 			reply(503, "unavailable", "policy_unavailable", nil)

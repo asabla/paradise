@@ -67,3 +67,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--paradise-sp
 main details { padding-block: var(--paradise-space-md); border-bottom: 1px solid var(--paradise-border); }
 main summary { cursor: pointer; font-weight: var(--paradise-weight-medium); }
 main dd { overflow-wrap: anywhere; }
+
+.deployment-form { display: grid; max-width: 38rem; gap: var(--paradise-space-lg); margin-top: var(--paradise-space-xl); }
+.deployment-form input, .deployment-form select { width: 100%; min-width: 0; }
+.deployment-form details label { margin-block: var(--paradise-space-md); }
+.deployment-form button { justify-self: start; }
+.deployment-form p { margin: 0; color: var(--paradise-text-muted); }
