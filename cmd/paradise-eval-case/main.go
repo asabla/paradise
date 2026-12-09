@@ -90,10 +90,11 @@ func invoke(ctx context.Context, access string, input evaluation.ExecutionInput)
 		Input   json.RawMessage `json:"input"`
 	}{"job", input.Input})
 	b, err := request(ctx, "POST", runs, access, "application/json", bytes.NewReader(payload), 202)
-	var status struct {
+	type runStatus struct {
 		ID, State string
 		Result    json.RawMessage
 	}
+	var status runStatus
 	if err != nil || json.Unmarshal(b, &status) != nil {
 		return nil, "candidate_error"
 	}
@@ -105,7 +106,7 @@ func invoke(ctx context.Context, access string, input evaluation.ExecutionInput)
 	defer ticker.Stop()
 	for {
 		b, err = request(ctx, "GET", runs+"/"+id.String(), access, "", nil, 200)
-		status.Result = nil
+		status = runStatus{}
 		if err != nil || json.Unmarshal(b, &status) != nil || status.ID != id.String() {
 			return nil, "candidate_error"
 		}

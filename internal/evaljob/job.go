@@ -12,6 +12,7 @@ import (
 	evaluation "github.com/asabla/paradise/api/evaluation/v1"
 	"github.com/asabla/paradise/internal/admission"
 	"github.com/asabla/paradise/internal/contract"
+	digest "github.com/opencontainers/go-digest"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	networking "k8s.io/api/networking/v1"
@@ -30,6 +31,10 @@ type Config struct {
 }
 
 func (cfg Config) Job(r evaluation.Receipt, proof admission.Evidence) (*batch.Job, error) {
+	bundle, err := digest.Parse(r.BundleDigest)
+	if err != nil || bundle.Algorithm() != digest.SHA256 || !contract.ValidImage(r.Candidate) {
+		return nil, errors.New("invalid evaluation receipt")
+	}
 	if !contract.ValidImage(cfg.Observer) || r.Candidate != proof.Image || cfg.Proof == "" || proof.ProvenanceDigest != cfg.Proof || r.Cases < 1 || r.Cases > 1000 || cfg.Parallelism < 1 || cfg.Parallelism > 32 || cfg.Retries < 0 || cfg.Retries > 3 || cfg.CaseTimeout < time.Second || cfg.Deadline < cfg.CaseTimeout || cfg.Deadline > 24*time.Hour {
 		return nil, errors.New("invalid execution limits or verified artifact")
 	}
@@ -55,7 +60,7 @@ func (cfg Config) Job(r evaluation.Receipt, proof admission.Evidence) (*batch.Jo
 	pod.Containers[0].Args = []string{"--bundle-digest", r.BundleDigest, "--candidate", r.Candidate, "--timeout", cfg.CaseTimeout.String()}
 	for i := range pod.Volumes {
 		if pod.Volumes[i].Name == "bundle" {
-			pod.Volumes[i].Secret.SecretName = "eval-" + r.BundleDigest[7:47]
+			pod.Volumes[i].Secret.SecretName = "eval-" + bundle.Encoded()[:40]
 		}
 	}
 	return &j, nil
