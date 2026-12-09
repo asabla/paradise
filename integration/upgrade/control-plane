@@ -26,7 +26,7 @@ begin_session(){
   docker build -t "$app_repo:fixture" -f integration/runtime/Dockerfile "$tmp/prior-app"
   docker push "$app_repo:fixture" >/dev/null
   app_digest=$(docker inspect "$app_repo:fixture" | jq -er --arg repo "$app_repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
-  kubectl create --dry-run=client -f integration/runtime/pod.yaml -o json |
+  "${k[@]}" create --dry-run=client -f integration/runtime/pod.yaml -o json |
     jq --arg image "$registry:5000/previous-app@$app_digest" --arg issuer "$issuer" '
     .metadata.name="previous-app" | del(.spec.initContainers) |
     .spec.volumes=[{name:"policy",configMap:{name:"project-policy"}},{name:"issuer-ca",configMap:{name:"site-ca"}}] |
