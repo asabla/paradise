@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+./scripts/local status >/dev/null
+tmp=$(mktemp -d)
+ns=$(kubectl create -f - -o name <<<'{"apiVersion":"v1","kind":"Namespace","metadata":{"generateName":"model-test-","labels":{"pod-security.kubernetes.io/enforce":"restricted"}}}')
+ns=${ns#namespace/}
+k=(kubectl -n "$ns")
+forward=''
+cleanup() {
+  result=$?
+  if [[ -n $forward ]]; then kill "$forward" 2>/dev/null || true; wait "$forward" || true; fi
+  if ((result!=0)); then
+    "${k[@]}" get events --sort-by=.lastTimestamp | tail -24 || true
+    "${k[@]}" logs deploy/local-model --tail=80 || true
+  fi
+  kubectl delete namespace "$ns" --timeout=2m || result=1
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+mkdir "$tmp/weights"
+./scripts/fetch-local-model "$tmp/weights"
+"${k[@]}" apply -f integration/inference/storage.yaml
+"${k[@]}" wait pod/model-loader --for=condition=Ready --timeout=2m
+tar -C "$tmp/weights" -cf - . | "${k[@]}" exec -i model-loader -- tar -C /model -xf -
+"${k[@]}" exec -i model-loader -- sh -ec 'cd /model && sha256sum -c -' < dev/inference/smollm2.sha256
+"${k[@]}" delete pod/model-loader --wait=true --timeout=90s
+"${k[@]}" apply -f dev/inference/vllm.yaml
+"${k[@]}" rollout status deploy/local-model --timeout=14m
+"${k[@]}" port-forward service/local-model 18240:8000 > "$tmp/forward" 2>&1 & forward=$!
+endpoint=http://127.0.0.1:18240
+curl -fsS --retry 12 --retry-connrefused "$endpoint/v1/models" | jq -e 'any(.data[];.id=="smollm2-local")'
+curl -fsS --max-time 90 "$endpoint/v1/chat/completions" -H 'Content-Type: application/json' \
+   -d '{"model":"smollm2-local","messages":[{"role":"user","content":"Name one color."}],"temperature":0,"max_tokens":12}' > "$tmp/result"
+jq -e '.model=="smollm2-local" and (.choices[0].message.content|type=="string" and length>0) and .usage.completion_tokens>0' "$tmp/result"
+test "$(curl -sS -o /dev/null -w '%{http_code}' "$endpoint/v1/chat/completions" -H 'Content-Type: application/json' \
+   -d '{"model":"unregistered","messages":[{"role":"user","content":"hello"}]}')" = 404

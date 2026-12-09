@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# != 1 || ! -d $1 ]]; then echo 'usage: fetch-local-model EXISTING_EMPTY_DIRECTORY' >&2; exit 2; fi
+out=$(cd "$1" && pwd)
+manifest=$(cd "$(dirname "$0")/.." && pwd)/dev/inference/smollm2.sha256
+rev=12fd25f77366fa6b3b4b768ec3050bf629380bac
+if [[ -n $(ls -A "$out") ]]; then echo 'destination must be empty' >&2; exit 1; fi
+stage=$(mktemp -d "$out/.fetch.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+cd "$stage"
+while read -r hash file; do
+  curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 \
+    "https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/resolve/$rev/$file" -o "$file"
+done < "$manifest"
+sha256sum --check "$manifest"
+while read -r hash file; do mv -- "$file" "$out/$file"; done < "$manifest"
