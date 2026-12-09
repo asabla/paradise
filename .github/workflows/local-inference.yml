@@ -1,0 +1,26 @@
+name: Local inference
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/local-inference.yml'
+      - 'dev/inference/**'
+      - 'integration/inference/**'
+      - 'scripts/fetch-local-model'
+      - 'scripts/test-local-inference'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cpu-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: .go-version
+      - uses: ./.github/actions/local-tools
+      - run: ./scripts/local up
+      - run: ./scripts/test-local-inference
+      - if: always()
+        run: if test -s .paradise-local/id; then ./scripts/local down; fi
