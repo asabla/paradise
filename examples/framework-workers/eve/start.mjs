@@ -33,6 +33,9 @@ if (
   throw new Error(
     "Project PostgreSQL database requires verified TLS or loopback",
   );
+const port = env.PARADISE_EVE_PORT || "8081";
+if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535)
+  throw new Error("Invalid Eve listener port");
 const task = process.argv[2] || "serve";
 if (!["serve", "bootstrap"].includes(task))
   throw new Error("Unknown Eve startup mode");
@@ -45,7 +48,7 @@ const args =
         "--host",
         "0.0.0.0",
         "--port",
-        "8081",
+        port,
         ...(env.PARADISE_EVE_SCHEDULER === "true" ? [] : ["--no-schedules"]),
       ];
 const child = spawn(process.execPath, args, {

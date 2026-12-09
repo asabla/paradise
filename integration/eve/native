@@ -58,6 +58,7 @@ spec:
       ports: [{port: 5432, protocol: TCP}]
 YAML
 forward=''
+extra_forward=()
 cleanup(){
   status=$?
   if [[ -n $forward ]]; then kill "$forward" 2>/dev/null || true; fi
@@ -68,7 +69,7 @@ trap cleanup EXIT
 start(){
  "${k[@]}" create -f "$tmp/eve-pod"
  "${k[@]}" wait --for=condition=Ready pod/runtime --timeout=4m
- "${k[@]}" port-forward pod/runtime 19401:8081 19400:8080 > "$tmp/eve-forward" 2>&1 & forward=$!
+ "${k[@]}" port-forward pod/runtime 19401:8081 19400:8080 "${extra_forward[@]}" > "$tmp/eve-forward" 2>&1 & forward=$!
  curl -fsS --retry 8 --retry-connrefused http://127.0.0.1:19401/eve/v1/health | jq -e '.ok==true'
  curl -fsS --data-urlencode client_id=paradise-local-cli --data-urlencode grant_type=password --data-urlencode username=developer --data-urlencode password@"$tmp/eve-pw" \
   http://127.0.0.1:19400/realms/paradise-local/protocol/openid-connect/token|jq -erj .access_token > "$tmp/bob.token"
@@ -80,6 +81,26 @@ api=http://127.0.0.1:19401/eve/v1/session
 test "$(curl -sS -o /dev/null -w '%{http_code}' --json '{"message":"Hello"}' "$api")" = 401
 session=$(curl -fsS --config "$tmp/eve-auth" --json '{"message":"Name one color."}' "$api" |jq -er .sessionId)
 node integration/eve/read-turn.mjs "$api/$session/stream" "$tmp/bob.token" 1
+# Build distinct application output and start a second native deployment while
+# the first session remains open. Both workers use the same project world.
+mkdir -p "$tmp/eve-next/agent/schedules"
+cp -r examples/framework-workers/eve/{agent,Dockerfile,package.json,package-lock.json,start.mjs} "$tmp/eve-next/"
+printf '\nUse a short sentence when replying.\n' >> "$tmp/eve-next/agent/instructions.md"
+cp integration/eve/heartbeat.ts "$tmp/eve-next/agent/schedules/heartbeat.ts"
+docker build -t "$repo:eve-next" "$tmp/eve-next"
+docker push "$repo:eve-next" >/dev/null
+next=$(
+  docker inspect "$repo:eve-next" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]'
+)
+test "$digest" != "$next"
+jq --arg img "$registry:5000/reference-runtime@$next" '
+ .spec.volumes += [{name:"next-tmp",emptyDir:{sizeLimit:"128Mi"}}] |
+ .spec.containers += [(.spec.containers[0]|.name="next"|.image=$img|.readinessProbe.httpGet.port=8082|
+   .env|=map(if .name=="WORKFLOW_POSTGRES_DEPLOYMENT_ID" then .value="fixture-v2" else . end)|
+   .env += [{name:"PARADISE_EVE_PORT",value:"8082"},{name:"PARADISE_EVE_SCHEDULER",value:"true"}]|
+   .volumeMounts|=map(if .name=="eve-tmp" then .name="next-tmp" else . end))]' "$tmp/eve-pod" > "$tmp/eve-pair"
+mv "$tmp/eve-pair" "$tmp/eve-pod"
+extra_forward=(19402:8082)
 first=$("${k[@]}" get pod runtime -o jsonpath='{.metadata.uid}')
 kill "$forward";wait "$forward" || true;forward=''
 "${k[@]}" delete pod runtime --wait --timeout=2m
@@ -87,5 +108,25 @@ start
 test "$("${k[@]}" get pod runtime -o jsonpath='{.metadata.uid}')" != "$first"
 curl -fsS --config "$tmp/eve-auth" --json '{"message":"Name one more."}' "$api/$session" >/dev/null
 node integration/eve/read-turn.mjs "$api/$session/stream" "$tmp/bob.token" 2
-curl -fsS --config "$tmp/eve-auth" -X POST "$api/$session/end" >/dev/null
+# Direct subsequent traffic to the new build. The first deployment remains
+# available for the original stream and its pinned Workflow tasks.
+world(){ "${k[@]}" exec postgres-fixture-0 -- psql -AtqU postgres -d eve_world -c "$1"; }
+test "$(world "SELECT count(*)>0 FROM workflow.workflow_runs WHERE deployment_id='fixture-v1' AND status IN ('running','pending')")" = t
+api=http://127.0.0.1:19402/eve/v1/session
+fresh=$(curl -fsS --config "$tmp/eve-auth" --json '{"message":"Name a color."}' "$api" | jq -er .sessionId)
+test "$fresh" != "$session"
+node integration/eve/read-turn.mjs "$api/$fresh/stream" "$tmp/bob.token" 1
+test "$(world "SELECT count(*)>0 FROM workflow.workflow_runs WHERE deployment_id='fixture-v2'")" = t
+curl -fsS --config "$tmp/eve-auth" --json '{"message":"Name another."}' "$api/$session" >/dev/null
+node integration/eve/read-turn.mjs "$api/$session/stream" "$tmp/bob.token" 3
+for id in "$fresh" "$session"; do
+  curl -fsS --config "$tmp/eve-auth" -X POST "$api/$id/end" >/dev/null
+done
+for ((i=0;i<80;i++)); do
+  if "${k[@]}" logs runtime -c next > "$tmp/next-log" && grep -Fq 'paradise-fixture-schedule' "$tmp/next-log"; then break; fi
+  sleep 1
+done
+grep -Fq 'paradise-fixture-schedule' "$tmp/next-log"
+"${k[@]}" logs runtime -c runtime > "$tmp/first-log"
+if grep -Fq 'paradise-fixture-schedule' "$tmp/first-log"; then exit 1; fi
 test "$("${k[@]}" get configmap paradise-model-budget -o jsonpath='{.data.reserved}')" -gt 0
