@@ -11,8 +11,8 @@ docker push "$repo:eve" >/dev/null
 digest=$(docker inspect "$repo:eve"|jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
 issuer=http://127.0.0.1:8080/realms/paradise-local
 openssl rand -hex 24|tr -d '\n' > "$tmp/eve-pw"
-jq --rawfile pw "$tmp/eve-pw" '.users[0].credentials[0].value=$pw | .clients[0].protocolMappers[0].config["included.custom.audience"]="paradise-runtime"' dev/realm.json > "$tmp/realm"
-subject=$(jq -er .users[0].id "$tmp/realm")
+subject=$(cat /proc/sys/kernel/random/uuid)
+jq --arg subject "$subject" --rawfile pw "$tmp/eve-pw" '.users[0].id=$subject | .users[0].credentials[0].value=$pw | .clients[0].protocolMappers[0].config["included.custom.audience"]="paradise-runtime"' dev/realm.json > "$tmp/realm"
 jq -n --arg s "$subject" --arg i "$issuer" --arg n "$ns" '{projects:{alpha:{namespace:$n,assignments:[{subject:$s,issuer:$i,role:"developer"}]}}}' > "$tmp/policy"
 "${k[@]}" create secret generic runtime-realm --from-file=realm.json="$tmp/realm"
 "${k[@]}" create configmap runtime-policy --from-file=projects.json="$tmp/policy"
