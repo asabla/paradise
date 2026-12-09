@@ -9,6 +9,8 @@ on:
       - 'config/tenancy/**'
       - 'internal/provision/**'
       - 'scripts/test-project-isolation'
+      - 'integration/tenancy/**'
+      - 'config/state/v1.sql'
       - 'config/job/**'
       - 'integration/jobs/**'
       - 'scripts/test-jobs'

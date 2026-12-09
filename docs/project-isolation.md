@@ -52,3 +52,21 @@ approved volumes and per-project database and object-store identities.
 Run `./scripts/test-project-isolation` on a checkout cluster to provision two
 projects and verify token and storage denial, ingress, egress, grant revocation
 and idempotent provisioning with real Pods.
+
+The same check starts a separate PostgreSQL fixture and gives each project Pod
+its own database writer credential. It first verifies that TCP access requires
+an explicit egress grant. Both clients then write the same session ID, restore
+their own checkpoint bytes and receive a database permission denial when they
+try to read the other project's database.
+
+The two-project PostgreSQL fixture delivers a single Secret key to a
+read-only volume. The client reopens that file on each new connection.
+During a rotation the issuer changes the project login, and the old file
+loses access before the kubelet projects the new value. The same Pod can
+authenticate again once the update arrives.
+
+The revocation test disables new logins at PostgreSQL before removing the
+Secret. It checks the other project's access, the absence of cleartext in
+the client Pod specification and logs, and the mount failure for a new Pod
+that requires the missing credential. A deployment that must revoke active
+database sessions also needs to terminate them at the database.

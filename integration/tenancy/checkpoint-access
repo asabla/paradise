@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Called with the two live namespaces created by test-project-isolation.
+set -euo pipefail
+umask 077
+alpha=${1:?}
+beta=${2:?}
+tmp=$(mktemp -d)
+storage=''
+cleanup() {
+  result=$?
+  if [[ -n $storage ]]; then kubectl delete ns "$storage" --timeout=2m || result=1; fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+storage=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata: {generateName: project-data-fixture-}
+YAML
+)
+pg=(kubectl -n "$storage")
+openssl rand -hex 32 > "$tmp/password"
+"${pg[@]}" create secret generic postgres-login --from-file=password="$tmp/password"
+# Use the existing restricted fixture, with one disposable server listening on TCP.
+kubectl create --dry-run=client -n "$storage" -f dev/state/postgres-restore.yaml -o json |
+ jq -s '{apiVersion:"v1",kind:"List",items:map(if .kind=="StatefulSet" then
+      .spec.replicas=1 | .spec.template.spec.containers[0].args=["postgres","-c","listen_addresses=*"]
+    else . end)}' |
+ "${pg[@]}" create -f -
+"${pg[@]}" rollout status statefulset/postgres-fixture --timeout=4m
+pod=postgres-fixture-0
+ip=$("${pg[@]}" get pod "$pod" -o jsonpath='{.status.podIP}')
+image=$("${pg[@]}" get pod "$pod" -o jsonpath='{.spec.containers[0].image}')
+sql(){ "${pg[@]}" exec -i "$pod" -- psql -X -AtqU postgres -v ON_ERROR_STOP=1 "$@"; }
+publish_credential() {
+  kubectl -n "$1" create secret generic scoped-data-login --from-file=password="$2" --dry-run=client -o json |
+    kubectl -n "$1" apply --server-side --field-manager=fixture-issuer -f - >/dev/null
+}
+client_sql() {
+  local ns=$1
+  shift
+  kubectl -n "$ns" exec data-client -- sh -ec '
+    PGPASSWORD=$(cat /run/project-credential/password)
+    export PGPASSWORD
+    exec psql -XAtq "$@"
+  ' sh "$@"
+}
+# The data service accepts connections only from the two labelled fixture clients.
+jq -n --arg a "$alpha" --arg b "$beta" '{
+ apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",metadata:{name:"project-data"},
+ spec:{podSelector:{matchLabels:{app:"postgres-fixture"}},policyTypes:["Ingress"],
+ ingress:[{from:[{namespaceSelector:{matchExpressions:[{key:"kubernetes.io/metadata.name",operator:"In",values:[$a,$b]}]},podSelector:{matchLabels:{app:"project-data-client"}}}],ports:[{port:5432,protocol:"TCP"}]}]}}' |
+ "${pg[@]}" create -f -
+for name in alpha beta; do
+  ns=$alpha
+  [[ $name == alpha ]] || ns=$beta
+  role=${name}_writer
+  db=${name}_state
+  openssl rand -hex 32 | tr -d '\n' > "$tmp/$role"
+  password=$(cat "$tmp/$role")
+  printf "CREATE ROLE %s LOGIN PASSWORD '%s';\n" "$role" "$password" | sql
+  sql -c "CREATE DATABASE $db"
+  sql -d "$db" -v project_name="$name" -v project_database="$db" -v writer_role="$role" < config/state/v1.sql
+  publish_credential "$ns" "$tmp/$role"
+  kubectl -n "$ns" create --dry-run=client -f dev/network/peer.yaml -o json |
+   jq --arg image "$image" --arg ip "$ip" --arg role "$role" --arg db "$db" '
+   .metadata.name="data-client" | .metadata.labels.app="project-data-client" |
+   .spec.securityContext.fsGroup=10001 |
+   .spec.volumes+=[{name:"project-credential",secret:{secretName:"scoped-data-login",defaultMode:288,items:[{key:"password",path:"password"}]}}] |
+   .spec.containers[0] |= (.image=$image|.command=["sleep","900"]|del(.readinessProbe)|
+    .volumeMounts+=[{name:"project-credential",mountPath:"/run/project-credential",readOnly:true}]|
+    .resources={requests:{cpu:"10m",memory:"16Mi"},limits:{cpu:"100m",memory:"64Mi"}}|
+    .env=[{name:"PGHOST",value:$ip},{name:"PGUSER",value:$role},{name:"PGDATABASE",value:$db},
+    {name:"PGCONNECT_TIMEOUT",value:"2"}])' |
+   kubectl -n "$ns" create -f -
+  kubectl -n "$ns" wait --for=condition=Ready pod/data-client --timeout=2m
+  if kubectl -n "$ns" exec data-client -- pg_isready -t 2; then echo 'ungranted database egress' >&2; exit 1; fi
+  jq -n --arg ns "$storage" '{
+   apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",metadata:{name:"approved-checkpoint-store"},
+   spec:{podSelector:{matchLabels:{app:"project-data-client"}},policyTypes:["Egress"],
+   egress:[{to:[{namespaceSelector:{matchLabels:{"kubernetes.io/metadata.name":$ns}},podSelector:{matchLabels:{app:"postgres-fixture"}}}],ports:[{port:5432,protocol:"TCP"}]}]}}' |
+   kubectl -n "$ns" create -f -
+  for ((i=0;i<20;i++)); do
+    if kubectl -n "$ns" exec data-client -- pg_isready -t 2; then break; fi
+    sleep 1
+  done
+  # The same session key in both projects must restore different bytes.
+  stmt="SELECT paradise_state.append_checkpoint('shared','32100000-0000-4000-8000-000000000001',0,'fixture',1,convert_to('$name','UTF8'),NULL,NULL)"
+  [[ $(client_sql "$ns" -c "$stmt") == 1 ]]
+done
+for name in alpha beta; do
+  ns=$alpha; other=beta
+  if [[ $name == beta ]]; then ns=$beta; other=alpha; fi
+  stmt="SELECT convert_from(payload,'UTF8') FROM paradise_state.checkpoints WHERE session_id='shared' AND revision=1"
+  [[ $(client_sql "$ns" -c "$stmt") == "$name" ]]
+  if client_sql "$ns" -d "${other}_state" -c "$stmt" > "$tmp/denial" 2>&1; then echo 'read another project database' >&2; exit 1; fi
+  grep -F "permission denied for database \"${other}_state\"" "$tmp/denial" >/dev/null
+done
+
+# Rotate one real role. The old file must fail at the server before publishing
+# the replacement Secret. Reopen the projected file for each new connection.
+uid=$(kubectl -n "$alpha" get pod/data-client -o jsonpath='{.metadata.uid}')
+openssl rand -hex 32 | tr -d '\n' > "$tmp/rotated"
+printf "ALTER ROLE alpha_writer PASSWORD '%s';\n" "$(cat "$tmp/rotated")" | sql
+if client_sql "$alpha" -c 'SELECT current_user' > "$tmp/denial" 2>&1; then
+  echo 'database accepted the prior credential after rotation' >&2
+  exit 1
+fi
+grep -F 'password authentication failed' "$tmp/denial" >/dev/null
+publish_credential "$alpha" "$tmp/rotated"
+for ((i=0;i<90;i++)); do
+  if result=$(client_sql "$alpha" -c 'SELECT current_user' 2>"$tmp/connect") && [[ $result == alpha_writer ]]; then break; fi
+  sleep 2
+done
+test "$(client_sql "$alpha" -c 'SELECT current_user')" = alpha_writer
+test "$(kubectl -n "$alpha" get pod/data-client -o jsonpath='{.metadata.uid}')" = "$uid"
+
+# Revoke at the issuer before deleting the delivery object. Existing clients
+# might still hold the old bytes. The other project keeps its original grant.
+sql -c 'ALTER ROLE alpha_writer NOLOGIN'
+if client_sql "$alpha" -c 'SELECT current_user' > "$tmp/denial" 2>&1; then
+  echo 'database accepted a new login after revocation' >&2
+  exit 1
+fi
+grep -F 'is not permitted to log in' "$tmp/denial" >/dev/null
+test "$(client_sql "$beta" -c 'SELECT current_user')" = beta_writer
+kubectl -n "$alpha" delete secret/scoped-data-login
+k=(kubectl -n "$alpha")
+"${k[@]}" get pod data-client -o json > "$tmp/workload"
+"${k[@]}" logs data-client > "$tmp/client-log"
+for value in alpha_writer beta_writer rotated; do
+  if grep -Fqf "$tmp/$value" "$tmp/workload" "$tmp/client-log"; then
+    echo 'credential value visible in workload manifest or logs' >&2
+    exit 1
+  fi
+done
+# A new workload requiring the missing key must remain unstarted.
+missing=$(jq 'del(.metadata,.status,.spec.nodeName)|.metadata={name:"missing-credential"}' "$tmp/workload" |
+  "${k[@]}" create -f - -o jsonpath='{.metadata.uid}')
+for ((i=0;i<60;i++)); do
+  if "${k[@]}" get events --field-selector "involvedObject.uid=$missing,reason=FailedMount" -o json |
+    jq -e 'any(.items[];.message|contains("scoped-data-login") and contains("not found"))' >/dev/null; then break; fi
+  sleep 2
+done
+test "$i" -lt 60
+"${k[@]}" get pod missing-credential -o json |
+  jq -e '.status.phase=="Pending" and all(.status.containerStatuses[]?;(.containerID // "")=="")' >/dev/null

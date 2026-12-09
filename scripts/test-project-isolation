@@ -85,3 +85,5 @@ expect "$alpha" "$b_ip" "$beta"
 expect "$beta" "$a_ip" unreachable
 kubectl -n "$alpha" delete netpol/approved-test-peer
 expect "$alpha" "$b_ip" unreachable
+
+./integration/tenancy/checkpoint-access "$alpha" "$beta"
