@@ -8,9 +8,15 @@ spec:
   egress: []
 ---
 apiVersion: v1
+kind: ServiceAccount
+metadata: {name: build}
+automountServiceAccountToken: false
+---
+apiVersion: v1
 kind: Pod
 metadata: {name: build}
 spec:
+  serviceAccountName: build
   automountServiceAccountToken: false
   restartPolicy: Never
   activeDeadlineSeconds: 240
