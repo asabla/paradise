@@ -16,8 +16,15 @@ for ns in "$alpha" "$beta"; do
    "${k[@]}" create -f -
   "${k[@]}" rollout status deployment/shared --timeout=2m
 done
-# A second Pod template revision creates another owned ReplicaSet.
-kubectl -n "$alpha" set env deploy/shared FIXTURE_REVISION=second
+# Replace the peer with the known-ready, digest-pinned reference image built
+# by scripts/local. Change its entrypoint and image in a single rollout.
+first_image=$(kubectl -n "$alpha" get deploy shared -o jsonpath='{.spec.template.spec.containers[0].image}')
+second_image=$(kubectl -n paradise-local get deploy document-assistant -o jsonpath='{.spec.template.spec.containers[0].image}')
+[[ $first_image == *@sha256:* && $second_image == *@sha256:* && ${first_image##*@} != "${second_image##*@}" ]]
+patch=$(jq -nc --arg image "$second_image" '[
+  {op:"replace",path:"/spec/template/spec/containers/0/image",value:$image},
+  {op:"remove",path:"/spec/template/spec/containers/0/command"}]')
+kubectl -n "$alpha" patch deploy/shared --type=json -p "$patch"
 kubectl -n "$alpha" rollout status deployment/shared --timeout=2m
 alpha_uid=$(kubectl -n "$alpha" get agent/shared -o jsonpath='{.metadata.uid}')
 # A second controller owns a ReplicaSet with the same Agent label. Filtering by label alone would disclose it.
@@ -45,5 +52,10 @@ for ((i=0;i<5;i++)); do
   test "$status" = 400
 done
 test -z "$cursor"
-jq -se 'length==2 and (map(.revision)|sort)==[1,2] and all(.[];.image|contains("@sha256:"))' "$tmp/revisions" >/dev/null
-curl -fsS --config "$tmp/alice.curl" "$api/beta/agents/shared/revisions" | jq -e '(.items|length)==1 and .items[0].revision==1' >/dev/null
+jq -se --arg first "$first_image" --arg second "$second_image" \
+  'sort_by(.revision)|map({revision,image})==[{revision:1,image:$first},{revision:2,image:$second}]' "$tmp/revisions" >/dev/null
+curl -fsS --config "$tmp/alice.curl" "$api/beta/agents/shared/revisions" | jq -e --arg first "$first_image" '(.items|length)==1 and .items[0].revision==1 and .items[0].image==$first' >/dev/null
+# Bob has a run grant in alpha and no role in beta.
+jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/bob.token" > "$tmp/bob.curl"
+status=$(curl -sS -o "$tmp/revision-error" -w '%{http_code}' --config "$tmp/bob.curl" "$api/beta/agents/shared/revisions")
+test "$status" = 403
