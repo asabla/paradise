@@ -63,16 +63,16 @@ jq --arg issuer "$issuer" '
 if [[ -n $framework ]]; then configure_framework; fi
 capabilities=examples/framework-workers/capabilities.json
 durable_sdk=false
-case "$framework" in openai-*|google-adk|microsoft-python) durable_sdk=true ;; esac
+case "$framework" in langgraph|openai-*|google-adk|microsoft-python) durable_sdk=true ;; esac
 code_first=false
+source integration/runtime/model-pod
 if [[ $framework == pydantic || $framework == vercel || $framework == google-adk || $framework == microsoft-python || $framework == openai-* ]]; then
   code_first=true
-  source integration/runtime/model-pod
   configure_model
-  if $durable_sdk; then
-    source integration/runtime/durable-pod
-    configure_durable_session
-  fi
+fi
+if $durable_sdk; then
+  source integration/runtime/durable-pod
+  configure_durable_session
 fi
 start(){
   "${k[@]}" create -f "$tmp/pod"
@@ -137,5 +137,8 @@ test "$status" = 404
 jq -e '.code=="run_or_session_not_found"' "$tmp/result" >/dev/null
 if $durable_sdk; then
   continue_sdk_session
+  if [[ $framework == langgraph ]]; then
+    jq -e '.result.graph=={version:1,turns:2,result:"fixture-history"}' "$tmp/session-two" >/dev/null
+  fi
   test "$("${k[@]}" exec runtime -c worker -- sh -c 'test ! -e /checkpoint/connection && test ! -e /policy/projects.json && echo isolated')" = isolated
 fi

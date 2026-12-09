@@ -45,26 +45,28 @@ async def handle(reader, writer):
 
         async def execute():
             previous = request.get("previous", {}).get("value")
-            if hasattr(application, "run_controlled"):
-                return await application.run_controlled(data["value"], previous, data.get("requireApproval", False), approve)
+            if hasattr(application, "run_checkpointed"):
+                return await application.run_checkpointed(data["value"], request.get("previous"), data.get("requireApproval", False), approve)
             if data.get("requireApproval"):
                 await approve()
             if hasattr(application, "run_with_previous"):
-                return await application.run_with_previous(data["value"], previous)
-            return await application.run(data["value"])
+                value = await application.run_with_previous(data["value"], previous)
+            else:
+                value = await application.run(data["value"])
+            result = {"value": value}
+            if previous is not None:
+                result["previous"] = previous
+            return result
 
         task = asyncio.create_task(execute())
         disconnect = asyncio.create_task(watch_host())
         done, _ = await asyncio.wait([task, disconnect], return_when=asyncio.FIRST_COMPLETED)
         if disconnect in done:
             return
-        value = await task
-        if not isinstance(value, str):
+        result = await task
+        if not isinstance(result.get("value"), str):
             raise ValueError("invalid workflow output")
-        await send(writer, "output", data=value)
-        result = {"value": value}
-        if "previous" in request:
-            result["previous"] = request["previous"]["value"]
+        await send(writer, "output", data=result["value"])
         await send(writer, "result", data=result)
     except (BrokenPipeError, ConnectionResetError):
         pass
