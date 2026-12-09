@@ -119,8 +119,9 @@ grep -F "$trace" "$tmp/collector-output" >/dev/null
 grep -F "$parent" "$tmp/collector-output" >/dev/null
 grep -F 'execute_tool' "$tmp/collector-output" >/dev/null
 if grep -E 'fixture-content-omit|neutral|Bearer |paradise.project.name: Str\(beta\)' "$tmp/collector-output"; then exit 1; fi
+source integration/telemetry/private-retention
 jq '.projects.alpha.assignments=[]' "$tmp/projects.json" > "$tmp/revoked"
 mv "$tmp/revoked" "$tmp/projects.json"
 test "$(post runtime alice "$root")" = 403
 test "$(read_trace alice alpha)" = 403
-sql alpha_owner alpha_state -c "SELECT result FROM paradise_trace.inspections WHERE run_id='$run' ORDER BY result" | paste -sd, | grep -Fx 'denied,missing,read'
+sql alpha_owner alpha_state -c "SELECT DISTINCT result FROM paradise_trace.inspections WHERE run_id='$run' ORDER BY result" | paste -sd, | grep -Fx 'denied,missing,read'

@@ -1,0 +1,25 @@
+# Move the reporter to PostgreSQL-only storage while the collector stays down.
+kill "$trace_pid"
+wait "$trace_pid" || true
+"$tmp/ingress" --inspect --listen 127.0.0.1:19351 --project alpha --trust-domain paradise.test --database "$tmp/trace-db" \
+ --issuer "$issuer" --audience paradise-traces --project-policy "$tmp/projects.json" \
+ --reporter-ca "$tmp/ca.crt" --tls-key-file "$tmp/server.key" --tls-cert-file "$tmp/server.crt" > "$tmp/private-ingress.log" 2>&1 &
+trace_pid=$!
+test "$(post runtime alice "$root")" = 200
+test "$(read_trace alice alpha)" = 200
+jq -e '(.observations|length)==2' "$tmp/read-result" >/dev/null
+
+sql alpha_owner alpha_state -c "ALTER TABLE paradise_trace.inspections ADD CONSTRAINT fixture_audit_unavailable CHECK (result<>'read') NOT VALID"
+test "$(read_trace alice alpha)" = 503
+test ! -s "$tmp/read-result"
+sql alpha_owner alpha_state -c "ALTER TABLE paradise_trace.inspections DROP CONSTRAINT fixture_audit_unavailable"
+
+for login in alpha_ingress alpha_trace_reader; do
+  expect_routing_error 'permission denied for function' sql "$login" alpha_state -c "SELECT paradise_trace.erase_observations('$run')"
+done
+sql alpha_owner alpha_state -c "SELECT paradise_trace.erase_observations('$run')"
+sql alpha_owner alpha_state -c "SELECT paradise_trace.erase_observations('$run')"
+test "$(post runtime alice "$root")" = 204
+test "$(post sandbox alice "$captured")" = 204
+test "$(read_trace alice alpha)" = 200
+jq -e '.observations==[]' "$tmp/read-result" >/dev/null
