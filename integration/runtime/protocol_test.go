@@ -25,7 +25,7 @@ type suite struct {
 }
 type status struct {
 	ID, Session, State, Approval string
-	Result                       map[string]string
+	Result                       map[string]any
 }
 type event struct {
 	Sequence int
@@ -125,7 +125,7 @@ func TestRuntime(t *testing.T) {
 	var fixture struct {
 		First, Next, Job, Service       map[string]any
 		ApprovedEvents, CancelledEvents []string
-		NextResult                      map[string]string
+		NextResult                      map[string]any
 	}
 	if err = json.Unmarshal(raw, &fixture); err != nil {
 		t.Fatal(err)
@@ -174,6 +174,11 @@ func TestRuntime(t *testing.T) {
 	s.call("bob", "POST", runs, fixture.Next, 202, &next)
 	s.stream(runs+"/"+next.ID, 0, 0)
 	s.call("bob", "GET", runs+"/"+next.ID, nil, 200, &observed)
+	if os.Getenv("PARADISE_RUNTIME_TEST_FRAMEWORK") == "langgraph" {
+		fixture.NextResult["graph"] = map[string]any{
+			"version": float64(1), "turns": float64(2), "result": fixture.NextResult["value"],
+		}
+	}
 	if !reflect.DeepEqual(observed.Result, fixture.NextResult) {
 		t.Fatal("session history lost")
 	}

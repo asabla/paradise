@@ -101,7 +101,7 @@ if [[ -n $framework ]]; then
     exit 1
   fi
 fi
-go test -tags=integration -count=1 -timeout=90s ./integration/runtime
+PARADISE_RUNTIME_TEST_FRAMEWORK="$framework" go test -tags=integration -count=1 -timeout=90s ./integration/runtime
 ./integration/runtime/clients/verify
 runs="$PARADISE_RUNTIME_TEST_URL/runtime/v1/projects/alpha/runs"
 if $code_first; then check_model_errors; fi
