@@ -88,6 +88,25 @@ observed 2 False
 "${k[@]}" patch "agent/$agent" --type=merge -p "$(jq -nc --arg i "$image" '{spec:{image:$i}}')"
 observed 3 True
 test "$(children)" = "$original"
+"${k[@]}" create configmap retained-checkpoint --from-literal=revision=fixture-v1
+checkpoint=$(uid configmap/retained-checkpoint)
+"${k[@]}" patch "agent/$agent" --type=merge -p '{"spec":{"replicas":2,"suspended":true}}'
+"${k[@]}" wait "agent/$agent" --for='jsonpath={.status.conditions[?(@.type=="Ready")].reason}=Suspended' --timeout=2m
+observed 4 False
+"${k[@]}" get "deploy/$agent" -o json | jq -e '.spec.replicas==0 and (.status.replicas // 0)==0' >/dev/null
+"${k[@]}" wait --for=delete pod -l "agents.paradise.dev/uid=$owner" --timeout=2m
+test "$(uid "agent/$agent")" = "$owner"
+test "$(children)" = "$original"
+# Restarting the controller while stopped must preserve intent and configured scale.
+"${k[@]}" rollout restart deploy/paradise-controller
+"${k[@]}" rollout status deploy/paradise-controller --timeout=2m
+"${k[@]}" get "agent/$agent" -o json | jq -e '.spec.suspended and .spec.replicas==2' >/dev/null
+"${k[@]}" patch "agent/$agent" --type=merge -p '{"spec":{"suspended":false}}'
+observed 5 True
+"${k[@]}" get "deploy/$agent" -o json | jq -e '.spec.replicas==2 and .status.readyReplicas==2' >/dev/null
+test "$(children)" = "$original"
+test "$(uid configmap/retained-checkpoint)" = "$checkpoint"
+test "$("${k[@]}" get configmap/retained-checkpoint -o jsonpath='{.data.revision}')" = fixture-v1
 "${k[@]}" delete "agent/$agent" --cascade=foreground --timeout=90s
 for resource in sa netpol deploy svc; do
   "${k[@]}" wait --for=delete "$resource/$agent" --timeout=90s

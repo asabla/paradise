@@ -83,6 +83,10 @@ spec:
                 - cpuMillicores
                 - memoryMiB
                 type: object
+              suspended:
+                description: Suspended stops service replicas while retaining the
+                  configured scale.
+                type: boolean
             required:
             - framework
             - image
