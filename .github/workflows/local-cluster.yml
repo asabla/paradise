@@ -23,6 +23,7 @@ on:
       - 'examples/**'
       - 'internal/contract/**'
       - 'scripts/local'
+      - 'scripts/test-postgres-restore'
       - 'scripts/test-recovery'
       - 'integration/recovery/**'
   workflow_dispatch:
@@ -89,6 +90,8 @@ jobs:
         run: ./scripts/test-project-access
       - name: Verify controller ownership, rollout status and recovery
         run: ./scripts/test-controller
+      - name: Restore a known PostgreSQL archive on independent storage
+        run: ./scripts/test-postgres-restore
       - name: Show Kubernetes events on failure
         if: failure()
         run: |
