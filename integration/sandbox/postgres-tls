@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Provision disposable public trust and a distinct PostgreSQL server key.
+set -euo pipefail
+umask 077
+ns=$1 tmp=$2
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Gateway database fixture CA' \
+  -addext 'basicConstraints=critical,CA:TRUE' -keyout "$tmp/db-ca.key" -out "$tmp/db-ca.crt" 2>/dev/null
+openssl req -new -newkey rsa:2048 -nodes -subj '/CN=postgres-fixture' \
+  -keyout "$tmp/db-server.key" -out "$tmp/db-server.csr" 2>/dev/null
+cat > "$tmp/db-server.ext" <<'EXT'
+basicConstraints=critical,CA:FALSE
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:postgres-fixture
+EXT
+openssl x509 -req -days 1 -in "$tmp/db-server.csr" -CA "$tmp/db-ca.crt" -CAkey "$tmp/db-ca.key" \
+  -CAcreateserial -extfile "$tmp/db-server.ext" -out "$tmp/db-server.crt" 2>/dev/null
+# Administrative fixture checks connect over the Pod-local Unix socket.
+cat > "$tmp/pg_hba.conf" <<'HBA'
+local all all trust
+hostnossl all all all reject
+hostssl gateway gateway all scram-sha-256
+HBA
+kubectl -n "$ns" create secret generic database-tls --from-file=server.crt="$tmp/db-server.crt" \
+  --from-file=server.key="$tmp/db-server.key" --from-file=pg_hba.conf="$tmp/pg_hba.conf" --from-file=ca.crt="$tmp/db-ca.crt"
+kubectl -n "$ns" create configmap database-ca --from-file=ca.crt="$tmp/db-ca.crt"
