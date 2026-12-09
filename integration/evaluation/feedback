@@ -5,7 +5,14 @@ password=$(openssl rand -hex 32)
 printf "ALTER ROLE alpha_feedback PASSWORD '%s';\n" "$password" | sql postgres postgres
 printf 'postgres://alpha_feedback:%s@127.0.0.1:%s/alpha_state?sslmode=disable\n' "$password" "$(port_of "$container" 5432)" > "$tmp/feedback-db"
 unset password
-"$tmp/ingress" --feedback --listen 127.0.0.1:19356 --project alpha --database "$tmp/feedback-db" \
+judge_args=()
+if [[ -n ${PARADISE_JUDGE_FIXTURE_TOKEN:-} ]]; then
+  weights="sha256:$(sha256sum dev/inference/smollm2.sha256 | cut -d' ' -f1)"
+  sql alpha_owner alpha_state -v feedback_role=alpha_feedback < config/evaluation/model-judge-v1.sql
+  sql alpha_owner alpha_state -c "INSERT INTO paradise_feedback.judge_policy(model,weights) VALUES('smollm2-local','$weights')"
+  judge_args=(--judge-gateway http://127.0.0.1:18241 --judge-model smollm2-local --judge-weights "$weights" --judge-token-file "$PARADISE_JUDGE_FIXTURE_TOKEN")
+fi
+"$tmp/ingress" "${judge_args[@]}" --feedback --listen 127.0.0.1:19356 --project alpha --database "$tmp/feedback-db" \
  --issuer "$issuer" --audience paradise-traces --project-policy "$tmp/projects.json" \
  --tls-key-file "$tmp/server.key" --tls-cert-file "$tmp/server.crt" > "$tmp/feedback.log" 2>&1 &
 feedback_pid=$!
@@ -27,6 +34,21 @@ sql alpha_owner alpha_state -c "UPDATE paradise_feedback.policy SET per_mille=10
 test "$(annotate alice alpha "$rating")" = 200
 jq -e --arg trace "$trace" '.result=="recorded" and (.trace|gsub("-";""))==$trace and .revision==1 and .judge=="duration-v1" and .passed==true' "$tmp/feedback-result" >/dev/null
 test "$(annotate alice alpha "$rating")" = 409
+if [[ ${#judge_args[@]} -gt 0 ]]; then
+  judge(){
+    curl --cacert "$tmp/ca.crt" --config "$tmp/$1.curl" -sS --json "$2" -o "$tmp/judge-result" -w '%{http_code}' \
+      "https://127.0.0.1:19356/v1/projects/alpha/runs/$run/feedback/judgment"
+  }
+  consent='{"revision":1,"consent":true}'
+  test "$(judge bob "$consent")" = 404
+  test "$(judge alice '{"revision":1,"consent":false}')" = 400
+  test "$(judge alice "$consent")" = 200
+  jq -e --arg hash "$weights" --arg trace "$trace" '.result=="recorded" and .revision==1 and .weights==$hash and
+    .rubric=="feedback-triage-v1" and (.trace|gsub("-";""))==$trace and (.verdict=="ok" or .verdict=="review")' "$tmp/judge-result" >/dev/null
+  cp "$tmp/judge-result" "$tmp/judge-first"
+  test "$(judge alice "$consent")" = 200
+  cmp "$tmp/judge-first" "$tmp/judge-result"
+fi
 expect_routing_error 'permission denied for database' sql alpha_feedback beta_state -c 'SELECT 1'
 expect_routing_error 'permission denied for table' sql alpha_feedback alpha_state -c 'TABLE paradise_feedback.annotations'
 sql alpha_owner alpha_state <<'SQL'
@@ -45,3 +67,7 @@ jq -e '.result=="withdrawn" and .revision==3' "$tmp/feedback-result" >/dev/null
 test "$(annotate alice alpha "$rating")" = 409
 expect_routing_error 'query returned no rows' curate alpha_owner 3
 test "$(sql alpha_owner alpha_state -c "SELECT count(*) FROM paradise_feedback.annotations WHERE verdict IS NOT NULL OR reason IS NOT NULL OR judge_pass IS NOT NULL")" = 0
+if [[ ${#judge_args[@]} -gt 0 ]]; then
+  test "$(judge alice "$consent")" = 404
+  test "$(sql alpha_owner alpha_state -c 'SELECT count(*) FROM paradise_feedback.judgments')" = 0
+fi

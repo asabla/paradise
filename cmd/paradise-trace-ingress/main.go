@@ -33,7 +33,23 @@ func run() error {
 	annotations := flag.Bool("feedback", false, "serve owner-consented annotations with the dedicated feedback login")
 	reader := flag.Bool("read-only", false, "serve audited owner-scoped trace reads with the dedicated reader login")
 	flag.BoolVar(&c.Inspect, "inspect", false, "apply the project sampling and inspection policy before exporting")
+	var judge feedback.Judge
+	flag.StringVar(&judge.Origin, "judge-gateway", "", "approved project model gateway origin")
+	flag.StringVar(&judge.CA, "judge-ca", "", "private model gateway CA")
+	flag.StringVar(&judge.Token, "judge-token-file", "", "project model service credential file")
+	flag.StringVar(&judge.Model, "judge-model", "", "approved model alias")
+	flag.StringVar(&judge.Weights, "judge-weights", "", "approved weight manifest SHA-256 digest")
 	flag.Parse()
+	var configured *feedback.Judge
+	if judge.Origin != "" || judge.CA != "" || judge.Token != "" || judge.Model != "" || judge.Weights != "" {
+		if !*annotations {
+			return errors.New("model judgments require feedback mode")
+		}
+		if err := judge.Configure(); err != nil {
+			return err
+		}
+		configured = &judge
+	}
 	if *cert == "" || *key == "" {
 		return errors.New("configure the listener TLS certificate and key")
 	}
@@ -53,7 +69,7 @@ func run() error {
 			return errors.New("each access mode requires a separate listener and database login")
 		}
 		if *annotations {
-			handler, err = feedback.Handler(c.Verifier, c.Policy, c.Project, c.Database)
+			handler, err = feedback.Handler(c.Verifier, c.Policy, c.Project, c.Database, configured)
 		} else {
 			handler, err = traceingress.Reader(c.Verifier, c.Policy, c.Project, c.Database)
 		}
@@ -70,6 +86,9 @@ func run() error {
 		return err
 	}
 	srv := http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, TLSConfig: tlsConfig}
+	if configured != nil {
+		srv.WriteTimeout = 55 * time.Second
+	}
 	return srv.ListenAndServeTLS(*cert, *key)
 }
 func main() {

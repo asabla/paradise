@@ -24,7 +24,7 @@ type annotation struct {
 	Reason          *string `json:"reason"`
 }
 
-func Handler(verifier *identity.Verifier, policy *project.Policy, name, database string) (http.Handler, error) {
+func Handler(verifier *identity.Verifier, policy *project.Policy, name, database string, judge *Judge) (http.Handler, error) {
 	if name == "" || database == "" || policy == nil || verifier == nil {
 		return nil, errors.New("configure the project, feedback login, policy and verified issuer")
 	}
@@ -32,6 +32,9 @@ func Handler(verifier *identity.Verifier, policy *project.Policy, name, database
 		return nil, err
 	}
 	mux := http.NewServeMux()
+	if judge != nil {
+		judge.register(mux, name, database, policy)
+	}
 	mux.HandleFunc("PUT /v1/projects/{project}/runs/{run}/feedback", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()

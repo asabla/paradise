@@ -33,3 +33,9 @@ func (s *Store) Annotate(ctx context.Context, run uuid.UUID, actor identity.Prin
 	err := s.conn.QueryRow(ctx, "SELECT paradise_feedback.annotate($1,$2,$3,$4,$5,$6,$7,$8)", run, actor.Issuer, actor.Subject, expected, consent, allowRegression, verdict, reason).Scan(&body)
 	return body, err
 }
+
+func (s *Store) Judgment(ctx context.Context, run uuid.UUID, actor identity.Principal, revision int64, model, weights string, ticket uuid.UUID, answer *string) (json.RawMessage, error) {
+	var raw json.RawMessage
+	err := s.conn.QueryRow(ctx, "SELECT paradise_feedback.judge($1,$2,$3,$4,$5,$6,$7,$8)", run, actor.Issuer, actor.Subject, revision, model, weights, ticket, answer).Scan(&raw)
+	return raw, err
+}

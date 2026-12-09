@@ -4,6 +4,9 @@ on:
     paths:
       - '.github/workflows/local-inference.yml'
       - 'dev/inference/**'
+      - 'internal/feedback/**'
+      - 'config/evaluation/model-judge-v1.sql'
+      - 'integration/evaluation/feedback'
       - 'internal/inference/**'
       - 'cmd/paradise-model-gateway/**'
       - 'config/inference/**'
@@ -16,7 +19,7 @@ permissions:
 jobs:
   cpu-model:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
