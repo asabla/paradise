@@ -62,34 +62,45 @@ func Discover(ctx context.Context, issuer, audience string) (*Verifier, error) {
 	})}, nil
 }
 
-func (v *Verifier) authenticate(r *http.Request) (Principal, bool) {
+type verifiedCaller struct {
+	principal Principal
+	expires   time.Time
+}
+
+func (v *Verifier) authenticate(r *http.Request) (verifiedCaller, bool) {
 	values := r.Header.Values("Authorization")
 	if len(values) != 1 {
-		return Principal{}, false
+		return verifiedCaller{}, false
 	}
 	scheme, raw, ok := strings.Cut(values[0], " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || raw == "" {
-		return Principal{}, false
+		return verifiedCaller{}, false
 	}
 	token, err := v.tokens.Verify(r.Context(), raw)
 	if err != nil || token.Subject == "" {
-		return Principal{}, false
+		return verifiedCaller{}, false
 	}
 	var claims struct {
 		Type string `json:"typ"`
 	}
 	if err := token.Claims(&claims); err != nil || claims.Type != "Bearer" {
-		return Principal{}, false
+		return verifiedCaller{}, false
 	}
-	return Principal{Issuer: token.Issuer, Subject: token.Subject}, true
+	return verifiedCaller{Principal{Issuer: token.Issuer, Subject: token.Subject}, token.Expiry}, true
 }
 
 type principalKey struct{}
 
 // Caller returns the principal verified by Authenticated for this request.
 func Caller(ctx context.Context) (Principal, bool) {
-	p, ok := ctx.Value(principalKey{}).(Principal)
-	return p, ok
+	p, ok := ctx.Value(principalKey{}).(verifiedCaller)
+	return p.principal, ok
+}
+
+// ValidUntil bounds streaming responses to the lifetime of the verified token.
+func ValidUntil(ctx context.Context) time.Time {
+	p, _ := ctx.Value(principalKey{}).(verifiedCaller)
+	return p.expires
 }
 
 func (v *Verifier) Authenticated(next http.Handler) http.Handler {

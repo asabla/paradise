@@ -16,6 +16,7 @@ import (
 type Operation string
 
 const (
+	ApproveRun     Operation = "run.approve"
 	ReadDefinition Operation = "agent.read"
 	ReadStatus     Operation = "agent.status.read"
 	Submit         Operation = "agent.submit"
@@ -50,9 +51,10 @@ func (r role) allows(op Operation) bool {
 var ErrDenied = errors.New("project operation denied")
 
 type assignment struct {
-	Issuer  string `json:"issuer"`
-	Subject string `json:"subject"`
-	Role    role   `json:"role"`
+	Issuer          string `json:"issuer"`
+	Subject         string `json:"subject"`
+	Role            role   `json:"role"`
+	RuntimeApprover bool   `json:"runtimeApprover,omitempty"`
 }
 type projectConfig struct {
 	Namespace   string       `json:"namespace"`
@@ -130,7 +132,7 @@ func (p *Policy) Authorize(ctx context.Context, project string, op Operation) (s
 	}
 	cfg := d.Projects[project]
 	for _, a := range cfg.Assignments {
-		if a.Issuer == principal.Issuer && a.Subject == principal.Subject && a.Role.allows(op) {
+		if a.Issuer == principal.Issuer && a.Subject == principal.Subject && (a.Role.allows(op) || op == ApproveRun && a.RuntimeApprover) {
 			return cfg.Namespace, nil
 		}
 	}

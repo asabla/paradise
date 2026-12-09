@@ -43,3 +43,57 @@ origin, a JSON discovery document, and matching profiles and optional
 capabilities. Profile ordering and additive metadata may vary. Each request
 has a five-second timeout. Invocation and checkpoint restore require separate
 behavioral tests for each adapter.
+
+## Invocation and ownership
+
+The reference invocation host is a trusted service that executes a local echo
+fixture. It needs a Keycloak issuer, an explicit audience, a project policy
+and limits on retained runs and events. It uses no model provider, cluster
+credentials or durable storage.
+
+```sh
+go run ./cmd/paradise-reference-runtime --issuer "$ISSUER" --audience paradise-runtime \
+  --project-policy projects.json --runs-per-project 32 --events-per-run 64
+```
+
+All invocation paths begin with `/runtime/v1/projects/{project}/runs` and
+require a bearer access token. Each project assignment identifies one verified
+issuer and subject. The fixture accepts an input object with a string `value`
+and an optional boolean `requireApproval`. Framework adapters define the
+contents of their own input and result.
+
+| Request | Successful response | Access |
+| --- | --- | --- |
+| POST to the collection with `{"profile":"session","input":{"value":"first"}}` | 202, run ID and status URL in Location. A new session receives an opaque ID. | Project run grant. |
+| POST a subsequent session invocation with the same `session` ID | 202, new run ID. At most one run at a time changes that session. | Original session owner with a current run grant. |
+| GET `/{id}` | 200, state and available session, approval or result. | Original run owner with a current run grant. |
+| GET `/{id}/events?after=N` | 200, ordered server-sent events after N. The first cursor is 0. | Same as reading the run. |
+| POST `/{id}/cancel` | 204, including a retry of an already accepted cancellation. | Operator in this project. |
+| POST `/{id}/approvals/{approval}` with `{"allow":true}` or `{"allow":false}` | 204. The decision applies once to this pending approval. | Explicit `"runtimeApprover":true` assignment in this project. |
+
+Service and job invocations omit the session ID. The reference host schedules
+each invocation independently of the HTTP connection. For a session it passes
+the previous successful result to the next invocation. An interrupted or
+failed invocation leaves the last successful session result available. A
+submitted run starts in `running`, may enter `paused` at an approval, then
+ends in `completed`, `failed` or `cancelled`. The owner can convey the opaque
+approval ID to a designated reviewer. A pending approval stays paused until
+a decision or operator cancellation. Framework execution receives application
+input and a control interface. Caller bearer tokens stay at the trusted host.
+
+Each SSE frame has a numeric `id`, event type, and JSON data containing
+`sequence`, `type` and optional `data`. Reconnect after the last processed
+sequence. Streams close at the end of the run, at token expiry, or after
+15 seconds. Closing the connection leaves the run active. A cursor older
+than retained history returns 410 with code `cursor_expired`. If a consumer
+falls behind during an open stream it receives an SSE `error` with that code.
+An ahead-of-run cursor returns 400. Fetch the status to see a retained result.
+
+Authentication failure returns 401, missing grants 403, missing or foreign
+run/session IDs 404, and a busy session or outdated decision 409. Each project
+has an independent run allowance. At capacity the host evicts the oldest
+terminal run, including its session if it was that session's latest run.
+If all retained runs are active, submission returns 429. All reference
+profiles advertise process persistence. Restart clears these runs and sessions.
+The [invocation fixtures](../api/runtime/v1/testdata/invocation.json) specify
+the reference inputs, event order and session result.
