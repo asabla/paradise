@@ -36,3 +36,11 @@ are separate from the schema.
 Install `config/telemetry/runs-v1.sql` as the owner after the project routing migrations. Set the same project, database, writer and router role variables, and supply a distinct login as `ingress_role`. The trusted dispatcher records a runtime-issued run handle only after observing that run on its verified, pinned Pod and container. It uses the authenticated issuer and subject. PostgreSQL derives the release from the active session, allocates the trace and root span IDs, and makes exact retries idempotent. A claimed release is never part of registration.
 
 Trace ingress can look up an observed run by its handle and verified principal. It must enforce current project access independently. The ingress role can neither list runs nor register new ones. The project workload's checkpoint login has no trace-schema access. Stored records contain identity and correlation fields only.
+
+### Authenticated trace ingress
+
+Run `paradise-trace-ingress` in the trusted instrumentation network. Configure one project, an exact SPIFFE trust domain, a reporter CA, the API server's TLS certificate and key, an OIDC issuer and audience, a current project policy file, the project trace lookup DSN file and a private OTLP/HTTP collector URL. Use HTTPS for the collector in a distributed deployment. The process permits cleartext only on a numerical loopback address for a colocated receiver.
+
+A reporter presents both its client certificate and the authorized run owner's bearer token to `POST /v1/projects/{project}/runs/{run}/observations`. Its certificate must have exactly one URI SAN of the form `spiffe://<domain>/projects/<project>/telemetry/<source>`. The trusted CA controls issuance. The allowed sources are runtime, inference and sandbox. The client must never forward its token to the collector. Keep the collector's raw ingestion listeners inaccessible to project workloads.
+
+Submit only the observation fields described above. Ingress looks up the verified owner and project before assigning any span identity. The runtime span uses the recorded root, and child spans receive fresh IDs with that root as parent. A successful response contains the trace and span IDs only after collector acknowledgement. A partial response, timeout or unavailable collector fails the request. The ingress cannot mark a run complete.

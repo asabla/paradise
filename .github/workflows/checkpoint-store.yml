@@ -3,6 +3,11 @@ on:
   pull_request:
     paths:
       - 'config/telemetry/**'
+      - 'cmd/paradise-trace-ingress/**'
+      - 'internal/traceingress/**'
+      - 'internal/routing/**'
+      - 'api/telemetry/**'
+      - 'integration/telemetry/**'
       - '.github/workflows/checkpoint-store.yml'
       - 'config/state/**'
       - 'config/routing/**'
@@ -19,11 +24,11 @@ permissions:
 jobs:
   checkpoint-recovery:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - run: ./scripts/test-checkpoint-store
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version-file: .go-version
+      - run: ./scripts/test-checkpoint-store --trace-ingress
       - run: ./scripts/test-artifact-store
