@@ -51,13 +51,20 @@ reject '.metadata.name="bad.name"' 'lowercase DNS label'
 # the API server race for that slot under a native namespace ResourceQuota.
 resource=count/agents.agents.paradise.dev
 "${k[@]}" create quota paradise-agents --hard="$resource=2"
-for ((i=0;i<60;i++)); do
-  if "${k[@]}" get quota paradise-agents -o json |
-     jq -e --arg key "$resource" '.status.hard[$key]=="2" and .status.used[$key]=="1"' >/dev/null; then break; fi
-  sleep 1
+# A new CRD may be discovered after the first quota reconciliation. The
+# controller's default full accounting resync is five minutes.
+quota_ready() {
+  "${k[@]}" get quota paradise-agents -o json |
+    jq -e --arg key "$resource" '.status.hard[$key]=="2" and .status.used[$key]=="1"' >/dev/null
+}
+deadline=$((SECONDS+420))
+until quota_ready; do
+  if ((SECONDS >= deadline)); then
+    "${k[@]}" describe quota paradise-agents >&2
+    exit 1
+  fi
+  sleep 2
 done
-"${k[@]}" get quota paradise-agents -o json |
-  jq -e --arg key "$resource" '.status.used[$key]=="1"' >/dev/null
 names=(slot-a slot-b)
 pids=()
 for name in "${names[@]}"; do
