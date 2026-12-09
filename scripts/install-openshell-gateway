@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Install one new Helm release using operator-provisioned storage and mirrors.
+set -euo pipefail
+umask 077
+if (( $# < 4 || $# > 5 )); then
+  echo 'usage: install-openshell-gateway CONTEXT NAMESPACE CHART IMAGE-LOCK.json [SITE-VALUES.yaml]' >&2
+  exit 2
+fi
+context=${1:?context required}
+namespace=${2:?namespace required}
+chart=$3
+images=$4
+expected=fd73cb6ddf84e15ac0be05831f9f405408b0d8c92d9ce2f96cf34197b633e7fb
+actual=$(sha256sum < "$chart")
+if [[ ${actual%% *} != "$expected" ]]; then
+  echo 'unexpected OpenShell 0.1.12 chart checksum' >&2
+  exit 1
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# The upstream gateway, runtime and supervisor templates take registry and
+# repository separately. Its workload template expects the entire repository.
+if ! jq -se '
+  def image:
+    capture("^(?<registry>([a-z0-9.-]+|\\[[A-Fa-f0-9:]+\\])(:[0-9]+)?)/(?<repository>[a-z0-9]+([._-]+[a-z0-9]+)*(/[a-z0-9]+([._-]+[a-z0-9]+)*)*)@(?<digest>sha256:[0-9a-f]{64})$");
+  if length==1 then .[0] else error("expected one image lock") end |
+  if keys != ["gateway","runtime","supervisor","workload"] then error("missing or unexpected image") else . end |
+  (.gateway | image) as $g | (.runtime | image) as $r |
+  (.supervisor | image) as $s | (.workload | image) as $w |
+  {global:{image:{registry:$g.registry}},gateway:{image:$g},sandboxRuntime:{image:$r},supervisor:{image:$s},
+   sandbox:{image:{repository:($w.registry+"/"+$w.repository),digest:$w.digest}}}
+' "$images" > "$tmp/images.json"; then
+  echo 'expected fully qualified digest references for gateway, runtime, supervisor and workload' >&2
+  exit 1
+fi
+base=$(cd "$(dirname "$0")/.." && pwd)
+values=()
+if [[ $# == 5 ]]; then values+=(--values "$5"); fi
+helm install openshell "$chart" --kube-context "$context" --namespace "$namespace" \
+  "${values[@]}" --values "$base/dev/sandbox/gateway-values.yaml" --values "$tmp/images.json" \
+  --wait --timeout 7m

@@ -6,6 +6,7 @@ on:
       - 'dev/sandbox/**'
       - 'scripts/test-agent-sandbox'
       - 'scripts/test-openshell-gateway'
+      - 'scripts/install-openshell-gateway'
       - 'integration/sandbox/**'
   workflow_dispatch:
 permissions:

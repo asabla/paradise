@@ -41,3 +41,35 @@ reads the live Sandbox, stops it and verifies that deletion leaves the
 operator-owned workspace namespace intact. The workload receives no projected
 Kubernetes token. The trusted supervisor can contact the gateway and cluster
 DNS. The test removes its private credentials on exit.
+
+## Install a gateway in an existing namespace
+
+The administrator provisions the Agent Sandbox CRD and controller, a
+CNI enforcing NetworkPolicy, an infrastructure namespace and a PostgreSQL
+database owned by the gateway login. Supply the connection URI through the
+`uri` key of the namespace's `openshell-postgres` Secret. Configure verified
+TLS for the database connection and restrict ingress to the gateway. The
+upstream chart provisions gateway TLS material. A site using cert-manager
+must install its controller and CRDs before enabling it in the site values.
+
+Mirror the four images identified in `scripts/test-openshell-gateway`.
+Record the digest returned by each destination registry. The workload image
+is the operator-approved default for that installation. For example, with
+each shell variable holding its full mirrored `repository@sha256:…` reference:
+
+```sh
+jq -n --arg gateway "$GATEWAY_IMAGE" --arg runtime "$RUNTIME_IMAGE" \
+  --arg supervisor "$SUPERVISOR_IMAGE" --arg workload "$WORKLOAD_IMAGE" \
+  '{gateway:$gateway,runtime:$runtime,supervisor:$supervisor,workload:$workload}' > images.json
+helm pull oci://quay.io/ai-openshell/charts/openshell --version 0.1.12
+./scripts/install-openshell-gateway "$KUBE_CONTEXT" "$GATEWAY_NAMESPACE" \
+  ./openshell-0.1.12.tgz images.json
+kubectl --context "$KUBE_CONTEXT" -n "$GATEWAY_NAMESPACE" rollout status deployment/openshell
+```
+
+The installer verifies the chart archive checksum and all four digest references
+before calling Helm. It leaves the `openshell` release running. The optional
+fifth argument is an administrator-owned Helm values file for site settings
+such as the certificate issuer. The checked-in gateway settings retain mTLS,
+operator-provisioned workspaces and the ClusterIP service. Provision approved
+workspaces separately with the matching workspace chart and namespaced RBAC.
