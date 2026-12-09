@@ -21,20 +21,28 @@ func Render(m Manifest, namespace string) (List, error) {
 	if !dnsName.MatchString(namespace) {
 		return List{}, errors.New("namespace must be a lowercase DNS label, 1–40 characters")
 	}
-	return render(m, namespace, "")
+	return render(m, namespace, "", nil)
 }
 
 var kubeNamespace = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
 // RenderOwned binds workload selectors to an API-assigned UID in the Agent's namespace.
-func RenderOwned(m Manifest, namespace, uid string) (List, error) {
+func RenderOwned(m Manifest, namespace, uid string, grant *CredentialMount) (List, error) {
 	if !kubeNamespace.MatchString(namespace) || !kubeNamespace.MatchString(uid) {
 		return List{}, errors.New("invalid Kubernetes namespace or owner UID")
 	}
-	return render(m, namespace, uid)
+	return render(m, namespace, uid, grant)
 }
 
-func render(m Manifest, namespace, uid string) (List, error) {
+const CredentialLabel = "agents.paradise.dev/credential-binding"
+
+type CredentialMount struct {
+	Label  string
+	Secret string
+	Key    string
+}
+
+func render(m Manifest, namespace, uid string, grant *CredentialMount) (List, error) {
 	if err := m.Validate(); err != nil {
 		return List{}, err
 	}
@@ -52,6 +60,17 @@ func render(m Manifest, namespace, uid string) (List, error) {
 	container["readinessProbe"] = probe
 	container["livenessProbe"] = probe
 	pod := workloadPod(name, container)
+	podLabels := labels
+	if grant != nil {
+		podLabels = make(Object, len(labels)+1)
+		for key, value := range labels {
+			podLabels[key] = value
+		}
+		podLabels[CredentialLabel] = grant.Label
+		pod["securityContext"].(Object)["fsGroup"] = 10001
+		pod["volumes"] = append(pod["volumes"].([]Object), Object{"name": "credential", "secret": Object{"secretName": grant.Secret, "defaultMode": 0440, "items": []Object{{"key": grant.Key, "path": "value"}}}})
+		container["volumeMounts"] = append(container["volumeMounts"].([]Object), Object{"name": "credential", "mountPath": "/run/paradise/credential", "readOnly": true})
+	}
 	return List{APIVersion: "v1", Kind: "List", Items: []Object{
 		{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta, "automountServiceAccountToken": false},
 		{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": meta,
@@ -59,7 +78,7 @@ func render(m Manifest, namespace, uid string) (List, error) {
 				"policyTypes": []string{"Ingress", "Egress"}, "ingress": []Object{}, "egress": []Object{}}},
 		{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": meta,
 			"spec": Object{"replicas": s.ServiceReplicas(), "selector": Object{"matchLabels": labels},
-				"template": Object{"metadata": Object{"labels": labels}, "spec": pod}}},
+				"template": Object{"metadata": Object{"labels": podLabels}, "spec": pod}}},
 		{"apiVersion": "v1", "kind": "Service", "metadata": meta,
 			"spec": Object{"type": "ClusterIP", "selector": labels,
 				"ports": []Object{{"name": "http", "port": s.Port, "targetPort": "http"}}}},
