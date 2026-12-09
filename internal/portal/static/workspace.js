@@ -1,13 +1,18 @@
 (() => {
   const section = document.querySelector('[data-workspace]');
-  if (!section) return;
-  const endpoint = section.dataset.workspace;
-  const label = section.querySelector('[data-state]');
-  const review = section.querySelector('[data-review]');
-  const confirm = section.querySelector('[data-confirmation]');
-  const apply = section.querySelector('[data-apply]');
-  const refresh = section.querySelector('[data-refresh]');
+  if (!(section instanceof HTMLElement)) return;
+  const endpoint = section.dataset.workspace || '';
+  if (!endpoint) return;
+  const label = /** @type {HTMLElement} */ (section.querySelector('[data-state]'));
+  const review = /** @type {HTMLButtonElement} */ (section.querySelector('[data-review]'));
+  const confirm = /** @type {HTMLElement} */ (section.querySelector('[data-confirmation]'));
+  const apply = /** @type {HTMLButtonElement} */ (section.querySelector('[data-apply]'));
+  const refresh = /** @type {HTMLButtonElement} */ (section.querySelector('[data-refresh]'));
+  const summaryElement = /** @type {HTMLElement} */ (section.querySelector('[data-summary]'));
+  const backElement = /** @type {HTMLElement} */ (section.querySelector('[data-back]'));
+  /** @type {{phase:string, desired:string, uid:string, resourceVersion:string}|undefined} */
   let current;
+  /** @type {"stop"|"resume"|undefined} */
   let operation;
   async function read(message = '') {
     review.hidden = true;
@@ -22,6 +27,7 @@
       }
       if (!response.ok) throw new Error();
       current = await response.json();
+      if (!current) throw new Error();
       label.textContent = message + 'Observed phase ' + current.phase + '. Requested state ' + current.desired + '.';
       if (current.desired === 'Running' || current.desired === 'Stopped') {
         operation = current.desired === 'Running' ? 'stop' : 'resume';
@@ -35,18 +41,18 @@
     }
   }
   review.addEventListener('click', () => {
-    section.querySelector('[data-summary]').textContent = 'Confirm ' + operation + ' for session ' + endpoint.split('/').pop() + '.';
+    summaryElement.textContent = 'Confirm ' + operation + ' for session ' + endpoint.split('/').pop() + '.';
     review.hidden = true;
     confirm.hidden = false;
     apply.focus();
   });
-  section.querySelector('[data-back]').addEventListener('click', () => {
+  backElement.addEventListener('click', () => {
     confirm.hidden = true;
     review.hidden = false;
     review.focus();
   });
   apply.addEventListener('click', async () => {
-    if (!current || apply.disabled) return;
+    if (!current || !operation || apply.disabled) return;
     apply.disabled = true;
     refresh.disabled = true;
     confirm.hidden = true;
