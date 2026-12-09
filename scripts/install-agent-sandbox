@@ -28,7 +28,8 @@ if ! jq -en --arg image "$image" '
 fi
 k=(kubectl --context "$context")
 "${k[@]}" apply --server-side -k "$tmp"
-"${k[@]}" wait --for=condition=Established --timeout=90s crd/sandboxes.agents.x-k8s.io
+# A new CRD can have a null conditions field until the API server establishes it.
+"${k[@]}" wait --for='jsonpath={.status.conditions[?(@.type=="Established")].status}=True' --timeout=90s crd/sandboxes.agents.x-k8s.io
 "${k[@]}" -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=4m
 live=$("${k[@]}" -n agent-sandbox-system get deploy agent-sandbox-controller -o jsonpath='{.spec.template.spec.containers[0].image}')
 if [[ $live != "$image" ]]; then
