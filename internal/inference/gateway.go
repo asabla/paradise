@@ -23,6 +23,7 @@ type Gateway struct {
 	Policy         *project.Policy
 	Budget         Budget
 	backend        string
+	metrics        *metrics
 	client         *http.Client
 }
 
@@ -42,6 +43,35 @@ func New(projectName, model, origin string, policy *project.Policy, budget Budge
 	}
 	client := &http.Client{Timeout: 90 * time.Second, Transport: &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &Gateway{Project: projectName, Model: model, Policy: policy, Budget: budget, backend: origin, client: client}, nil
+}
+
+// EnableMetrics binds scraping to an operator-selected subject at the configured issuer.
+func (g *Gateway) EnableMetrics(subject string) {
+	if subject != "" {
+		g.metrics = newMetrics(subject)
+	}
+}
+
+type modelUsage struct {
+	Input  *int64 `json:"prompt_tokens"`
+	Output *int64 `json:"completion_tokens"`
+	Total  *int64 `json:"total_tokens"`
+}
+
+func (u *modelUsage) valid(limit int64) bool {
+	if u == nil {
+		return true
+	}
+	if u.Input != nil && (*u.Input < 0 || *u.Input > 1<<31-1) {
+		return false
+	}
+	if u.Output != nil && (*u.Output < 0 || *u.Output > limit) {
+		return false
+	}
+	if u.Total != nil && (*u.Total < 0 || *u.Total > 1<<32 || (u.Input != nil && u.Output != nil && *u.Total != *u.Input+*u.Output)) {
+		return false
+	}
+	return true
 }
 
 type message struct {
@@ -68,6 +98,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, prefix)
+	if path == "metrics" && r.Method == http.MethodGet && g.metrics != nil {
+		g.metrics.serve(w, r)
+		return
+	}
 	if r.Method == http.MethodGet && path == "models" {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": []map[string]string{{"id": g.Model, "object": "model", "owned_by": "paradise"}}})
@@ -92,17 +126,27 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown model", http.StatusNotFound)
 		return
 	}
+	start := time.Now()
 	err = g.Budget.Reserve(r.Context(), req.MaxTokens)
 	if errors.Is(err, ErrBudget) {
+		g.metrics.observe(start, "quota_exceeded", nil)
 		http.Error(w, "daily output budget exhausted", http.StatusTooManyRequests)
 		return
 	}
 	if err != nil {
+		g.metrics.observe(start, "budget_unavailable", nil)
 		http.Error(w, "budget unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	start := time.Now()
-	result, status := g.infer(r.Context(), req)
+	result, usage, status := g.infer(r.Context(), req)
+	outcome := "succeeded"
+	if status != http.StatusOK {
+		outcome = "failed"
+		if r.Context().Err() != nil {
+			outcome = "cancelled"
+		}
+	}
+	g.metrics.observe(start, outcome, usage)
 	slog.Info("model inference", "model", g.Model, "status", status, "reserved_output_tokens", req.MaxTokens, "duration_ms", time.Since(start).Milliseconds())
 	if status != http.StatusOK {
 		http.Error(w, http.StatusText(status), status)
@@ -126,26 +170,26 @@ func (r request) valid() bool {
 	}
 	return true
 }
-func (g *Gateway) infer(ctx context.Context, r request) ([]byte, int) {
+func (g *Gateway) infer(ctx context.Context, r request) ([]byte, *modelUsage, int) {
 	payload, err := json.Marshal(r)
 	if err != nil {
-		return nil, http.StatusBadRequest
+		return nil, nil, http.StatusBadRequest
 	}
 	q, err := http.NewRequestWithContext(ctx, http.MethodPost, g.backend+"/v1/chat/completions", bytes.NewReader(payload))
 	if err != nil {
-		return nil, http.StatusServiceUnavailable
+		return nil, nil, http.StatusServiceUnavailable
 	}
 	q.Header.Set("Content-Type", "application/json")
 	res, err := g.client.Do(q)
 	if err != nil {
-		return nil, http.StatusServiceUnavailable
+		return nil, nil, http.StatusServiceUnavailable
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusBadRequest {
-		return nil, http.StatusBadRequest
+		return nil, nil, http.StatusBadRequest
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, http.StatusServiceUnavailable
+		return nil, nil, http.StatusServiceUnavailable
 	}
 	const limit = 256 << 10
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
@@ -154,12 +198,10 @@ func (g *Gateway) infer(ctx context.Context, r request) ([]byte, int) {
 		Choices []struct {
 			Message message `json:"message"`
 		} `json:"choices"`
-		Usage struct {
-			CompletionTokens int64 `json:"completion_tokens"`
-		} `json:"usage"`
+		Usage *modelUsage `json:"usage"`
 	}
-	if err != nil || len(raw) > limit || json.Unmarshal(raw, &result) != nil || result.Model != g.Model || len(result.Choices) != 1 || result.Choices[0].Message.Role != "assistant" || result.Usage.CompletionTokens < 0 || result.Usage.CompletionTokens > r.MaxTokens {
-		return nil, http.StatusBadGateway
+	if err != nil || len(raw) > limit || json.Unmarshal(raw, &result) != nil || result.Model != g.Model || len(result.Choices) != 1 || result.Choices[0].Message.Role != "assistant" || !result.Usage.valid(r.MaxTokens) {
+		return nil, nil, http.StatusBadGateway
 	}
-	return raw, http.StatusOK
+	return raw, result.Usage, http.StatusOK
 }
