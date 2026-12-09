@@ -2,6 +2,8 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
+export LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH="$PWD/examples/framework-workers/langgraph"
 tmp=$(mktemp -d)
 pg=''
 cleanup() {
@@ -42,6 +44,7 @@ for project in alpha beta; do
   "$py" state/langgraph/setup.py --dsn-file "$tmp/owner" --project "$project" --writer "$writer"
   "$py" state/langgraph/setup.py --dsn-file "$tmp/owner" --project "$project" --writer "$writer"
   "$py" integration/state/langgraph/verify.py "$tmp/$project" "$project" --publish
+  "$py" integration/state/langgraph/workflow.py pause "$tmp/$project" "$project"
 done
 docker exec "$pg" pg_dump -U postgres -Fc alpha_state > "$tmp/archive"
 docker restart "$pg" >/dev/null
@@ -50,6 +53,7 @@ new_port=$(docker port "$pg" 5432/tcp | cut -d: -f2)
 for project in alpha beta; do
   sed "s@127\.0\.0\.1:$port/@127.0.0.1:$new_port/@" "$tmp/$project" > "$tmp/reconnected"
   mv "$tmp/reconnected" "$tmp/$project"
+  "$py" integration/state/langgraph/workflow.py resume "$tmp/$project" "$project"
 done
 "$py" integration/state/langgraph/verify.py "$tmp/alpha" alpha
 "$py" integration/state/langgraph/verify.py "$tmp/beta" beta
@@ -58,3 +62,4 @@ sql -c 'REVOKE ALL ON DATABASE alpha_restore FROM PUBLIC; GRANT CONNECT ON DATAB
 docker exec -i "$pg" pg_restore -U postgres --single-transaction -d alpha_restore < "$tmp/archive"
 sed 's@/alpha_state$@/alpha_restore@' "$tmp/alpha" > "$tmp/restore"
 "$py" integration/state/langgraph/verify.py "$tmp/restore" alpha
+"$py" integration/state/langgraph/workflow.py resume "$tmp/restore" alpha

@@ -5,6 +5,7 @@ on:
       - '.github/workflows/langgraph-store.yml'
       - 'config/state/v1.sql'
       - 'state/langgraph/**'
+      - 'examples/framework-workers/langgraph/**'
       - 'integration/state/langgraph/**'
       - 'scripts/test-langgraph-store'
   workflow_dispatch:

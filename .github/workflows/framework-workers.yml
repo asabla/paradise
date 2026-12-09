@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [crewai, llamaindex, pydantic, vercel, openai-python, openai-typescript]
+        name: [crewai, llamaindex, pydantic, vercel, openai-python, openai-typescript, langgraph, deep-agents]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
