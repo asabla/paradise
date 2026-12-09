@@ -4,3 +4,7 @@ CMD ["sh","-ec","test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token &
 
 FROM completed AS waiting
 CMD ["sleep","300"]
+
+FROM completed AS session
+COPY --chmod=0555 session.sh /bin/session-fixture
+CMD ["/bin/session-fixture"]

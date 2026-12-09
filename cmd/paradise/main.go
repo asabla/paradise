@@ -20,7 +20,7 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: paradise frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
+		return errors.New("usage: paradise frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | render-session --namespace NAMESPACE --session UUID --timeout-seconds N MANIFEST | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
 	}
 	if args[0] == "provision-project" {
 		return provisionProject(args[1:], out)
@@ -28,7 +28,7 @@ func run(args []string, out io.Writer) error {
 	if args[0] == "frameworks" && len(args) == 1 {
 		return writeJSON(out, contract.Frameworks())
 	}
-	var file, namespace, jobName string
+	var file, namespace, jobName, session string
 	var deadline int64
 	switch args[0] {
 	case "validate":
@@ -36,12 +36,17 @@ func run(args []string, out io.Writer) error {
 			return errors.New("usage: paradise validate MANIFEST")
 		}
 		file = args[1]
-	case "render", "render-job":
+	case "render", "render-job", "render-session":
 		flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
 		flags.StringVar(&namespace, "namespace", "", "operator-provisioned namespace")
 		if args[0] == "render-job" {
 			flags.StringVar(&jobName, "name", "", "unique name of this job invocation")
+		}
+		if args[0] == "render-session" {
+			flags.StringVar(&session, "session", "", "allocated session UUID")
+		}
+		if args[0] != "render" {
 			flags.Int64Var(&deadline, "timeout-seconds", 0, "wall-clock deadline for this job")
 		}
 		if err := flags.Parse(args[1:]); err != nil {
@@ -66,6 +71,13 @@ func run(args []string, out io.Writer) error {
 	if args[0] == "validate" {
 		_, err := fmt.Fprintf(out, "Valid agent: %s\n", manifest.Metadata.Name)
 		return err
+	}
+	if args[0] == "render-session" {
+		workload, err := contract.RenderSession(manifest, namespace, session, deadline)
+		if err != nil {
+			return err
+		}
+		return writeJSON(out, workload)
 	}
 	if args[0] == "render-job" {
 		job, err := contract.RenderJob(manifest, namespace, jobName, deadline)

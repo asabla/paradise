@@ -32,7 +32,7 @@ registry="paradise-$(cut -c1-8 .paradise-local/id)-registry"
 port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).HostPort}}' "$registry")
 repo="127.0.0.1:$port/job-fixture"
 go build -o "$tmp/paradise" ./cmd/paradise
-for target in completed waiting; do
+for target in completed waiting session; do
   docker build -q --target "$target" -t "$repo:$target" integration/jobs
   docker push "$repo:$target" >/dev/null
   digest=$(docker inspect "$repo:$target" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
@@ -60,4 +60,42 @@ submit cancelled 120 waiting
 "${k[@]}" delete job/cancelled --cascade=foreground --timeout=90s
 "${k[@]}" get pods -l batch.kubernetes.io/job-name=cancelled -o json | jq -e '.items==[]' >/dev/null
 "${k[@]}" get jobs -o json | jq -e '([.items[].metadata.name] | sort)==["success","timeout"]' >/dev/null
+test "$("${k[@]}" get cm/job-checkpoint -o jsonpath='{.data.value}')" = retained
+
+# A trusted submitter schedules one Job per allocated session. Its independently
+# provisioned claim survives normal foreground deletion and binds the next run.
+session=$(cat /proc/sys/kernel/random/uuid)
+claim="session-$session"
+session_job="s-$session"
+"${k[@]}" create -f - <<YAML
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: $claim}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 32Mi}}
+YAML
+claim_uid=$("${k[@]}" get pvc "$claim" -o jsonpath='{.metadata.uid}')
+"$tmp/paradise" render-session --namespace "$ns" --session "$session" --timeout-seconds 180 "$tmp/session.json" > "$tmp/session-job"
+"${k[@]}" create -f "$tmp/session-job"
+if "${k[@]}" create -f "$tmp/session-job" > "$tmp/duplicate" 2>&1; then echo 'duplicate session Job' >&2; exit 1; fi
+grep -F AlreadyExists "$tmp/duplicate" >/dev/null
+wait_session() {
+  "${k[@]}" wait --for='jsonpath={.status.active}=1' "job/$session_job" --timeout=90s
+  "${k[@]}" wait --for=condition=Ready pod -l "batch.kubernetes.io/job-name=$session_job" --timeout=90s
+  for ((i=0;i<30;i++)); do
+    if [[ $("${k[@]}" logs "job/$session_job") == "$1" ]]; then return; fi
+    sleep 1
+  done
+  echo "session checkpoint verification failed" >&2
+  return 1
+}
+wait_session published-checkpoint
+first=$("${k[@]}" get job "$session_job" -o jsonpath='{.metadata.uid}')
+"${k[@]}" delete "job/$session_job" --cascade=foreground --timeout=90s
+"${k[@]}" get pods -l "batch.kubernetes.io/job-name=$session_job" -o json | jq -e '.items==[]' >/dev/null
+test "$("${k[@]}" get pvc "$claim" -o jsonpath='{.metadata.uid}')" = "$claim_uid"
+"${k[@]}" create -f "$tmp/session-job"
+wait_session resumed-from-checkpoint
+test "$("${k[@]}" get job "$session_job" -o jsonpath='{.metadata.uid}')" != "$first"
 test "$("${k[@]}" get cm/job-checkpoint -o jsonpath='{.data.value}')" = retained
