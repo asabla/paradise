@@ -6,9 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/asabla/paradise/examples"
@@ -17,10 +19,16 @@ import (
 
 // Profile names are the Agent CRD values. The two BYOC workflows use custom.
 var starterProfiles = map[string]string{
-	"crewai": "custom", "llamaindex": "custom", "custom": "custom",
-	"claude-agent-sdk": "claude-agent-sdk",
-	"openai-python":    "openai-agents", "openai-typescript": "openai-agents",
-	"pydantic": "pydantic-ai", "vercel": "ai-sdk",
+	"claude-agent-sdk":  "claude-agent-sdk",
+	"crewai":            "custom",
+	"custom":            "custom",
+	"deep-agents":       "deep-agents",
+	"langgraph":         "langgraph",
+	"llamaindex":        "custom",
+	"openai-python":     "openai-agents",
+	"openai-typescript": "openai-agents",
+	"pydantic":          "pydantic-ai",
+	"vercel":            "ai-sdk",
 }
 
 func initAgent(args []string, out io.Writer) error {
@@ -35,7 +43,7 @@ func initAgent(args []string, out io.Writer) error {
 	}
 	profile, ok := starterProfiles[*framework]
 	if !ok || !contract.ValidName(*name) || flags.NArg() != 1 {
-		return errors.New("usage: paradise init --framework claude-agent-sdk|custom|crewai|llamaindex|pydantic|vercel|openai-python|openai-typescript --name AGENT [--image DIGEST_REF] NEW_DIRECTORY")
+		return fmt.Errorf("usage: paradise init --framework %s --name AGENT [--image DIGEST_REF] NEW_DIRECTORY", strings.Join(slices.Sorted(maps.Keys(starterProfiles)), "|"))
 	}
 	if *image != "" && !contract.ValidImage(*image) {
 		return errors.New("image must include its registry, repository and digest")
