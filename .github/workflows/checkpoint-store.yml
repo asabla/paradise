@@ -1,0 +1,17 @@
+name: Checkpoint store
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/checkpoint-store.yml'
+      - 'config/state/**'
+      - 'scripts/test-checkpoint-store'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checkpoint-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: ./scripts/test-checkpoint-store
