@@ -24,7 +24,7 @@ type host struct {
 	approvals *audit.ApprovalStore
 }
 
-func Handler(e *Engine, verifier *identity.Verifier, policy *project.Policy, approvals *audit.ApprovalStore, fixtureApprovals bool) http.Handler {
+func Handler(e *Engine, verifier *identity.Verifier, policy *project.Policy, approvals *audit.ApprovalStore, fixtureApprovals bool, clients Protocols) http.Handler {
 	e.disableApprovals = approvals == nil && !fixtureApprovals
 	h := host{e, policy, approvals}
 	public := http.NewServeMux()
@@ -54,6 +54,7 @@ func Handler(e *Engine, verifier *identity.Verifier, policy *project.Policy, app
 	private.HandleFunc("POST "+base+"/{id}/cancel", h.cancel)
 	private.HandleFunc("POST "+base+"/{id}/approvals/{approval}", h.decide)
 	public.Handle("/runtime/v1/projects/", verifier.Authenticated(private))
+	clients.register(public, h, verifier)
 	return public
 }
 

@@ -59,7 +59,7 @@ jq --arg issuer "$issuer" '
 "${k[@]}" create secret generic runtime-realm --from-file=realm.json="$tmp/realm.json"
 "${k[@]}" create configmap runtime-policy --from-file=projects.json="$tmp/projects.json"
 "${k[@]}" create --dry-run=client -f integration/runtime/pod.yaml -o json |
- jq --arg image "$registry:5000/reference-runtime@$digest" '.spec.containers[0].image=$image' > "$tmp/pod"
+ jq --arg image "$registry:5000/reference-runtime@$digest" '.spec.containers[0].image=$image | .spec.containers[0].args += ["--client-origin","https://client.example.invalid","--client-agent","text","--client-project","alpha"]' > "$tmp/pod"
 if [[ -n $framework ]]; then configure_framework; fi
 capabilities=examples/framework-workers/capabilities.json
 code_first=false
@@ -100,6 +100,7 @@ if [[ -n $framework ]]; then
   fi
 fi
 go test -tags=integration -count=1 -timeout=90s ./integration/runtime
+./integration/runtime/clients/verify
 runs="$PARADISE_RUNTIME_TEST_URL/runtime/v1/projects/alpha/runs"
 if $code_first; then check_model_errors; fi
 if [[ $framework == openai-* ]]; then
