@@ -30,6 +30,7 @@ type Measurement struct {
 	Claims    map[string]string `json:"claims"`
 }
 type DocumentResult struct {
+	TraceID     string      `json:"-"`
 	Digest      string      `json:"digest"`
 	Observation Measurement `json:"observation"`
 }
@@ -105,6 +106,7 @@ func (s Documents) Measure(ctx context.Context, run string) (DocumentResult, err
 	if current.UID != w.UID || current.ResourceVersion != w.ResourceVersion {
 		return result, ErrWorkspaceUnavailable
 	}
+	result.TraceID = b.TraceID
 	result.Digest = sum
 	result.Observation = Measurement{Operation: "execute_tool", Start: strconv.FormatInt(start.UnixNano(), 10), End: strconv.FormatInt(end, 10),
 		Claims: map[string]string{"paradise.project.name": b.Project, "paradise.run.id": run, "paradise.session.id": b.SessionID}}

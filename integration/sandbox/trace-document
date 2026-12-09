@@ -1,0 +1,43 @@
+# Runs while the authenticated LlamaIndex workflow is waiting for its owner.
+ns=$PARADISE_DOCUMENT_NAMESPACE
+ws=$PARADISE_DOCUMENT_WORKSPACE
+req="ws-$observed_session"
+jq -n --arg name "$req" --arg owner "$owner" --arg issuer "$issuer" --arg session "$observed_session" '{
+ apiVersion:"agents.paradise.dev/v1alpha1",kind:"AgentWorkspace",metadata:{name:$name},
+ spec:{desired:"Running",owner:{project:"alpha",issuer:$issuer,subject:$owner},session:$session}}' |
+ kubectl -n "$ns" create -f -
+kubectl -n "$ns" wait --for=jsonpath='{.status.phase}'=Running agentworkspace/"$req" --timeout=3m
+uid=$(kubectl -n "$ns" get agentworkspace/"$req" -o jsonpath='{.metadata.uid}')
+pod=$(kubectl -n "$ws" get pods -l openshell.ai/boundary-role=workload -o json | jq -er '.items|select(length==1)|.[0].metadata.name')
+printf 'The North Sea\n' > "$tmp/document"
+kubectl -n "$ws" exec -i "$pod" -c agent -- /bin/sh -c 'cat > /sandbox/document.txt' < "$tmp/document"
+digest="sha256:$(sha256sum "$tmp/document" | cut -d' ' -f1)"
+jq --arg ns "$ns" '.projects.alpha.namespace=$ns' "$tmp/projects.json" > "$tmp/tools-policy"
+sql postgres postgres -c 'CREATE ROLE alpha_document LOGIN'
+sql alpha_owner alpha_state -c 'GRANT CONNECT ON DATABASE alpha_state TO alpha_document; GRANT USAGE ON SCHEMA paradise_trace TO alpha_document; GRANT EXECUTE ON FUNCTION paradise_trace.lookup_run(uuid,text,text) TO alpha_document'
+pw=$(openssl rand -hex 32)
+printf "ALTER ROLE alpha_document PASSWORD '%s';\n" "$pw" | sql postgres postgres
+printf 'postgres://alpha_document:%s@127.0.0.1:%s/alpha_state?sslmode=disable\n' "$pw" "$(port_of "$container" 5432)" > "$tmp/tool-db"
+unset pw
+go build -o "$tmp/document-server" ./cmd/paradise-tool-server
+KUBECONFIG="$PARADISE_DOCUMENT_KUBECONFIG" "$tmp/document-server" --openshell "$PARADISE_DOCUMENT_OPENSHELL" \
+ --gateway fixture --workspace "$ws" --project alpha --project-policy "$tmp/tools-policy" --database "$tmp/tool-db" \
+ --issuer "$issuer" --audience paradise-traces --listen 127.0.0.1:19355 --tls-cert-file "$tmp/server.crt" --tls-key-file "$tmp/server.key" \
+ --trace-origin https://127.0.0.1:19351 --trace-ca "$tmp/ca.crt" --reporter-cert "$tmp/sandbox.crt" --reporter-key "$tmp/sandbox.key" > "$tmp/tool-server.log" 2>&1 &
+tool_pid=$!
+trap 'kill "$tool_pid" 2>/dev/null || true' EXIT
+call_tool(){
+ curl --retry 5 --retry-connrefused --retry-delay 1 --cacert "$tmp/ca.crt" --config "$tmp/$1.curl" -sS -X POST \
+   -o "$tmp/tool-response" -w '%{http_code}' "https://127.0.0.1:19355/v1/projects/$2/runs/$run/tools/document-digest"
+}
+test "$(call_tool bob alpha)" = 404
+test "$(call_tool alice beta)" = 403
+test "$(call_tool alice alpha)" = 200
+jq -e --arg digest "$digest" '.digest==$digest and (.trace.traceId|length)==32' "$tmp/tool-response" >/dev/null
+mv "$tmp/tool-response" "$tmp/document-result"
+jq '.projects.alpha.assignments=[]' "$tmp/tools-policy" > "$tmp/tool-revoked"
+mv "$tmp/tool-revoked" "$tmp/tools-policy"
+test "$(call_tool alice alpha)" = 403
+kubectl -n "$ns" patch agentworkspace/"$req" --type=merge -p '{"spec":{"desired":"Retired"}}'
+kubectl -n "$ns" wait --for=jsonpath='{.status.phase}'=Retired agentworkspace/"$req" --timeout=2m
+test "$(kubectl -n "$ns" get agentworkspace/"$req" -o jsonpath='{.metadata.uid}')" = "$uid"

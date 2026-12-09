@@ -32,6 +32,10 @@ func run() error {
 	flag.StringVar(&s.Native.Workspace, "workspace", "", "project OpenShell namespace")
 	flag.StringVar(&s.Project, "project", "", "project name")
 	flag.StringVar(&s.Database, "database", "", "project run lookup login file")
+	trace := flag.String("trace-origin", "", "private reporter ingress HTTPS origin")
+	traceCA := flag.String("trace-ca", "", "private reporter server CA")
+	reporterCert := flag.String("reporter-cert", "", "sandbox observation reporter certificate")
+	reporterKey := flag.String("reporter-key", "", "sandbox observation reporter key")
 	policy := flag.String("project-policy", "", "administrator-controlled project grants")
 	issuer := flag.String("issuer", "", "trusted issuer")
 	audience := flag.String("audience", "", "tool server audience")
@@ -42,7 +46,10 @@ func run() error {
 	if !filepath.IsAbs(s.Native.Binary) || len(validation.IsDNS1123Label(s.Native.Gateway)) != 0 || len(validation.IsDNS1123Label(s.Native.Workspace)) != 0 || s.Database == "" || *cert == "" || *key == "" {
 		return errors.New("configure a project database, TLS identity and an explicit native workspace")
 	}
-	var err error
+	reporter, err := sandbox.OpenReporter(*trace, *traceCA, *reporterCert, *reporterKey)
+	if err != nil {
+		return err
+	}
 	s.Policy, err = project.OpenPolicy(*policy, *issuer)
 	if err != nil {
 		return err
@@ -99,8 +106,13 @@ func run() error {
 		case err != nil:
 			w.WriteHeader(503)
 		default:
+			link, err := reporter.Report(ctx, s.Project, id.String(), r.Header.Get("Authorization"), result.TraceID, result.Observation)
+			if err != nil {
+				w.WriteHeader(503)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(result)
+			_ = json.NewEncoder(w).Encode(map[string]any{"digest": result.Digest, "trace": link})
 		}
 	})
 	srv := http.Server{Addr: *listen, Handler: v.Authenticated(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 25 * time.Second, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
