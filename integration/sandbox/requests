@@ -10,7 +10,7 @@ cleanup(){
   if [[ -n $worker ]]; then kill "$worker" 2>/dev/null || true; wait "$worker" || true; fi
   if [[ $result != 0 ]]; then
     cat "$tmp/worker.log" >&2 || true
-    kubectl -n "$project_ns" get agentworkspaces -o wide || true
+    kubectl -n "$project_ns" get agentworkspaces -o custom-columns=NAME:.metadata.name,DESIRED:.spec.desired,PHASE:.status.phase,OBSERVED:.status.observedGeneration || true
     kubectl -n "$workspace" get sandbox,pod,pvc || true
   fi
   if [[ -n $project_ns ]]; then
@@ -80,7 +80,8 @@ start
 desired durable Running
 phase durable Running
 test "$native_id" = "$("${k[@]}" get agentworkspace durable -o jsonpath='{.status.nativeID}')"
-"${cli[@]}" delete "p-${uid//-/}"
+native_name=$("${cli[@]}" list --selector "paradise-request=$uid" -o json | jq -er --arg id "$native_id" '.sandboxes|select(length==1)|.[0]|select(.id==$id)|.name')
+"${cli[@]}" delete "$native_name"
 phase durable Missing
 "${cli[@]}" list --selector "paradise-request=$uid" -o json | jq -e '.sandboxes==[]'
 desired durable Retired

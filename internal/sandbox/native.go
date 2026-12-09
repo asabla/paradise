@@ -4,6 +4,8 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base32"
 	"encoding/json"
 	"errors"
 	"io"
@@ -55,7 +57,14 @@ func (n Native) call(ctx context.Context, args ...string) ([]byte, error) {
 	}
 	return out.data.Bytes(), nil
 }
-func name(uid string) string { return "p-" + strings.ReplaceAll(uid, "-", "") }
+
+// OpenShell 0.1.12 limits routable names to 19 characters. The complete UID
+// remains the ownership label, and a conflicting native name is never adopted.
+func name(uid string) string {
+	digest := sha256.Sum256([]byte(uid))
+	encoded := base32.StdEncoding.EncodeToString(digest[:])
+	return "p-" + strings.ToLower(encoded[:17])
+}
 func (n Native) lookup(ctx context.Context, uid string) (*remote, error) {
 	raw, err := n.call(ctx, "list", "--selector", bindingLabel+"="+uid, "--page-size", "2", "-o", "json")
 	if err != nil {
