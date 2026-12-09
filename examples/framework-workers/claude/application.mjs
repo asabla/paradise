@@ -117,6 +117,20 @@ export async function configuration(env = process.env) {
   };
 }
 
+function observe(operation, outcome, start, usage) {
+  const row = {
+    schema: "paradise.claude-observation/v1",
+    operation,
+    outcome,
+    durationMs: Math.max(0, Math.round(performance.now() - start)),
+  };
+  for (const [source, field] of [["input_tokens", "inputTokens"], ["output_tokens", "outputTokens"]]) {
+    const value = usage?.[source];
+    if (Number.isSafeInteger(value) && value >= 0) row[field] = value;
+  }
+  console.info(JSON.stringify(row));
+}
+
 function options(config, directory, stage, session, resume, signal, approve) {
   const server = createSdkMcpServer({
     name: "workspace",
@@ -127,15 +141,21 @@ function options(config, directory, stage, session, resume, signal, approve) {
         "Read the SHA-256 of the single mounted project document.",
         {},
         async () => {
-          if (!config.document || !(await approve()))
-            return {
-              content: [{ type: "text", text: "Document access denied." }],
-              isError: true,
-            };
-          const digest = createHash("sha256")
-            .update(await regularFile(config.document, 65536))
-            .digest("hex");
-          return { content: [{ type: "text", text: digest }] };
+          const start = performance.now();
+          let outcome = "failed";
+          try {
+            if (!config.document || !(await approve())) {
+              outcome = "denied";
+              return { content: [{ type: "text", text: "Document access denied." }], isError: true };
+            }
+            const digest = createHash("sha256")
+              .update(await regularFile(config.document, 65536))
+              .digest("hex");
+            outcome = "completed";
+            return { content: [{ type: "text", text: digest }] };
+          } finally {
+            observe("execute_tool", outcome, start);
+          }
         },
         { annotations: { readOnlyHint: true }, alwaysLoad: true },
       ),
@@ -184,6 +204,19 @@ function options(config, directory, stage, session, resume, signal, approve) {
 }
 
 export async function turn(input, previous, controls) {
+  const start = performance.now();
+  let outcome = "failed";
+  const measurement = {};
+  try {
+    const result = await runTurn(input, previous, controls, measurement);
+    outcome = "completed";
+    return result;
+  } finally {
+    observe("invoke_agent", controls.signal.aborted ? "cancelled" : outcome, start, measurement.usage);
+  }
+}
+
+async function runTurn(input, previous, controls, measurement) {
   const cfg = await configuration();
   if (typeof input !== "string" || !input || Buffer.byteLength(input) > 8192)
     throw new Error("Invalid text turn");
@@ -263,6 +296,7 @@ export async function turn(input, previous, controls) {
             throw new Error(
               "Approved Claude provider did not complete the turn",
             );
+          measurement.usage = message.usage;
           answer = message.result;
         }
       }

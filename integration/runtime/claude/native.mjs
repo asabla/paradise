@@ -18,6 +18,16 @@ if (process.argv[2] === "turn") {
       controller.abort();
       return;
     }
+    const observations = [];
+    console.info = (line) => {
+      const row = JSON.parse(line);
+      assert.equal(row.schema, "paradise.claude-observation/v1");
+      assert.ok(Object.keys(row).every(key =>
+        ["schema", "operation", "outcome", "durationMs", "inputTokens", "outputTokens"].includes(key)
+      ));
+      assert.ok(Number.isFinite(row.durationMs) && row.durationMs >= 0);
+      observations.push(row);
+    };
     let approvals = 0;
     let output = "";
     try {
@@ -31,9 +41,9 @@ if (process.argv[2] === "turn") {
           return msg.allow;
         },
       });
-      process.send({ result, output, approvals }, () => process.disconnect());
+      process.send({ result, output, approvals, observations }, () => process.disconnect());
     } catch (err) {
-      process.send({ error: err.message }, () => process.disconnect());
+      process.send({ error: err.message, observations }, () => process.disconnect());
     }
   });
 } else if (process.argv[2] === "socket") {
@@ -232,6 +242,8 @@ async function verify() {
     const first = await invoke("first turn");
     assert.equal(first.result?.value, "first reply", first.error);
     assert.equal(first.output, "first reply");
+    const measured = first.observations.find(row => row.operation === "invoke_agent");
+    assert.deepEqual([measured.outcome, measured.inputTokens, measured.outputTokens], ["completed", 8, 3]);
     const second = await invoke("second turn", first.result);
     assert.equal(second.result?.value, "restored turn", second.error);
     assert.equal(second.result.nativeSession, first.result.nativeSession);
@@ -248,6 +260,7 @@ async function verify() {
         allow,
       );
       assert.equal(response.approvals, 1, response.error);
+      assert.equal(response.observations.find(row => row.operation === "execute_tool").outcome, allow ? "completed" : "denied");
       assert.equal(
         response.result.value,
         allow ? "digest approved" : "digest denied",
@@ -259,8 +272,14 @@ async function verify() {
         names.every((name) => name === "mcp__workspace__document_digest"),
       ),
     );
-    assert.ok((await invoke("pending turn", first.result, false, true)).error);
-    assert.ok((await invoke("unavailable provider", first.result)).error);
+    for (const [prompt, cancel, expected] of [
+      ["pending turn", true, "cancelled"],
+      ["unavailable provider", false, "failed"],
+    ]) {
+      const failed = await invoke(prompt, first.result, false, cancel);
+      assert.ok(failed.error);
+      assert.equal(failed.observations.find(row => row.operation === "invoke_agent").outcome, expected);
+    }
     const replay = await invoke("second turn", first.result);
     assert.equal(replay.result?.value, "restored turn", replay.error);
     assert.ok(!histories.at(-1).includes("pending turn"));
