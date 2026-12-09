@@ -1,0 +1,151 @@
+// Package controller reconciles a namespaced Agent with its owned Kubernetes resources.
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	agents "github.com/asabla/paradise/api/v1alpha1"
+	"github.com/asabla/paradise/internal/contract"
+	apps "k8s.io/api/apps/v1"
+	core "k8s.io/api/core/v1"
+	networking "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/util/workqueue"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	runtimecontroller "sigs.k8s.io/controller-runtime/pkg/controller"
+)
+
+const fieldManager = "paradise-controller"
+
+var errForeign = errors.New("dependent belongs to another owner")
+
+type reconciler struct {
+	client    client.Client
+	reader    client.Reader
+	namespace string
+}
+
+func Register(mgr ctrl.Manager, namespace string) error {
+	return ctrl.NewControllerManagedBy(mgr).For(&agents.Agent{}).
+		Owns(&core.ServiceAccount{}).Owns(&networking.NetworkPolicy{}).
+		Owns(&apps.Deployment{}).Owns(&core.Service{}).
+		WithOptions(runtimecontroller.Options{
+			MaxConcurrentReconciles: 2,
+			RateLimiter:             workqueue.NewTypedItemExponentialFailureRateLimiter[ctrl.Request](time.Second, 30*time.Second),
+		}).Complete(&reconciler{mgr.GetClient(), mgr.GetAPIReader(), namespace})
+}
+
+func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	if req.Namespace != r.namespace {
+		return ctrl.Result{}, nil
+	}
+	var agent agents.Agent
+	if err := r.reader.Get(ctx, req.NamespacedName, &agent); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if !agent.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil
+	}
+
+	manifest := contract.Manifest{APIVersion: contract.APIVersion, Kind: "Agent", Metadata: contract.Metadata{Name: agent.Name}, Spec: agent.Spec}
+	desired, err := contract.RenderOwned(manifest, agent.Namespace, string(agent.UID))
+	if err != nil {
+		return ctrl.Result{}, r.status(ctx, &agent, false, "InvalidSpec", err.Error())
+	}
+	owner := metav1.NewControllerRef(&agent, agents.GroupVersion.WithKind("Agent"))
+	// Background garbage collection is sufficient. The controller needs no finalizer permission.
+	owner.BlockOwnerDeletion = nil
+	var deployment apps.Deployment
+	for _, item := range desired.Items {
+		applied, err := r.sync(ctx, item, *owner)
+		if err != nil {
+			reason := "ReconcileError"
+			if errors.Is(err, errForeign) {
+				reason = "OwnershipConflict"
+			}
+			statusErr := r.status(ctx, &agent, false, reason, fmt.Sprintf("Cannot reconcile %s %s", item["kind"], agent.Name))
+			return ctrl.Result{}, errors.Join(err, statusErr)
+		}
+		if applied.GetKind() == "Deployment" {
+			// Evaluate the status returned by this exact write, including its workload generation.
+			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(applied.Object, &deployment); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+	}
+	ready := controlledBy(&deployment, *owner) && deployment.DeletionTimestamp.IsZero() &&
+		deployment.Spec.Replicas != nil && *deployment.Spec.Replicas == int32(agent.Spec.Replicas) &&
+		deployment.Status.ObservedGeneration == deployment.Generation &&
+		deployment.Status.Replicas == int32(agent.Spec.Replicas) && deployment.Status.UpdatedReplicas == deployment.Status.Replicas &&
+		deployment.Status.AvailableReplicas == deployment.Status.Replicas && deployment.Status.ReadyReplicas == deployment.Status.Replicas
+	if !ready {
+		return ctrl.Result{RequeueAfter: 10 * time.Second}, r.status(ctx, &agent, false, "Progressing", "Waiting for the current workload generation to become ready")
+	}
+	return ctrl.Result{RequeueAfter: time.Minute}, r.status(ctx, &agent, true, "Available", "All requested replicas passed the health probe")
+}
+
+func controlledBy(obj metav1.Object, owner metav1.OwnerReference) bool {
+	ref := metav1.GetControllerOf(obj)
+	return ref != nil && ref.UID == owner.UID && ref.Name == owner.Name && ref.Kind == owner.Kind && ref.APIVersion == owner.APIVersion
+}
+
+func (r *reconciler) sync(ctx context.Context, item contract.Object, owner metav1.OwnerReference) (*unstructured.Unstructured, error) {
+	// Use the same JSON representation as the CLI. Unstructured normalizes numbers for Kubernetes.
+	raw, err := json.Marshal(item)
+	if err != nil {
+		return nil, err
+	}
+	var desired unstructured.Unstructured
+	if err := desired.UnmarshalJSON(raw); err != nil {
+		return nil, err
+	}
+	desired.SetOwnerReferences([]metav1.OwnerReference{owner})
+	var live unstructured.Unstructured
+	live.SetGroupVersionKind(desired.GroupVersionKind())
+	key := client.ObjectKeyFromObject(&desired)
+	err = r.reader.Get(ctx, key, &live)
+	if apierrors.IsNotFound(err) {
+		// Create fails on a simultaneous create. Applying directly could adopt that object.
+		return &desired, r.client.Create(ctx, &desired, client.FieldOwner(fieldManager))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !controlledBy(&live, owner) {
+		return nil, fmt.Errorf("%w: %s %s", errForeign, desired.GetKind(), key)
+	}
+	if !live.GetDeletionTimestamp().IsZero() {
+		return nil, fmt.Errorf("%s %s is terminating", desired.GetKind(), key)
+	}
+	// An intervening replacement or ownership change invalidates this exact update.
+	desired.SetUID(live.GetUID())
+	desired.SetResourceVersion(live.GetResourceVersion())
+	return &desired, r.client.Apply(ctx, client.ApplyConfigurationFromUnstructured(&desired), client.FieldOwner(fieldManager), client.ForceOwnership)
+}
+
+func (r *reconciler) status(ctx context.Context, agent *agents.Agent, ready bool, reason, message string) error {
+	previous := agent.DeepCopy().Status
+	condition := metav1.ConditionFalse
+	agent.Status.SupportedCapabilities = nil
+	if ready {
+		condition = metav1.ConditionTrue
+		agent.Status.SupportedCapabilities = []agents.Capability{agents.CapabilityHealth}
+	}
+	agent.Status.ObservedGeneration = agent.Generation
+	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{Type: "Ready", Status: condition, Reason: reason, Message: message, ObservedGeneration: agent.Generation})
+	if equality.Semantic.DeepEqual(previous, agent.Status) {
+		return nil
+	}
+	// Update includes the original resourceVersion, including when a newer spec arrived.
+	return r.client.Status().Update(ctx, agent)
+}

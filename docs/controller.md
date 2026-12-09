@@ -1,0 +1,35 @@
+# Agent reconciliation
+
+The controller watches one explicitly selected namespace. Apply the Agent CRD
+once per cluster. In the target namespace install the service account, Role
+and RoleBinding from `config/controller/rbac.yaml`. The Role permits observing
+Agents, updating their status, and creating and patching their four dependents.
+Kubernetes garbage collection removes those dependents after the parent is deleted.
+
+Build the binary for the target Linux architecture with
+`CGO_ENABLED=0 GOOS=linux go build -trimpath -o build/paradise-controller ./cmd/paradise-controller`.
+Build the image with `docker build -f config/controller/Dockerfile build`, push it to
+your registry, and supply its digest when installing the deployment. For example:
+
+```sh
+kubectl apply -f config/crd/agents.paradise.dev_agents.yaml
+kubectl -n "$NAMESPACE" apply -f config/controller/rbac.yaml
+kubectl set image -f config/controller/deployment.yaml --local "controller=$CONTROLLER_IMAGE" -o yaml |
+  kubectl -n "$NAMESPACE" apply -f -
+```
+
+The controller binds each dependent to the Agent UID. Workload selectors include
+that UID. A same-name foreign object produces a Ready=False condition with the
+OwnershipConflict reason. Resolve the name conflict before the workload can
+become ready. Concurrent replicas use the live UID and resourceVersion before
+applying changes. Conflicts trigger another observation with bounded backoff.
+
+Read Ready and supportedCapabilities only when status.observedGeneration equals
+metadata.generation. Ready requires the deployment controller to have observed
+the current workload generation and all requested replicas to be updated, ready
+and available. The sole reported capability is the existing runtime health probe.
+A watched change to a dependent triggers reconciliation. Periodic checks also
+recover from missed events.
+
+Run `./scripts/test-controller` after `./scripts/local up` for the real-cluster
+suite. It creates a private test namespace and uses the checkout's local registry.

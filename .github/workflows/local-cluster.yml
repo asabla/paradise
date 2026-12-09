@@ -8,6 +8,10 @@ on:
       - 'cmd/paradise/**'
       - 'api/**'
       - 'config/crd/**'
+      - 'cmd/paradise-controller/**'
+      - 'internal/controller/**'
+      - 'config/controller/**'
+      - 'scripts/test-controller'
       - 'scripts/test-agent-api'
       - 'cmd/paradise-api/**'
       - 'internal/identity/**'
@@ -77,6 +81,8 @@ jobs:
             "$issuer/protocol/openid-connect/token" |
             jq -er '.access_token | "header = \"Authorization: Bearer \(.)\""' |
             curl -fsS --config - "$endpoint" | jq -e --arg issuer "$issuer" '.issuer==$issuer and (.subject|length)>0'
+      - name: Verify controller ownership, rollout status and recovery
+        run: ./scripts/test-controller
       - name: Show Kubernetes events on failure
         if: failure()
         run: |
