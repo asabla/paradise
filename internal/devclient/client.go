@@ -91,6 +91,25 @@ func Load(file, name string) (Context, error) {
 }
 
 func Call(ctx context.Context, e Endpoint, method, route string, query url.Values, data []byte) (*http.Response, error) {
+	return request(ctx, e, method, route, query, data, nil)
+}
+
+func Deploy(ctx context.Context, e Endpoint, route string, data []byte, dry bool, uid, version string) (*http.Response, error) {
+	q := url.Values{}
+	if dry {
+		q.Set("dryRun", "true")
+	}
+	h := http.Header{}
+	if uid == "" {
+		h.Set("If-None-Match", "*")
+	} else {
+		h.Set("X-Agent-UID", uid)
+		h.Set("If-Match", `"`+version+`"`)
+	}
+	return request(ctx, e, http.MethodPut, route, q, data, h)
+}
+
+func request(ctx context.Context, e Endpoint, method, route string, query url.Values, data []byte, conditions http.Header) (*http.Response, error) {
 	u, err := url.Parse(e.URL)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || u.RawPath != "" ||
 		(u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback())) {
@@ -110,6 +129,11 @@ func Call(ctx context.Context, e Endpoint, method, route string, query url.Value
 	if err != nil {
 		return nil, errors.New("invalid endpoint request")
 	}
+	for key, values := range conditions {
+		for _, value := range values {
+			req.Header.Add(key, value)
+		}
+	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	if len(data) > 0 {
 		req.Header.Set("Content-Type", "application/json")
@@ -117,7 +141,7 @@ func Call(ctx context.Context, e Endpoint, method, route string, query url.Value
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.DisableKeepAlives = true
-	transport.ResponseHeaderTimeout = 20 * time.Second
+	transport.ResponseHeaderTimeout = 35 * time.Second
 	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	if e.CAFile != "" {
 		raw, err := ReadFile(e.CAFile, 1<<20)
