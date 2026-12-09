@@ -22,7 +22,7 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: paradise eval-inputs BUNDLE | frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | render-session --namespace NAMESPACE --session UUID --timeout-seconds N MANIFEST | render-credential-grant GRANT | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
+		return errors.New("usage: paradise eval-inputs BUNDLE | eval-replay BUNDLE OBSERVATIONS | frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | render-session --namespace NAMESPACE --session UUID --timeout-seconds N MANIFEST | render-credential-grant GRANT | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
 	}
 	if args[0] == "render-credential-grant" && len(args) == 2 {
 		data, err := os.ReadFile(args[1])
@@ -37,6 +37,26 @@ func run(args []string, out io.Writer) error {
 	}
 	if args[0] == "provision-project" {
 		return provisionProject(args[1:], out)
+	}
+	if args[0] == "eval-replay" {
+		if len(args) != 3 {
+			return errors.New("usage: paradise eval-replay BUNDLE OBSERVATIONS")
+		}
+		bundle, err := os.Open(args[1])
+		if err != nil {
+			return err
+		}
+		defer bundle.Close()
+		obs, err := os.Open(args[2])
+		if err != nil {
+			return err
+		}
+		defer obs.Close()
+		result, err := evaluation.Replay(bundle, obs)
+		if err != nil {
+			return err
+		}
+		return writeJSON(out, result)
 	}
 	if args[0] == "eval-inputs" {
 		if len(args) != 2 {
