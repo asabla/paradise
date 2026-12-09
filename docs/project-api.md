@@ -69,6 +69,27 @@ Send a `RetirementPreconditions` JSON body. Send the exact uid and resourceVersi
 | 409 | `RetirementError` Target precondition failed, the key was reused with different input, or the worker rejected the retirement. |
 | 503 | `RetirementError` Audit or project backend unavailable. Retry with the same key and preconditions. |
 
+## `GET /v1/projects/{project}/agents/{agent}/revisions`
+
+List the retained Deployment revisions observed for this Agent, including the runtime image and recorded ready replica count.
+
+| Parameter | Location | Meaning |
+| --- | --- | --- |
+| `project` | path | Administrator-configured project name. |
+| `agent` | path | Name of the Agent in the authorized project. |
+| `limit` | query | Maximum number of entries to return. |
+| `cursor` | query | Continuation from the preceding page in this project. |
+
+| HTTP status | Response |
+| --- | --- |
+| 200 | `WorkloadRevisionPage` Successful read. |
+| 400 | The page request is invalid. |
+| 401 | A valid API access token is required. |
+| 403 | The caller has no project grant for this operation. |
+| 404 | The Agent does not exist in the authorized project. |
+| 410 | The list snapshot has expired. Restart pagination. |
+| 503 | The project policy or storage is unavailable. |
+
 ## `GET /v1/projects/{project}/agents/{agent}/status`
 
 Read one Agent’s generation and recorded rollout status.

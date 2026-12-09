@@ -48,35 +48,10 @@ func (s Agents) catalog(ctx context.Context, project, rawQuery string) (catalogP
 	if err != nil {
 		return catalogPage{}, err
 	}
-	query, err := url.ParseQuery(rawQuery)
-	if err != nil {
-		return catalogPage{}, errInvalidPage
-	}
-	for key, values := range query {
-		if (key != "limit" && key != "cursor") || len(values) != 1 {
-			return catalogPage{}, errInvalidPage
-		}
-	}
-	limit := int64(25)
-	if query.Has("limit") {
-		limit, err = strconv.ParseInt(query.Get("limit"), 10, 32)
-		if err != nil || limit < 1 || limit > 100 {
-			return catalogPage{}, errInvalidPage
-		}
-	}
-	// Scope is derived above on every request. Cursor fields never choose a namespace.
 	scope := project + "\x00" + ns + "\x00"
-	opts := client.ListOptions{Namespace: ns, Limit: limit}
-	if query.Has("cursor") {
-		token := query.Get("cursor")
-		if len(token) > 8192 {
-			return catalogPage{}, errInvalidPage
-		}
-		raw, err := base64.RawURLEncoding.DecodeString(token)
-		if err != nil || !strings.HasPrefix(string(raw), scope) || len(raw) <= len(scope) {
-			return catalogPage{}, errInvalidPage
-		}
-		opts.Continue = string(raw[len(scope):])
+	opts, err := pageOptions(ns, scope, rawQuery)
+	if err != nil {
+		return catalogPage{}, err
 	}
 	var list agents.AgentList
 	if err := s.Reader.List(ctx, &list, &opts); err != nil {
@@ -90,4 +65,36 @@ func (s Agents) catalog(ctx context.Context, project, rawQuery string) (catalogP
 		page.Next = base64.RawURLEncoding.EncodeToString([]byte(scope + list.Continue))
 	}
 	return page, nil
+}
+
+func pageOptions(namespace, scope, rawQuery string) (client.ListOptions, error) {
+	query, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return client.ListOptions{}, errInvalidPage
+	}
+	for key, values := range query {
+		if (key != "limit" && key != "cursor") || len(values) != 1 {
+			return client.ListOptions{}, errInvalidPage
+		}
+	}
+	limit := int64(25)
+	if query.Has("limit") {
+		limit, err = strconv.ParseInt(query.Get("limit"), 10, 32)
+		if err != nil || limit < 1 || limit > 100 {
+			return client.ListOptions{}, errInvalidPage
+		}
+	}
+	opts := client.ListOptions{Namespace: namespace, Limit: limit}
+	if query.Has("cursor") {
+		token := query.Get("cursor")
+		if len(token) > 8192 {
+			return client.ListOptions{}, errInvalidPage
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(token)
+		if err != nil || !strings.HasPrefix(string(raw), scope) || len(raw) <= len(scope) {
+			return client.ListOptions{}, errInvalidPage
+		}
+		opts.Continue = string(raw[len(scope):])
+	}
+	return opts, nil
 }

@@ -298,6 +298,56 @@
           }
         }
       }
+    },
+    "/v1/projects/{project}/agents/{agent}/revisions": {
+      "get": {
+        "operationId": "listAgentWorkloadRevisions",
+        "summary": "List the retained Deployment revisions observed for this Agent, including the runtime image and recorded ready replica count.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/project"
+          },
+          {
+            "$ref": "#/components/parameters/agent"
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadRevisionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "410": {
+            "$ref": "#/components/responses/410"
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -638,6 +688,54 @@
           "operation": {
             "type": "string",
             "description": "Present when the worker rejects a recorded retirement."
+          }
+        }
+      },
+      "WorkloadRevision": {
+        "type": "object",
+        "required": [
+          "uid",
+          "revision",
+          "image",
+          "readyReplicas"
+        ],
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "ReplicaSet UID."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "Kubernetes Deployment revision, when recorded."
+          },
+          "image": {
+            "type": "string",
+            "description": "Runtime image reference captured by the ReplicaSet."
+          },
+          "readyReplicas": {
+            "type": "integer",
+            "nullable": true,
+            "format": "int32",
+            "description": "Null when ReplicaSet status is stale or deletion is pending."
+          }
+        }
+      },
+      "WorkloadRevisionPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkloadRevision"
+            }
+          },
+          "next": {
+            "type": "string"
           }
         }
       }
