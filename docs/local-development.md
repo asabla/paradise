@@ -62,3 +62,11 @@ next bootstrap, which starts a fresh development login session.
 For project reads, configure [Project access](project-access.md).
 
 [Run the synthetic observability stack](local-observability.md)
+
+## Workload network policy
+
+Run `./scripts/test-network-policy` on the checkout cluster. It sends HTTP
+health requests between a rendered workload and a fixture in another temporary
+namespace. It checks ingress and egress with the workload's default policy,
+with a port-specific rule for that peer, and after revocation. These requests
+use Pod IPs so DNS availability cannot account for a denied connection.
