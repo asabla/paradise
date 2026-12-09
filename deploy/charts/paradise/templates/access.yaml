@@ -38,6 +38,26 @@ rules:
   - apiGroups: [networking.k8s.io]
     resources: [networkpolicies]
     verbs: [get, list, watch, create, patch]
+{{- if .Values.api.enableRetirement }}
+  - apiGroups: [agents.paradise.dev]
+    resources: [agentretirements]
+    verbs: [get, list, watch]
+  - apiGroups: [agents.paradise.dev]
+    resources: [agentretirements/status]
+    verbs: [update]
+  - apiGroups: [agents.paradise.dev]
+    resources: [agents]
+    verbs: [delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [delete]
+  - apiGroups: [""]
+    resources: [services, serviceaccounts]
+    verbs: [delete]
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -57,3 +77,13 @@ rules:
   - apiGroups: [agents.paradise.dev]
     resources: [agentreleases]
     verbs: [list]
+{{- if .Values.api.enableWorkspaces }}
+  - apiGroups: [agents.paradise.dev]
+    resources: [agentworkspaces]
+    verbs: [get, create, update]
+{{- end }}
+{{- if .Values.api.enableRetirement }}
+  - apiGroups: [agents.paradise.dev]
+    resources: [agentretirements]
+    verbs: [get, create]
+{{- end }}

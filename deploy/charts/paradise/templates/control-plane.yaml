@@ -28,7 +28,11 @@ spec:
             requests: {cpu: 50m, memory: 64Mi}
             limits: {cpu: 500m, memory: 256Mi}
           {{- if eq $component "controller" }}
-          args: [--namespace, {{ $.Values.projectNamespace | quote }}]
+          args:
+            - {{ printf "--namespace=%s" $.Values.projectNamespace | quote }}
+            {{- if $.Values.api.enableRetirement }}
+            - --enable-retirement
+            {{- end }}
           {{- else }}
           args:
             - --listen=0.0.0.0:8443
@@ -37,6 +41,15 @@ spec:
             - --project-policy=/etc/paradise/policy/projects.json
             - --tls-cert-file=/etc/paradise/tls/tls.crt
             - --tls-key-file=/etc/paradise/tls/tls.key
+            {{- if or $.Values.api.enableWorkspaces $.Values.api.enableRetirement }}
+            - --audit-dsn-file=/etc/paradise/audit/dsn
+            {{- end }}
+            {{- if $.Values.api.enableWorkspaces }}
+            - --enable-workspaces
+            {{- end }}
+            {{- if $.Values.api.enableRetirement }}
+            - --enable-retirement
+            {{- end }}
           ports: [{name: https, containerPort: 8443}]
           readinessProbe:
             httpGet: {scheme: HTTPS, port: https, path: /readyz}
@@ -44,12 +57,24 @@ spec:
           env: [{name: SSL_CERT_FILE, value: /etc/paradise/issuer/ca.crt}]
           {{- end }}
           volumeMounts:
+            {{- if or $.Values.api.enableWorkspaces $.Values.api.enableRetirement }}
+            - {name: audit, mountPath: /etc/paradise/audit, readOnly: true}
+            {{- if $.Values.api.auditCAConfigMap }}
+            - {name: audit-ca, mountPath: /etc/paradise/audit-ca, readOnly: true}
+            {{- end }}
+            {{- end }}
             - {name: tls, mountPath: /etc/paradise/tls, readOnly: true}
             - {name: policy, mountPath: /etc/paradise/policy, readOnly: true}
             {{- if $.Values.api.issuerCAConfigMap }}
             - {name: issuer-ca, mountPath: /etc/paradise/issuer, readOnly: true}
             {{- end }}
       volumes:
+        {{- if or $.Values.api.enableWorkspaces $.Values.api.enableRetirement }}
+        - {name: audit, secret: {secretName: {{ $.Values.api.auditDSNSecret | quote }}, items: [{key: dsn, path: dsn}]}}
+        {{- if $.Values.api.auditCAConfigMap }}
+        - {name: audit-ca, configMap: {name: {{ $.Values.api.auditCAConfigMap | quote }}, items: [{key: ca.crt, path: ca.crt}]}}
+        {{- end }}
+        {{- end }}
         - {name: tls, secret: {secretName: {{ $.Values.api.tlsSecret | quote }}}}
         - {name: policy, configMap: {name: {{ $.Values.api.projectPolicyConfigMap | quote }}}}
         {{- if $.Values.api.issuerCAConfigMap }}

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Start the disposable TLS database after postgres-tls provisions server keys.
+set -euo pipefail
+umask 077
+ns=${1:?} tmp=${2:?}
+k=(kubectl -n "$ns")
+openssl rand -hex 32 > "$tmp/postgres-admin"
+"${k[@]}" create secret generic postgres-login --from-file=password="$tmp/postgres-admin"
+"${k[@]}" create --dry-run=client -f dev/state/postgres-restore.yaml -o json |
+ jq -s '{apiVersion:"v1",kind:"List",items:map(if .kind=="StatefulSet" then
+    .spec.replicas=1 |
+    .spec.template.spec.volumes += [{name:"database-tls",secret:{secretName:"database-tls",defaultMode:288}}] |
+    .spec.template.spec.containers[0] |= (.volumeMounts += [{name:"database-tls",mountPath:"/run/database-tls",readOnly:true}] |
+      .args=["postgres","-c","listen_addresses=*","-c","ssl=on","-c","ssl_cert_file=/run/database-tls/server.crt",
+        "-c","ssl_key_file=/run/database-tls/server.key","-c","hba_file=/run/database-tls/pg_hba.conf"])
+    else . end)}' | "${k[@]}" create -f -
+"${k[@]}" rollout status statefulset/postgres-fixture --timeout=4m

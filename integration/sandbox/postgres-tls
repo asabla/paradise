@@ -15,10 +15,15 @@ EXT
 openssl x509 -req -days 1 -in "$tmp/db-server.csr" -CA "$tmp/db-ca.crt" -CAkey "$tmp/db-ca.key" \
   -CAcreateserial -extfile "$tmp/db-server.ext" -out "$tmp/db-server.crt" 2>/dev/null
 # Administrative fixture checks connect over the Pod-local Unix socket.
-cat > "$tmp/pg_hba.conf" <<'HBA'
+case ${3:-gateway} in
+  gateway) hba='hostssl gateway gateway all scram-sha-256' ;;
+  audit) hba='hostssl postgres audit_writer all scram-sha-256' ;;
+  *) exit 2 ;;
+esac
+cat > "$tmp/pg_hba.conf" <<HBA
 local all all trust
 hostnossl all all all reject
-hostssl gateway gateway all scram-sha-256
+$hba
 HBA
 kubectl -n "$ns" create secret generic database-tls --from-file=server.crt="$tmp/db-server.crt" \
   --from-file=server.key="$tmp/db-server.key" --from-file=pg_hba.conf="$tmp/pg_hba.conf" --from-file=ca.crt="$tmp/db-ca.crt"
