@@ -11,10 +11,16 @@ import (
 	evaluation "github.com/asabla/paradise/api/evaluation/v1"
 	"github.com/asabla/paradise/internal/contract"
 	"github.com/asabla/paradise/internal/credential"
+	"github.com/asabla/paradise/internal/devclient"
 )
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
+		var remoteErr *devclient.Error
+		if errors.As(err, &remoteErr) {
+			_ = json.NewEncoder(os.Stderr).Encode(remoteErr)
+			os.Exit(remoteErr.Exit)
+		}
 		fmt.Fprintln(os.Stderr, "paradise:", err)
 		os.Exit(1)
 	}
@@ -22,7 +28,20 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: paradise eval-inputs BUNDLE | eval-replay BUNDLE OBSERVATIONS | frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | render-session --namespace NAMESPACE --session UUID --timeout-seconds N MANIFEST | render-credential-grant GRANT | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
+		return errors.New("usage: paradise agents | status | releases | revisions | invoke | run | events | cancel | completion bash | eval-inputs BUNDLE | eval-replay BUNDLE OBSERVATIONS | frameworks | validate MANIFEST | render --namespace NAMESPACE MANIFEST | render-job --namespace NAMESPACE --name JOB --timeout-seconds N MANIFEST | render-session --namespace NAMESPACE --session UUID --timeout-seconds N MANIFEST | render-credential-grant GRANT | provision-project --project NAME --project-policy FILE --issuer URL --quota FILE")
+	}
+	if args[0] == "completion" && len(args) == 2 && args[1] == "bash" {
+		_, err := fmt.Fprintln(out, "complete -W 'agents status releases revisions invoke run events cancel completion eval-inputs eval-replay frameworks validate render render-job render-session render-credential-grant provision-project' paradise")
+		return err
+	}
+	switch args[0] {
+	case "agents", "status", "releases", "revisions", "invoke", "run", "cancel", "events":
+		err := remote(args, out)
+		var classified *devclient.Error
+		if err != nil && !errors.As(err, &classified) {
+			return &devclient.Error{Code: "invalid_arguments", Message: err.Error(), Exit: 2}
+		}
+		return err
 	}
 	if args[0] == "render-credential-grant" && len(args) == 2 {
 		data, err := os.ReadFile(args[1])

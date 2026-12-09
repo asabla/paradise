@@ -13,3 +13,4 @@ trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
 export PARADISE_RUNTIME_TEST_URL=http://127.0.0.1:13223
 curl -fsS --retry 8 --retry-connrefused "$PARADISE_RUNTIME_TEST_URL/readyz"
 go test -tags=integration -count=1 -timeout=90s ./integration/runtime
+(source integration/project/cli)
