@@ -1,0 +1,10 @@
+{
+  "name": "paradise-openai-agents-worker",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@openai/agents": "0.23.2",
+    "openai": "7.71.0",
+    "zod": "4.6.7"
+  }
+}

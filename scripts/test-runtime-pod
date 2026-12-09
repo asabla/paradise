@@ -59,7 +59,7 @@ jq --arg issuer "$issuer" '
  jq --arg image "$registry:5000/reference-runtime@$digest" '.spec.containers[0].image=$image' > "$tmp/pod"
 if [[ -n $framework ]]; then configure_framework; fi
 code_first=false
-if [[ $framework == pydantic || $framework == vercel ]]; then
+if [[ $framework == pydantic || $framework == vercel || $framework == openai-* ]]; then
   code_first=true
   source integration/runtime/model-pod
   configure_model
@@ -94,6 +94,7 @@ fi
 go test -tags=integration -count=1 -timeout=90s ./integration/runtime
 runs="$PARADISE_RUNTIME_TEST_URL/runtime/v1/projects/alpha/runs"
 if $code_first; then check_model_errors; fi
+if [[ $framework == openai-* ]]; then check_sdk_session; fi
 id=$(curl -fsS --config "$tmp/bob.curl" --json '{"profile":"session","input":{"value":"restart","requireApproval":true}}' "$runs" | jq -er .id)
 curl -fsS --config "$tmp/bob.curl" "$runs/$id" | jq -e '.id!=null' >/dev/null
 curl -fsS --config "$tmp/bob.curl" "$runs/$id/origin-receipt" > "$tmp/origin-receipt"

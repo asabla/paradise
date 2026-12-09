@@ -23,7 +23,7 @@ function serve(socket: Socket) {
   async function execute() {
     state = 'running';
     try {
-      const result = await run(value, abort.signal);
+      const result = await run(value, abort.signal, previous);
       if (abort.signal.aborted) return;
       send({ type: 'output', data: result });
       send({ type: 'result', data: { value: result, previous } });

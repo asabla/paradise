@@ -71,3 +71,21 @@ check_model_errors(){
   done
   test "$("${k[@]}" get configmap paradise-model-budget -o jsonpath='{.data.reserved}')" -ge 128
 }
+check_sdk_session(){
+  local id session state
+  curl -fsS --config "$tmp/bob.curl" --json '{"profile":"session","input":{"value":"retained-turn"}}' "$runs" > "$tmp/session-one"
+  read -r id session < <(jq -r '[.id,.session]|@tsv' "$tmp/session-one")
+  for ((i=0;i<60;i++)); do
+    state=$(curl -fsS --config "$tmp/bob.curl" "$runs/$id" | jq -er .state)
+    [[ $state == completed ]] && break
+    sleep .2
+  done
+  test "$state" = completed
+  id=$(curl -fsS --config "$tmp/bob.curl" --json "$(jq -nc --arg s "$session" '{profile:"session",session:$s,input:{value:"fixture-history"}}')" "$runs" | jq -er .id)
+  for ((i=0;i<60;i++)); do
+    curl -fsS --config "$tmp/bob.curl" "$runs/$id" > "$tmp/session-two"
+    if jq -e '.state=="completed"' "$tmp/session-two" >/dev/null; then break; fi
+    sleep .2
+  done
+  jq -e '.result.value=="fixture-history" and .result.previous=="retained-turn"' "$tmp/session-two" >/dev/null
+}

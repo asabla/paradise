@@ -1,9 +1,7 @@
 """Pydantic AI code-first agent using the project model gateway."""
-import ipaddress
 import os
-import re
 from pathlib import Path
-from urllib.parse import urlsplit
+from model_gateway import gateway_url
 
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field
@@ -17,21 +15,6 @@ class Reply(BaseModel):
     value: str = Field(max_length=8192)
 
 
-def endpoint():
-    raw = os.environ["PARADISE_MODEL_GATEWAY"]
-    url = urlsplit(raw)
-    try:
-        loopback = ipaddress.ip_address(url.hostname or "").is_loopback
-    except ValueError:
-        loopback = False
-    service = re.fullmatch(r"[a-z0-9-]+\.[a-z0-9-]+\.svc", url.hostname or "")
-    if (url.username is not None or url.password is not None or url.query or url.fragment
-            or not re.fullmatch(r"/v1/projects/[a-z0-9-]+/model/v1", url.path)
-            or not (loopback and url.scheme in ("http", "https") or service and url.scheme == "https")):
-        raise ValueError("expected an explicit project gateway on loopback or a TLS cluster service")
-    return raw + "/chat/completions"
-
-
 async def complete(messages, _info):
     parts = [part.content for message in messages for part in message.parts if isinstance(part, UserPromptPart)]
     if len(parts) != 1 or not isinstance(parts[0], str):
@@ -40,7 +23,7 @@ async def complete(messages, _info):
     if not token:
         raise ValueError("model gateway credential missing")
     async with httpx2.AsyncClient(trust_env=False, timeout=90, verify=os.environ.get("PARADISE_MODEL_CA") or True) as client:
-        response = await client.post(endpoint(), headers={"Authorization": "Bearer " + token}, json={
+        response = await client.post(gateway_url() + "/chat/completions", headers={"Authorization": "Bearer " + token}, json={
             "model": os.environ["PARADISE_MODEL"], "max_tokens": 128, "temperature": 0,
             "messages": [{"role": "system", "content": 'Return only a JSON object with one string field named "value".'},
                          {"role": "user", "content": parts[0]}],
