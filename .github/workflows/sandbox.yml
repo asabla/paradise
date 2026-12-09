@@ -9,6 +9,10 @@ on:
       - 'scripts/test-openshell-gateway'
       - 'scripts/install-openshell-gateway'
       - 'integration/sandbox/**'
+      - 'cmd/paradise-sandbox-worker/**'
+      - 'internal/sandbox/**'
+      - 'config/workspace/**'
+      - 'api/v1alpha1/workspace.go'
   workflow_dispatch:
 permissions:
   contents: read

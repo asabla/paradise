@@ -95,3 +95,15 @@ fifth argument is an administrator-owned Helm values file for site settings
 such as the certificate issuer. The checked-in gateway settings retain mTLS,
 operator-provisioned workspaces and the ClusterIP service. Provision approved
 workspaces separately with the matching workspace chart and namespaced RBAC.
+
+### Project workspace worker
+
+Run one worker configuration per project with a dedicated OpenShell mTLS profile, an operator-approved digest-pinned workload image and an explicit lifetime. Label its native workspace namespace `agents.paradise.dev/openshell-project=<project>`. In the project request namespace bind the worker account to `config/workspace/worker-role.yaml`. Grant that account Kubernetes `get` on the single native Namespace by resource name. Only the trusted worker receives the native profile.
+
+```sh
+paradise-sandbox-worker --project alpha --project-policy /etc/paradise/projects.json \
+  --issuer https://identity.example/realms/paradise --openshell /usr/local/bin/openshell \
+  --gateway internal --workspace alpha-work --image "$APPROVED_IMAGE_DIGEST" --max-lifetime 1h
+```
+
+The worker locates the native sandbox by request UID, records its native ID and serializes changes through a namespaced Lease. A restarted worker resumes reconciliation. A recorded sandbox that disappears reports `Missing` and requires an operator decision. Retirement leaves the request as an immutable tombstone. The lifetime is measured from request creation, including time spent stopped.

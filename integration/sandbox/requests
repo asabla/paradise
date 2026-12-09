@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+workspace=${1:?}
+tmp=${2:?}
+fixture=${3:?}
+worker=''
+project_ns=''
+cleanup(){
+  result=$?
+  if [[ -n $worker ]]; then kill "$worker" 2>/dev/null || true; wait "$worker" || true; fi
+  if [[ $result != 0 ]]; then
+    cat "$tmp/worker.log" >&2 || true
+    kubectl -n "$project_ns" get agentworkspaces -o wide || true
+    kubectl -n "$workspace" get sandbox,pod,pvc || true
+  fi
+  if [[ -n $project_ns ]]; then
+    kubectl delete clusterrolebinding "$project_ns" --ignore-not-found || result=1
+    kubectl delete clusterrole "$project_ns" --ignore-not-found || result=1
+    kubectl delete ns "$project_ns" --timeout=2m || result=1
+  fi
+  exit "$result"
+}
+trap cleanup EXIT
+go build -o "$tmp/worker" ./cmd/paradise-sandbox-worker
+kubectl apply -f config/crd/agents.paradise.dev_agentworkspaces.yaml
+kubectl wait --for=condition=Established --timeout=1m crd/agentworkspaces.agents.paradise.dev
+project_ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata: {generateName: workspace-request-}
+YAML
+)
+k=(kubectl -n "$project_ns")
+cli=("$tmp/openshell" --gateway fixture --workspace "$workspace" sandbox)
+jq -n --arg ns "$project_ns" '{projects:{alpha:{namespace:$ns,assignments:[]}}}' > "$tmp/policy.json"
+kubectl label ns "$workspace" agents.paradise.dev/openshell-project=alpha
+"${k[@]}" create sa workspace-worker
+"${k[@]}" apply -f config/workspace/worker-role.yaml
+"${k[@]}" create rolebinding workspace-worker --role=paradise-workspace-worker --serviceaccount="$project_ns:workspace-worker"
+kubectl create clusterrole "$project_ns" --verb=get --resource=namespaces --resource-name="$workspace"
+kubectl create clusterrolebinding "$project_ns" --clusterrole="$project_ns" --serviceaccount="$project_ns:workspace-worker"
+# Exercise the worker with its own restricted kubeconfig.
+token=$("${k[@]}" create token workspace-worker --duration=30m)
+kubectl config view --minify --flatten --raw -o json |
+ jq --arg t "$token" '.users=[{name:"worker",user:{token:$t}}]|.contexts[0].context.user="worker"' > "$tmp/worker-kubeconfig"
+unset token
+start(){
+ KUBECONFIG="$tmp/worker-kubeconfig" "$tmp/worker" --project alpha --project-policy "$tmp/policy.json" \
+   --issuer https://identity.invalid --openshell "$tmp/openshell" --gateway fixture --workspace "$workspace" \
+   --image "$fixture" --max-lifetime 15m >> "$tmp/worker.log" 2>&1 &
+ worker=$!
+}
+start
+request(){
+ "${k[@]}" create -f - -o jsonpath='{.metadata.uid}' <<YAML
+apiVersion: agents.paradise.dev/v1alpha1
+kind: AgentWorkspace
+metadata: {name: $1}
+spec:
+  owner: {project: alpha, issuer: https://identity.invalid, subject: fixture}
+  session: $2
+  desired: Running
+YAML
+}
+phase(){
+ "${k[@]}" wait --for="jsonpath={.status.phase}=$2" "agentworkspace/$1" --timeout=4m
+}
+desired(){
+ "${k[@]}" patch "agentworkspace/$1" --type=merge -p "$(jq -nc --arg d "$2" '{spec:{desired:$d}}')"
+}
+uid=$(request durable 563d2654-2a14-4397-9eab-e78dc471ab32)
+phase durable Running
+native_id=$("${k[@]}" get agentworkspace durable -o jsonpath='{.status.nativeID}')
+test -n "$native_id"
+"${cli[@]}" list --selector "paradise-request=$uid" -o json | jq -e --arg id "$native_id" '.sandboxes|length==1 and .[0].id==$id'
+desired durable Stopped
+phase durable Stopped
+kill "$worker"; wait "$worker"; worker=''
+start
+desired durable Running
+phase durable Running
+test "$native_id" = "$("${k[@]}" get agentworkspace durable -o jsonpath='{.status.nativeID}')"
+"${cli[@]}" delete "p-${uid//-/}"
+phase durable Missing
+"${cli[@]}" list --selector "paradise-request=$uid" -o json | jq -e '.sandboxes==[]'
+desired durable Retired
+phase durable Retired
+uid=$(request retire 199c1ba0-2a68-44dc-8a08-97d65d2908a9)
+phase retire Running
+desired retire Retired
+phase retire Retired
+"${cli[@]}" list --selector "paradise-request=$uid" -o json | jq -e '.sandboxes==[]'
