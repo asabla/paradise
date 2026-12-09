@@ -46,6 +46,11 @@ for name in release-one release-two; do
 done
 worker release-one "$one" --worker-uid "$w1" ready | jq -e --arg uid "$one" '.releaseUID==$uid' >/dev/null
 worker release-two "$two" --worker-uid "$w2" ready | jq -e --arg uid "$two" '.releaseUID==$uid' >/dev/null
+instances=$(worker release-two "$two" --worker-uid "$w2" instances)
+instance=$(jq -er '.[0].podName' <<< "$instances")
+uid=$("${k[@]}" get pod "$instance" -o jsonpath='{.metadata.uid}')
+container=$("${k[@]}" get pod "$instance" -o jsonpath='{.status.containerStatuses[0].containerID}')
+jq -e --arg uid "$uid" --arg container "$container" '.[0].podUID==$uid and .[0].containerID==$container' <<< "$instances" >/dev/null
 must_deny 'already exists' worker release-one "$one" stage
 must_deny 'not ready' worker release-unavailable "$bad" --worker-uid "$wb" ready
 must_deny 'identity or specification changed' worker release-one "$one" --worker-uid "$w2" ready

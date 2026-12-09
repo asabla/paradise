@@ -19,6 +19,8 @@ on:
       - 'config/crd/**'
       - 'cmd/paradise-controller/**'
       - 'cmd/paradise-release-worker/**'
+      - 'cmd/paradise-route/**'
+      - 'internal/routing/**'
       - 'internal/releaseworker/**'
       - 'internal/controller/**'
       - 'internal/credential/**'

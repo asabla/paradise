@@ -12,6 +12,8 @@ import (
 
 	agents "github.com/asabla/paradise/api/v1alpha1"
 	"github.com/asabla/paradise/internal/releaseworker"
+	apps "k8s.io/api/apps/v1"
+	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/clientcmd"
@@ -36,6 +38,11 @@ func run() error {
 	if err := agents.AddToScheme(scheme); err != nil {
 		return err
 	}
+	for _, add := range []func(*runtime.Scheme) error{apps.AddToScheme, core.AddToScheme} {
+		if err = add(scheme); err != nil {
+			return err
+		}
+	}
 	c, err := client.New(config, client.Options{Scheme: scheme})
 	if err != nil {
 		return err
@@ -50,10 +57,20 @@ func run() error {
 			return errors.New("stage requires a fresh worker")
 		}
 		id, err = target.Stage(ctx)
+	case "instances":
+		id, err = target.Ready(ctx, types.UID(*worker))
+		if err != nil {
+			return err
+		}
+		instances, err := target.Instances(ctx, id)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(instances)
 	case "ready":
 		id, err = target.Ready(ctx, types.UID(*worker))
 	default:
-		return errors.New("expected stage or ready")
+		return errors.New("expected stage, ready or instances")
 	}
 	if err != nil {
 		return err

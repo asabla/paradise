@@ -61,3 +61,37 @@ workload settings and current controller generation. Recheck signed evidence
 and runtime compatibility before promotion. Stage returns a conflict if a
 worker already exists. Recover the original returned UID from the trusted
 operator's request record before retrying readiness or registering a route.
+
+## Register, promote and resolve a session
+
+Install `config/routing/instances-v1.sql` after the initial routing migration
+with the same project, database, operator and router role settings. Build the
+trusted control-plane command with `go build ./cmd/paradise-route`.
+
+```sh
+route=(./paradise-route --context "$KUBE_CONTEXT" --project "$PROJECT"
+  --project-policy "$PROJECT_POLICY" --issuer "$ISSUER" --agent-uid "$AGENT_UID"
+  --artifact-policy "$ARTIFACT_POLICY" --trust-dir "$PUBLIC_TRUST_DIRECTORY")
+worker=(--release-uid "$RELEASE_UID" --worker-uid "$WORKER_UID")
+"${route[@]}" --database "$OPERATOR_CONNECTION_FILE" "${worker[@]}" register
+"${route[@]}" --database "$OPERATOR_CONNECTION_FILE" "${worker[@]}" --revision 0 promote
+"${route[@]}" --database "$ROUTER_CONNECTION_FILE" --session "$SESSION_UUID" resolve
+```
+
+The operator connection registers ready workers and changes the promoted
+release. Promotion and rollback both require the observed routing revision,
+the exact worker and release UIDs, current readiness and verification of the
+recorded signed provenance. Resolve uses the router connection and rechecks the
+worker before returning its Pod name, Pod UID and runtime container ID. The
+first successful assignment pins the process. A replacement Pod or a restarted
+container cannot implicitly take over an existing session. A missing original
+instance leaves the session unavailable for explicit framework recovery.
+
+Call `finish` with the original session and release UIDs after the authoritative
+run lifecycle reports termination. Use `retire` with the operator connection and
+the release and worker UIDs. It commits retirement before deleting the worker
+with Kubernetes UID and resource-version preconditions. A retry can complete
+cleanup after a process interruption. Grant the control-plane identities only
+the database functions and namespaced Kubernetes access each operation needs.
+These commands take trusted platform inputs. They are intended for operators
+and authenticated platform services.
