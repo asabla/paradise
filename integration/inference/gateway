@@ -26,8 +26,10 @@ jq -n --arg sub "$subject" --arg issuer "$issuer" --arg ns "$ns" \
  '{projects:{alpha:{namespace:$ns,assignments:[{issuer:$issuer,subject:$sub,role:"developer"}]}}}' > "$tmp/model-policy"
 go build -o "$tmp/model-gateway" ./cmd/paradise-model-gateway
 for port in 18241 18242; do
+ reader=$subject
+ if [[ $port == 18242 ]]; then reader=unassigned-scraper; fi
  "$tmp/model-gateway" --issuer "$issuer" --audience paradise-api --project-policy "$tmp/model-policy" --project alpha \
-   --budget-namespace "$ns" --backend "$endpoint" --kubeconfig "$tmp/gateway-kubeconfig" --listen "127.0.0.1:$port" > "$tmp/gateway-$port.log" 2>&1 & pids+=($!)
+   --metrics-subject "$reader" --budget-namespace "$ns" --backend "$endpoint" --kubeconfig "$tmp/gateway-kubeconfig" --listen "127.0.0.1:$port" > "$tmp/gateway-$port.log" 2>&1 & pids+=($!)
  curl --retry 15 --retry-connrefused -fsS -H @"$tmp/auth-header" "http://127.0.0.1:$port/v1/projects/alpha/model/v1/models" | jq -e '.data[0].id=="smollm2-local"' >/dev/null
 done
 chat=/v1/projects/alpha/model/v1/chat/completions
@@ -40,6 +42,16 @@ test "$(post 18241 "${chat/alpha/beta}" "$request")" = 404
 test "$(post 18241 "$chat" "${request/smollm2-local/not-approved}")" = 404
 test "$(post 18241 "$chat" "$request")" = 200
 jq -e '.usage.completion_tokens>0 and (.choices[0].message.content|length>0)' "$tmp/response-18241"
+metrics=/v1/projects/alpha/model/v1/metrics
+test "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:18241$metrics")" = 401
+test "$(curl -sS -o /dev/null -w '%{http_code}' -H @"$tmp/auth-header" "http://127.0.0.1:18242$metrics")" = 403
+curl -fsS -H @"$tmp/auth-header" "http://127.0.0.1:18241$metrics" > "$tmp/metrics"
+input=$(jq -er .usage.prompt_tokens "$tmp/response-18241")
+output=$(jq -er .usage.completion_tokens "$tmp/response-18241")
+grep -Fx "paradise_model_tokens_total{kind=\"input\"} $input" "$tmp/metrics"
+grep -Fx "paradise_model_tokens_total{kind=\"output\"} $output" "$tmp/metrics"
+grep -Fx 'paradise_model_request_duration_seconds_count{outcome="succeeded"} 1' "$tmp/metrics"
+if grep -Eq 'TEST_NO_CONTENT_LOG|smollm2-local|subject=|project=|agent=|session=|run=' "$tmp/metrics"; then exit 1; fi
 post 18241 "$chat" "$request" > "$tmp/status-1" & first=$!
 post 18242 "$chat" "$request" > "$tmp/status-2" & second=$!
 wait "$first"; wait "$second"
@@ -51,4 +63,5 @@ test "$("${k[@]}" get configmap paradise-model-budget -o jsonpath='{.data.reserv
 test "$(post 18242 "$chat" "$request")" = 503
 jq '.projects.alpha.assignments=[]' "$tmp/model-policy" > "$tmp/deny"; mv "$tmp/deny" "$tmp/model-policy"
 test "$(post 18241 "$chat" "$request")" = 403
+test "$(curl -sS -o /dev/null -w '%{http_code}' -H @"$tmp/auth-header" "http://127.0.0.1:18241$metrics")" = 403
 if grep -F 'TEST_NO_CONTENT_LOG' "$tmp"/gateway-*.log; then exit 1; fi

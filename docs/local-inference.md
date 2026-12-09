@@ -62,3 +62,9 @@ same ConfigMap using its Kubernetes resource version. A missing or unreadable
 budget stops inference. Each gateway logs the model, backend result, reserved
 output and latency. It forwards the request's validated text fields and drops
 all client credentials and headers.
+
+## Inspect gateway metrics
+
+Set `--metrics-subject SUBJECT` to the exact OIDC subject of a project member permitted to run inference. Its access token can scrape `GET /v1/projects/PROJECT/model/v1/metrics` over the gateway's authenticated service route. Removing the project grant revokes access on the next scrape. The endpoint is disabled by default.
+
+Prometheus records request duration by bounded outcome, backend-reported input and output tokens, and the count of successful responses lacking a complete usage report. Scrape every replica and aggregate counters using rates so process restarts are handled correctly. The durable project budget continues to reserve the requested maximum output. Use the measured counters for actual usage. The metric labels contain only the outcome or token kind.

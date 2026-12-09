@@ -27,6 +27,7 @@ func main() {
 	ns := flag.String("budget-namespace", "", "namespace containing this project's budget")
 	kubeconfig := flag.String("kubeconfig", "", "explicit development kubeconfig; defaults to in-cluster credentials")
 	listen := flag.String("listen", "127.0.0.1:3101", "HTTP listener")
+	reader := flag.String("metrics-subject", "", "OIDC subject permitted to scrape this gateway's aggregate metrics")
 	flag.Parse()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -62,6 +63,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	handler.EnableMetrics(*reader)
 	server := http.Server{Addr: *listen, Handler: verifier.Authenticated(handler), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 100 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }
