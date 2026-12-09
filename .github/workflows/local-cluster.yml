@@ -12,13 +12,15 @@ on:
       - 'examples/**'
       - 'internal/contract/**'
       - 'scripts/local'
+      - 'scripts/test-recovery'
+      - 'integration/recovery/**'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   bootstrap:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -71,3 +73,15 @@ jobs:
       - name: Remove the disposable cluster
         if: always()
         run: ./scripts/local down
+
+      - name: Exercise failure and recovery on a fresh cluster
+        env:
+          PARADISE_LOG_DIR: ${{ runner.temp }}
+        run: ./scripts/test-recovery
+      - name: Retain recovery diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: recovery-diagnostics
+          path: ${{ runner.temp }}/paradise-recovery.*/*.log
+          if-no-files-found: ignore

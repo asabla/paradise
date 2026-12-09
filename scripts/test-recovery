@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+project=$PWD
+run=$(mktemp -d)
+logs=$(mktemp -d "${PARADISE_LOG_DIR:-${TMPDIR:-/tmp}}/paradise-recovery.XXXXXXXX")
+mkdir "$run/checkout"
+# Copy only repository sources. The new checkout has no cluster identifier,
+# kubeconfig, login or Kubernetes context from the caller.
+git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$run/checkout"
+cd "$run/checkout"
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+finish() {
+  result=$?
+  trap - EXIT
+  if [[ $result != 0 && -s $KUBECONFIG ]]; then
+    kubectl -n paradise-local get events --sort-by=.lastTimestamp > "$logs/events.log" 2>&1 || true
+    kubectl -n paradise-local get pods -o wide > "$logs/pods.log" 2>&1 || true
+    kubectl -n paradise-local logs deploy/document-assistant --tail=100 > "$logs/fixture.log" 2>&1 || true
+  fi
+  if ./scripts/local down >>"$logs/teardown.log" 2>&1; then
+    cd "$project"
+    rm -rf "$run"
+  else
+    echo "Cleanup failed. Retry $run/checkout/scripts/local down." >&2
+    result=1
+  fi
+  echo "Recovery diagnostics: $logs"
+  exit "$result"
+}
+trap finish EXIT
+./scripts/local up 2>&1 | tee "$logs/bootstrap.log"
+PARADISE_RECOVERY_CHECKOUT="$PWD" go test -tags=integration -count=1 -v -timeout=12m ./integration/recovery 2>&1 | tee "$logs/suite.log"
