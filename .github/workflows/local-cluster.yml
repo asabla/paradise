@@ -84,7 +84,7 @@ jobs:
           if test -s "$KUBECONFIG"; then kubectl get events --all-namespaces --sort-by=.lastTimestamp; fi
       - name: Remove the disposable cluster
         if: always()
-        run: ./scripts/local down
+        run: if test -s .paradise-local/id; then ./scripts/local down; fi
 
       - name: Exercise failure and recovery on a fresh cluster
         env:

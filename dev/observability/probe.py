@@ -2,6 +2,8 @@
 import base64
 import contextlib
 import json
+import os
+from pathlib import Path
 import re
 import secrets
 import subprocess
@@ -87,6 +89,14 @@ def emit(collector):
 
 
 def main():
+    directory = os.environ.get("PARADISE_OBSERVABILITY_CHECKOUT")
+    if not directory or Path(directory).resolve() != Path(__file__).resolve().parents[2]:
+        raise SystemExit("Use ./scripts/test-observability to provision a disposable cluster")
+    state = Path(directory) / ".paradise-local"
+    owner = (state / "id").read_text().strip()
+    if not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", owner):
+        raise SystemExit("Invalid checkout ID")
+    KUBECTL.extend(["--kubeconfig", str(state / "kubeconfig"), "--context", "k3d-paradise-" + owner[:8]])
     with contextlib.ExitStack() as stack:
         prom = stack.enter_context(forward("prometheus", 80))
         loki = stack.enter_context(forward("loki", 3100))
