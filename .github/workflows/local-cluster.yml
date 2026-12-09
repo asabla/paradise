@@ -35,6 +35,9 @@ on:
       - 'integration/releases/**'
       - 'internal/portal/**'
       - 'quality/project-live.spec.ts'
+      - 'quality/settings-live.spec.ts'
+      - 'config/settings/**'
+      - 'cmd/paradise-settings/**'
       - 'cmd/paradise-api/**'
       - 'internal/identity/**'
       - 'internal/project/**'
@@ -142,6 +145,7 @@ jobs:
       - name: Verify project grants and portal with Keycloak users and a service account
         env:
           PARADISE_PORTAL_BROWSER: '1'
+          PARADISE_SETTINGS_BROWSER: '1'
         run: ./scripts/test-project-access
       - name: Verify project provisioning, storage quotas and network boundaries
         run: ./scripts/test-project-isolation

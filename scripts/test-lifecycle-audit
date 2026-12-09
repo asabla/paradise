@@ -52,6 +52,10 @@ case "${1:-}" in
   --kubernetes)
     integration/audit/kubernetes "$tmp" "$container" "$tmp/writer"
     ;;
+  --settings)
+    [[ $# == 5 ]] || exit 2
+    integration/project/operator-settings "$tmp" "$container" "$port" "$2" "$3" "$4" "$5"
+    ;;
   --restore)
     [[ $# == 1 ]] || exit 2
     integration/audit/readers "$container" "$tmp"
