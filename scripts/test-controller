@@ -72,6 +72,10 @@ children() {
   "${k[@]}" get "sa/$agent" "netpol/$agent" "deploy/$agent" "svc/$agent" -o json |
     jq -er --arg owner "$owner" 'if all(.items[];any(.metadata.ownerReferences[]?;.uid==$owner and .controller)) then [.items[].metadata.uid]|join("/") else error("wrong owner") end'
 }
+account=$(uid "sa/$agent")
+test "$("${k[@]}" get "agent/$agent" -o jsonpath='{.status.runtimeAccountUID}')" = "$account"
+"${k[@]}" get "netpol/$agent" "deploy/$agent" "svc/$agent" -o json |
+ jq -e --arg account "$account" 'all(.items[]; any(.metadata.ownerReferences[]; .uid==$account and .kind=="ServiceAccount" and (.controller != true)))' >/dev/null
 original=$(children)
 for i in 1 2 3; do "${k[@]}" apply --server-side -f "$tmp/agent.json" & jobs[$i]=$!; done
 for job in "${jobs[@]}"; do wait "$job"; done
@@ -111,3 +115,18 @@ test "$("${k[@]}" get configmap/retained-checkpoint -o jsonpath='{.data.revision
 for resource in sa netpol deploy svc; do
   "${k[@]}" wait --for=delete "$resource/$agent" --timeout=90s
 done
+
+# Preserve a separately managed checkpoint even when it explicitly references
+# the Agent. Orphaning removes that reference along with the primary runtime
+# references. The runtime set remains identifiable by its exact account UID.
+"${k[@]}" create -f "$tmp/agent.json"
+observed 1 True
+second=$(uid "agent/$agent")
+account=$(uid "sa/$agent")
+ownerref=$(jq -nc --arg uid "$second" --arg name "$agent"   '{metadata:{ownerReferences:[{apiVersion:"agents.paradise.dev/v1alpha1",kind:"Agent",name:$name,uid:$uid}]}}')
+"${k[@]}" patch cm/retained-checkpoint --type=merge -p "$ownerref"
+"${k[@]}" delete "agent/$agent" --cascade=orphan --timeout=90s
+"${k[@]}" get "deploy/$agent" "svc/$agent" "netpol/$agent" -o json |
+ jq -e --arg account "$account" --arg old "$second" 'all(.items[]; any(.metadata.ownerReferences[]; .uid==$account) and all(.metadata.ownerReferences[]; .uid!=$old))' >/dev/null
+test "$(uid cm/retained-checkpoint)" = "$checkpoint"
+test "$("${k[@]}" get cm/retained-checkpoint -o jsonpath='{.data.revision}')" = fixture-v1

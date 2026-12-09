@@ -75,3 +75,7 @@ This roadmap is intentionally incremental. No external service is provisioned by
 [0001 · Platform boundaries and compatibility](decisions/0001-platform-boundaries.md)
 records the compatibility obligations of the merged foundation and identifies
 the issues that own later protocol and storage decisions.
+
+[0002 · Runtime resource ownership](decisions/0002-runtime-resource-ownership.md)
+records the ownership relationship used to distinguish runtime cleanup from
+retained state during Agent retirement.
