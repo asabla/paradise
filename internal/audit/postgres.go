@@ -25,7 +25,7 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
-func Open(ctx context.Context, dsnFile string) (*Store, error) {
+func databaseConfig(dsnFile string) (*pgxpool.Config, error) {
 	data, err := os.ReadFile(dsnFile)
 	if err != nil {
 		return nil, errors.New("cannot read lifecycle audit database configuration")
@@ -45,6 +45,14 @@ func Open(ctx context.Context, dsnFile string) (*Store, error) {
 		if !secureHost(fallback.Host, fallback.TLSConfig) {
 			return nil, errors.New("remote audit fallback databases require verified TLS")
 		}
+	}
+	return cfg, nil
+}
+
+func Open(ctx context.Context, dsnFile string) (*Store, error) {
+	cfg, err := databaseConfig(dsnFile)
+	if err != nil {
+		return nil, err
 	}
 	cfg.AfterConnect = verifyWriter
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)

@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Owns a disposable Keycloak realm and uses the caller's throwaway PostgreSQL database.
+set -euo pipefail
+umask 077
+tmp=${1:?} db=${2:?} db_port=${3:?}
+identity='' host=''
+cleanup(){
+  if [[ -n $host ]]; then kill "$host" 2>/dev/null || true; wait "$host" 2>/dev/null || true; fi
+  if [[ -n $identity ]]; then docker rm -fv "$identity" >/dev/null; fi
+}
+trap cleanup EXIT
+admin(){ docker exec -i "$db" psql -X -AtqU postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
+admin < config/audit/workspaces-v1.sql
+admin < config/audit/read-v1.sql
+admin -v writer_role=audit_writer < config/audit/kubernetes-v1.sql
+admin < config/audit/approvals-v1.sql
+writer_pass=$(openssl rand -hex 32)
+printf "CREATE ROLE alpha_host LOGIN PASSWORD '%s';\n" "$writer_pass" | admin
+admin -v host_role=alpha_host -v project_name=alpha < config/audit/grant-approver-host.sql
+if admin -v host_role=audit_writer -v project_name=alpha < config/audit/grant-approver-host.sql > "$tmp/rejected" 2>&1; then exit 1; fi
+printf 'postgresql://alpha_host:%s@127.0.0.1:%s/postgres?sslmode=disable' "$writer_pass" "$db_port" > "$tmp/scoped-dsn"
+run_uuid=$(cat /proc/sys/kernel/random/uuid)
+if docker exec "$db" psql -X -U alpha_host -d postgres -v ON_ERROR_STOP=1 -c "SELECT paradise_audit.record_approval('beta','fixture','subject',NULL,NULL,'$run_uuid','run.approval','denied')" > "$tmp/rejected" 2>&1; then exit 1; fi
+grep -F 'invalid project approval' "$tmp/rejected" >/dev/null
+openssl rand -hex 32 | tr -d '\n' > "$tmp/user-password"
+subject=76f755c6-1f91-445f-97bf-0d8c85b13b2b
+jq --arg sub "$subject" --rawfile pw "$tmp/user-password" '.users[0] |= (.id=$sub | .credentials[0].value=$pw)' dev/realm.json > "$tmp/approval-realm.json"
+chmod 0444 "$tmp/approval-realm.json"
+identity=$(docker run -d -p 127.0.0.1::8080 -v "$tmp/approval-realm.json:/opt/keycloak/data/import/realm.json:ro" \
+  quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43 start-dev --import-realm --hostname-strict=false)
+issuer="http://127.0.0.1:$(docker port "$identity" 8080/tcp | cut -d: -f2)/realms/paradise-local"
+for ((i=0;i<120;i++)); do
+  if curl -fs "$issuer/.well-known/openid-configuration" >/dev/null; then break; fi
+  sleep 1
+done
+curl -fsS "$issuer/protocol/openid-connect/token" --data 'client_id=paradise-local-cli&grant_type=password&username=developer' --data-urlencode "password@$tmp/user-password" |
+  jq -er '"Authorization: Bearer "+(.access_token|select(length>0))' > "$tmp/approval-header"
+jq -n --arg sub "$subject" --arg issuer "$issuer" '{projects:{alpha:{namespace:"alpha",assignments:[{issuer:$issuer,subject:$sub,role:"developer",runtimeApprover:true}]}}}' > "$tmp/runtime-policy"
+go build -o "$tmp/runtime" ./cmd/paradise-reference-runtime
+args=(--issuer "$issuer" --audience paradise-api --project-policy "$tmp/runtime-policy" --runs-per-project 8 --events-per-run 16 --approval-audit-dsn-file "$tmp/scoped-dsn" --listen 127.0.0.1:19812)
+if "$tmp/runtime" "${args[@]}" --approval-project beta > "$tmp/rejected" 2>&1; then exit 1; fi
+"$tmp/runtime" "${args[@]}" --approval-project alpha > "$tmp/scoped-host-log" 2>&1 & host=$!
+origin=http://127.0.0.1:19812
+curl -fsS --retry 8 --retry-connrefused "$origin/readyz"
+runs="$origin/runtime/v1/projects/alpha/runs"
+request(){ curl -sS -H "@$tmp/approval-header" -o "$tmp/result" -w '%{http_code}' "$@"; }
+for decision in false true; do
+  test "$(request --json '{"profile":"job","input":{"value":"approval-private-marker","requireApproval":true}}' "$runs")" = 202
+  id=$(jq -er .id "$tmp/result")
+  for ((i=0;i<60;i++)); do
+    test "$(request "$runs/$id")" = 200
+    if approval=$(jq -er '.approval|select(type=="string")' "$tmp/result"); then break; fi
+    sleep .1
+  done
+  url="$runs/$id/approvals/$approval"
+  test "$(request --json '{"allow":true,"text":"approval-private-marker"}' "$url")" = 400
+  test "$(request --json '{"allow":true}' "${url/alpha/beta}")" = 403
+  if [[ $decision == true ]]; then
+    admin -c "DELETE FROM paradise_audit.approval_grants WHERE login='alpha_host'"
+    test "$(request --json '{"allow":true}' "$url")" = 503
+    test "$(request "$runs/$id")" = 200
+    jq -e --arg id "$approval" '.state=="paused" and .approval==$id' "$tmp/result" >/dev/null
+    admin -c "INSERT INTO paradise_audit.approval_grants VALUES ('alpha_host','alpha')"
+  fi
+  test "$(request --json "{\"allow\":$decision}" "$url")" = 204
+  test "$(request --json "{\"allow\":$decision}" "$url")" = 409
+done
+admin -c 'CREATE ROLE alpha_investigator LOGIN'
+admin -v writer_role=audit_writer -v reader_role=alpha_investigator -v project_name=alpha < config/audit/grant-reader.sql
+expected="SELECT count(*) FROM paradise_audit.project_events WHERE subject='$subject' AND operation IN ('run.approval.allow','run.approval.deny') AND result='accepted' AND target_uid<>'' AND resource_version<>''"
+test "$(docker exec "$db" psql -XAtqU alpha_investigator -d postgres -c "$expected")" = 2
+test "$(admin -c "SELECT count(DISTINCT result) FROM paradise_audit.lifecycle_events WHERE subject='$subject'")" = 5
+admin -c "COPY (SELECT row_to_json(e) FROM paradise_audit.lifecycle_events e) TO STDOUT" > "$tmp/log-data"
+if grep -F 'approval-private-marker' "$tmp/log-data"; then exit 1; fi
+docker exec "$db" pg_dump -U postgres -Fc postgres > "$tmp/approval.dump"
+admin -c 'CREATE DATABASE approval_restore'
+docker exec -i "$db" pg_restore -U postgres --exit-on-error -d approval_restore < "$tmp/approval.dump"
+test "$(docker exec "$db" psql -XAtqU alpha_investigator -d approval_restore -c "$expected")" = 2

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/asabla/paradise/internal/audit"
 	"github.com/asabla/paradise/internal/identity"
 	"github.com/asabla/paradise/internal/project"
 	"github.com/asabla/paradise/internal/runtimehost"
@@ -61,7 +62,24 @@ func main() {
 	history := flag.Int("events-per-run", 0, "maximum retained events per run")
 	socket := flag.String("framework-socket", "", "optional local framework worker Unix socket")
 	lifetime := flag.Duration("framework-timeout", 5*time.Minute, "maximum framework invocation duration including approval")
+	auditProject := flag.String("approval-project", "", "single project for the audited runtime host")
+	auditDSN := flag.String("approval-audit-dsn-file", "", "project-bound approval writer connection file")
+	fixtureApprovals := flag.Bool("fixture-approvals", false, "allow process-local approvals in an isolated conformance fixture")
 	flag.Parse()
+	var approvals *audit.ApprovalStore
+	if *auditDSN != "" || *auditProject != "" {
+		if *fixtureApprovals || *auditDSN == "" || *auditProject == "" {
+			log.Fatal("audited approvals require a project and dedicated writer")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		var err error
+		approvals, err = audit.OpenApprovals(ctx, *auditDSN, *auditProject)
+		cancel()
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer approvals.Close()
+	}
 	p, err := project.OpenPolicy(*path, *issuer)
 	if err != nil {
 		log.Fatal(err)
@@ -81,6 +99,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	srv := http.Server{Addr: *listen, Handler: runtimehost.Handler(e, v, p), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
+	srv := http.Server{Addr: *listen, Handler: runtimehost.Handler(e, v, p, approvals, *fixtureApprovals), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }

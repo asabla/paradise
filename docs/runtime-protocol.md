@@ -53,7 +53,7 @@ credentials or durable storage.
 
 ```sh
 go run ./cmd/paradise-reference-runtime --issuer "$ISSUER" --audience paradise-runtime \
-  --project-policy projects.json --runs-per-project 32 --events-per-run 64
+  --project-policy projects.json --fixture-approvals --runs-per-project 32 --events-per-run 64
 ```
 
 All invocation paths begin with `/runtime/v1/projects/{project}/runs` and
@@ -102,3 +102,11 @@ On a disposable checkout cluster, `./scripts/test-runtime-pod` packages the
 reference host and runs the same invocation fixtures against a restricted Pod.
 Its isolated realm issues tokens for the runtime audience. The test replaces
 the Pod, obtains fresh tokens and checks that the original run has expired.
+
+### Audited runtime approvals
+
+For a project deployment, run the operator-built Go host in a trusted container. Give the framework process its own container, with only the worker socket volume shared. Keep the Pod token automount disabled and keep the writer Secret and policy in host-only mounts. Limit inbound traffic to the authenticated runtime endpoint. A worker supplied by a project must never run in the container that holds the host's audit login.
+
+Apply the audit migrations through `config/audit/approvals-v1.sql`. As the migration owner, create a dedicated login and run `grant-approver-host.sql` with `host_role` and `project_name`. Pass `--approval-project <project> --approval-audit-dsn-file <mounted-file>` to the host. A remote PostgreSQL connection requires verified TLS. The database derives the allowed project from the login on every insert. Removing its grant revokes new writes on existing connections. Use the existing project reader and retention policy to investigate or expire decisions.
+
+The host records a request before releasing a paused run, then records the result. A failed initial write returns 503 and leaves the approval pending. A received record without a terminal result indicates an interrupted request. Use the response's `X-Request-ID`, the run UID and the approval UUID to investigate. The record includes the verified actor and the allow or deny operation. Prompts, results and tokens are excluded. A host without audit configuration advertises approvals as unavailable. The explicitly selected `--fixture-approvals` mode exists for the offline process-local conformance examples.
