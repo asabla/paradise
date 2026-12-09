@@ -1,0 +1,45 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: runtime
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    seccompProfile: {type: RuntimeDefault}
+  initContainers:
+    - name: identity
+      image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
+      restartPolicy: Always
+      args: [start-dev, --import-realm, --hostname=http://127.0.0.1:8080]
+      startupProbe:
+        httpGet: {path: /realms/paradise-local/.well-known/openid-configuration, port: 8080}
+        periodSeconds: 2
+        failureThreshold: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      volumeMounts:
+        - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+  containers:
+    - name: runtime
+      image: runtime-fixture
+      args: [--issuer, http://127.0.0.1:8080/realms/paradise-local,
+        --audience, paradise-runtime, --project-policy, /policy/projects.json,
+        --listen, "0.0.0.0:8081", --runs-per-project, "8", --events-per-run, "3"]
+      readinessProbe:
+        httpGet: {path: /readyz, port: 8081}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      volumeMounts:
+        - {name: policy, mountPath: /policy, readOnly: true}
+  volumes:
+    - name: realm
+      secret: {secretName: runtime-realm}
+    - name: policy
+      configMap: {name: runtime-policy}

@@ -97,3 +97,8 @@ If all retained runs are active, submission returns 429. All reference
 profiles advertise process persistence. Restart clears these runs and sessions.
 The [invocation fixtures](../api/runtime/v1/testdata/invocation.json) specify
 the reference inputs, event order and session result.
+
+On a disposable checkout cluster, `./scripts/test-runtime-pod` packages the
+reference host and runs the same invocation fixtures against a restricted Pod.
+Its isolated realm issues tokens for the runtime audience. The test replaces
+the Pod, obtains fresh tokens and checks that the original run has expired.
