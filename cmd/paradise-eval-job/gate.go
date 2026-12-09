@@ -7,15 +7,19 @@ import (
 	"github.com/asabla/paradise/internal/admission"
 	"github.com/asabla/paradise/internal/evaljob"
 	"github.com/asabla/paradise/internal/releasegate"
+	"github.com/asabla/paradise/internal/routing"
 	"io"
 	"os"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 type gateOptions struct {
+	database, project, agent, release, worker      string
+	revision                                       int64
 	policy, baselinePath, baselineJob, baselineUID string
 }
 type gateReport struct {
+	Decision  string              `json:"decision,omitempty"`
 	Policy    string              `json:"policyDigest"`
 	Candidate evaljob.Run         `json:"candidate"`
 	Baseline  evaljob.Run         `json:"baseline"`
@@ -59,6 +63,18 @@ func checkGate(ctx context.Context, c client.Client, o gateOptions, key client.O
 	}
 	result.Verdict, err = releasegate.Compare(policy, result.Candidate, result.Baseline)
 	result.Policy = hash
+	if err != nil || o.database == "" {
+		return result, err
+	}
+	db, err := routing.Open(ctx, o.database, o.project)
+	if err != nil {
+		return result, err
+	}
+	defer db.Close(ctx)
+	result.Decision, err = db.RecordGate(ctx, routing.GateEvidence{Agent: o.agent, Release: o.release, Worker: o.worker, Revision: o.revision,
+		Policy: hash, Image: result.Candidate.Artifact.Image, Provenance: result.Candidate.Artifact.ProvenanceDigest,
+		CandidateEvidence: result.Verdict.CandidateEvidence, BaselineEvidence: result.Verdict.BaselineEvidence,
+		CandidateJob: result.Candidate.JobUID, BaselineJob: result.Baseline.JobUID, State: result.Verdict.State, Reason: result.Verdict.Reason})
 	return result, err
 }
 func outputGate(r gateReport) error {

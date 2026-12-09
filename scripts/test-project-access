@@ -138,3 +138,5 @@ integration/project/releases "$tmp" "$alpha" "$beta"
 export PARADISE_PROJECT_TEST_DIR="$tmp" PARADISE_PROJECT_TEST_ISSUER="$issuer"
 ./integration/runtime/verify
 go test -tags=integration -count=1 -v -timeout=90s ./integration/project
+
+./scripts/test-checkpoint-store --release-reviews

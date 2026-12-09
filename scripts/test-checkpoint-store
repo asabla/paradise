@@ -14,7 +14,7 @@ trap cleanup EXIT
 printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$tmp/env"
 ports=()
 case ${1:-} in
-  --trace-ingress|--runtime-sessions) ports=(-p 127.0.0.1::5432) ;;
+  --trace-ingress|--runtime-sessions|--release-reviews) ports=(-p 127.0.0.1::5432) ;;
   '') ;;
   *) exit 2 ;;
 esac
@@ -97,3 +97,6 @@ test "$(trace_lookup alice alpha_restore)" = "$registered_trace"
 test "$(sql alpha_writer alpha_restore -c "$query")" = "$expected"
 test "$(sql alpha_writer alpha_restore -c 'SELECT name,schema_version FROM paradise_state.project')" = 'alpha|1'
 test "$(sql alpha_writer alpha_restore -c "SELECT paradise_state.append_checkpoint('same-session','$a',0,'fixture',1,decode('00ff00','hex'),NULL,NULL)")" = 1
+
+source integration/routing/gates
+exercise_release_gates

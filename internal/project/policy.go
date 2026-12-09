@@ -16,6 +16,7 @@ import (
 type Operation string
 
 const (
+	ReviewRelease  Operation = "release.review"
 	ApproveRun     Operation = "run.approve"
 	ReadDefinition Operation = "agent.read"
 	ReadStatus     Operation = "agent.status.read"
@@ -41,7 +42,7 @@ func (r role) allows(op Operation) bool {
 		return r == viewer || r == developer || r == operator
 	case Submit, Update, Run:
 		return r == developer || r == operator
-	case Stop, Delete, Rollback:
+	case Stop, Delete, Rollback, ReviewRelease:
 		return r == operator
 	default:
 		return false

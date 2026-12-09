@@ -1,0 +1,77 @@
+# In the disposable project database, install the final promotion guard after testing the earlier routing migration.
+exercise_release_gates() (
+ set -euo pipefail
+ issue=fixture-issuer reviewer=fixture-operator
+ if [[ -n ${PARADISE_PROJECT_TEST_DIR:-} ]]; then
+   issue=${PARADISE_PROJECT_TEST_ISSUER:?}
+   reviewer=$(jq -er '.projects.alpha.assignments[]|select(.role=="operator")|.subject' "$PARADISE_PROJECT_TEST_DIR/policy.json")
+ fi
+ password=$(openssl rand -hex 32)
+ printf "CREATE ROLE alpha_reviewer LOGIN PASSWORD '%s'; CREATE ROLE alpha_evaluator LOGIN;\n" "$password" | sql postgres postgres
+ sql alpha_owner alpha_state -v project_name=alpha -v project_database=alpha_state -v operator_role=alpha_operator -v router_role=alpha_router \
+  -v writer_role=alpha_writer -v evaluator_role=alpha_evaluator -v review_role=alpha_reviewer < config/routing/gates-v1.sql
+ admin(){ sql alpha_owner alpha_state "$@"; }
+ hash="sha256:$(printf '%064d' 1)"; base="sha256:$(printf '%064d' 2)"
+ img="registry.invalid/candidate@$hash"
+ admin -c "SELECT paradise_gate.set_policy('$hash');"
+ admin -v who="$reviewer" -v iss="$issue" <<'SQL'
+INSERT INTO paradise_gate.reviewers VALUES(:'iss',:'who',true);
+SQL
+ # Use a new Agent to check an initial promotion and promotion over a previous release.
+ ag=$(cat /proc/sys/kernel/random/uuid)
+ routing_call operator "stage('$ag','$release1','$session1')"
+ routing_call operator "stage('$ag','$release2','$session2')"
+ record(){
+  sql alpha_evaluator alpha_state -c "SELECT paradise_gate.record('$ag','$1','$2',$3,'$hash','$img','$hash','$4','$base','$session1','$session2','$5','$6')"
+ }
+ promote(){ sql alpha_operator alpha_state -c "SELECT paradise_gate.promote('$ag','$1','$2',$3,'$img','$hash','$4')"; }
+ review(){ sql alpha_reviewer alpha_state -c "SELECT paradise_gate.review('$1','$issue','$reviewer','$2','CHANGE-55')"; }
+ deny(){ if "$@" > "$tmp/gate-denied" 2>&1; then echo 'forbidden gate action succeeded' >&2; exit 1; fi; }
+ deny routing_call operator "apply_promotion('$ag','$release1','$session1',0)"
+ deny routing_call operator "promote('$ag','$release1','$session1',0)"
+ deny sql alpha_evaluator alpha_state -c "UPDATE paradise_gate.reviewers SET may_override=true"
+ first=$(record "$release1" "$session1" 0 "$hash" eligible criteria_met)
+ test "$(promote "$release1" "$session1" 0 "$first")" = 1
+ test "$(promote "$release1" "$session1" 0 "$first")" = 1
+ before=$(routing_call router "bind_session('$ag','$session3')")
+ blocked=$(record "$release2" "$session2" 1 "$hash" blocked critical_case_failed)
+ deny review "$blocked" override
+ deny promote "$release2" "$session2" 1 "$blocked"
+ soft=$(record "$release2" "$session2" 1 "$base" override_required baseline_regression)
+ test "$(record "$release2" "$session2" 1 "$base" override_required baseline_regression)" = "$soft"
+ deny review "$soft" approve
+ deny promote "$release2" "$session2" 1 "$soft"
+ if [[ -n ${PARADISE_PROJECT_TEST_DIR:-} ]]; then
+   port=$(docker port "$container" 5432/tcp | cut -d: -f2)
+   printf 'postgresql://alpha_reviewer:%s@127.0.0.1:%s/alpha_state?sslmode=disable' "$password" "$port" > "$tmp/review-dsn"
+   go build -o "$tmp/review-api" ./cmd/paradise-gate-review
+   "$tmp/review-api" --project alpha --database "$tmp/review-dsn" --project-policy "$PARADISE_PROJECT_TEST_DIR/policy.json" \
+      --issuer "$issue" --audience paradise-api --listen 127.0.0.1:19813 > "$tmp/review.log" 2>&1 &
+   pid=$!; trap 'kill "$pid" 2>/dev/null || true' EXIT
+   for user in bob worker; do
+     printf 'Authorization: Bearer ' > "$tmp/review-$user"
+     cat "$PARADISE_PROJECT_TEST_DIR/$user.token" >> "$tmp/review-$user"
+   done
+   url="http://127.0.0.1:19813/v1/projects/alpha/release-gates/$soft/reviews"
+   post(){ curl --retry 8 --retry-connrefused -sS -H "@$tmp/review-$1" -o /dev/null -w '%{http_code}' --json '{"action":"override","reference":"CHANGE-55"}' "$2"; }
+   test "$(post bob "$url")" = 403
+   test "$(post worker "${url/alpha/beta}")" = 403
+   test "$(post worker "$url")" = 204
+ else
+   review "$soft" override
+ fi
+ review "$soft" override
+ deny review "$soft" reject
+ admin -c "UPDATE paradise_gate.reviewers SET may_override=false"
+ deny promote "$release2" "$session2" 1 "$soft"
+ admin -c "UPDATE paradise_gate.reviewers SET may_override=true"
+ test "$(promote "$release2" "$session2" 1 "$soft")" = 2
+ test "$(routing_call router "bind_session('$ag','$session3')")" = "$before"
+ deny promote "$release1" "$session1" 0 "$first"
+ test "$(admin -c "SELECT count(*) FROM paradise_gate.reviews WHERE decision='$soft' AND action='override' AND reference='CHANGE-55'")" = 1
+ stale=$(record "$release1" "$session1" 2 "$hash" review_required policy_requires_review)
+ review "$stale" approve
+ admin -c "SELECT paradise_gate.set_policy('$base'); SELECT paradise_gate.set_policy('$hash');"
+ deny promote "$release1" "$session1" 2 "$stale"
+ test "$(admin -c "SELECT current_release FROM paradise_routing.agents WHERE agent='$ag'")" = "$release2"
+)
