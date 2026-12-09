@@ -14,7 +14,7 @@ journey() (
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$starter/paradise-runtime" ./cmd/paradise-reference-runtime
   cp "$tmp/journey.crt" "$starter/public-issuer.crt"
   cat >> "$starter/Dockerfile" <<DOCKER
-COPY public-issuer.crt /app/issuer.crt
+COPY --chmod=0444 public-issuer.crt /app/issuer.crt
 ENV SSL_CERT_FILE=/app/issuer.crt
 CMD ["--issuer","$runtime_issuer","--audience","paradise-runtime","--project-policy","/run/paradise/credential/value","--listen","0.0.0.0:8081","--runs-per-project","8","--events-per-run","32"]
 DOCKER
@@ -69,7 +69,14 @@ PY
     "$cli" render-credential-grant "$tmp/journey-grant" | "${k[@]}" apply -f -
     "${k[@]}" annotate agent "$agent" "fixture.journey=$revision" --overwrite >/dev/null
     "${k[@]}" wait --for="jsonpath={.spec.template.spec.containers[0].image}=$image" "deploy/$agent" --timeout=2m
-    "${k[@]}" rollout status "deploy/$agent" --timeout=4m
+    if ! "${k[@]}" rollout status "deploy/$agent" --timeout=4m; then
+      local workload="app.kubernetes.io/name=$agent"
+      "${k[@]}" get pods -l "$workload" -o json | jq '[.items[]|{pod:.metadata.name,containers:[.status.containerStatuses[]?|{name,restartCount,reason:(.lastState.terminated.reason // .state.waiting.reason),exitCode:.lastState.terminated.exitCode}]}]'
+      for pod in $("${k[@]}" get pods -l "$workload" -o name); do
+        "${k[@]}" logs "$pod" --previous --tail=20 || true
+      done
+      return 1
+    fi
     "${k[@]}" wait --for=condition=Ready "agent/$agent" --timeout=2m
     "$cli" status --config "$config" "$agent" > "$tmp/journey-status"
     "${k[@]}" port-forward "deploy/$agent" 13919:8081 > "$tmp/journey-forward" 2>&1 &
