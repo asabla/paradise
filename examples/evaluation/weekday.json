@@ -1,0 +1,15 @@
+{
+  "apiVersion": "evaluations.paradise.dev/v1",
+  "candidate": "registry.example.invalid/fixtures/weekday@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "dataset": {
+    "version": "weekdays-1",
+    "cases": [
+      {"id": "monday", "input": {"day": 1}, "expected": "Monday"},
+      {"id": "friday", "input": {"day": 5}, "expected": "Friday"}
+    ]
+  },
+  "rubric": {"version": "exact-1", "definition": {"comparison": "exact-string"}},
+  "evaluator": {"version": "string-1", "kind": "code", "definition": {"operation": "string-equality"}},
+  "model": {"version": "fixture-1", "definition": {"mode": "offline"}},
+  "environment": {"version": "weekday-fixture-1", "definition": {"timezone": "UTC", "locale": "en"}}
+}
