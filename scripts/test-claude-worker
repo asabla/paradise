@@ -8,7 +8,7 @@ port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).
 repo="127.0.0.1:$port/claude-worker"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-go run ./cmd/paradise init --framework claude-agent-sdk --name claude-document "$tmp/project"
+(umask 077 && go run ./cmd/paradise init --framework claude-agent-sdk --name claude-document "$tmp/project")
 docker build -t "$repo:conformance" "$tmp/project"
 docker push "$repo:conformance" >/dev/null
 digest=$(docker inspect "$repo:conformance" | jq -er --arg repo "$repo@" '.[0].RepoDigests[]|select(startswith($repo))|split("@")[1]')
