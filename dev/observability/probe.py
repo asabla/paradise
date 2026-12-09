@@ -88,6 +88,42 @@ def emit(collector):
     return trace_id, span_id, now
 
 
+def bound_spans(collector):
+    trace = secrets.token_hex(16)
+    runtime_span, sandbox_span = secrets.token_hex(8), secrets.token_hex(8)
+    spans = json.loads(subprocess.check_output(
+        ["go", "run", "./quality/trace-conformance", trace, runtime_span, sandbox_span], text=True))
+    resource = {"attributes": [{"key": "service.name", "value": {"stringValue": "paradise-conformance"}}]}
+    result = api(collector + "/v1/traces", {"resourceSpans": [{"resource": resource, "scopeSpans": [
+        {"scope": {"name": "paradise.telemetry", "version": "1"}, "spans": spans}]}]})
+    if any(result.get("partialSuccess", {}).values()):
+        raise RuntimeError("Collector rejected platform-bound spans")
+    return trace, spans
+
+
+def id_matches(value, expected):
+    # Tempo revisions expose identifiers as hexadecimal or protobuf JSON bytes.
+    return value in (expected, base64.b64encode(bytes.fromhex(expected)).decode())
+
+
+def correlated(tempo, trace, expected):
+    batches = api(tempo + "/api/traces/" + trace)
+    spans = [span for batch in batches.get("batches", batches.get("resourceSpans", []))
+             for scope in batch.get("scopeSpans", []) for span in scope["spans"]]
+    if len(spans) != len(expected):
+        return False
+    for original in expected:
+        actual = next((span for span in spans if span["name"] == original["name"]), {})
+        attributes = {a["key"]: a["value"]["stringValue"] for a in actual.get("attributes", [])}
+        if any(attributes.get(a["key"]) != a["value"]["stringValue"] for a in original["attributes"]):
+            return False
+        if not id_matches(actual.get("spanId"), original["spanId"]) or not id_matches(actual.get("traceId"), trace):
+            return False
+        if original.get("parentSpanId") and not id_matches(actual.get("parentSpanId"), original["parentSpanId"]):
+            return False
+    return True
+
+
 def main():
     directory = os.environ.get("PARADISE_OBSERVABILITY_CHECKOUT")
     if not directory or Path(directory).resolve() != Path(__file__).resolve().parents[2]:
@@ -119,6 +155,8 @@ def main():
         def signals():
             with forward("collector", 4318) as collector:
                 trace, span, now = emit(collector)
+                bound_trace, expected = bound_spans(collector)
+            eventually("Bound runtime and sandbox spans in Tempo", lambda: correlated(tempo, bound_trace, expected))
             eventually("Fresh metric in Prometheus", lambda: any(
                 float(row["value"][1]) >= now / 1e9 - 0.001
                 for row in query("timestamp(paradise_probe)")))
