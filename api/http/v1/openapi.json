@@ -325,11 +325,30 @@
           },
           "status": {
             "$ref": "../../../config/crd/agents.paradise.dev_agents.yaml#/spec/versions/0/schema/openAPIV3Schema/properties/status"
+          },
+          "preconditions": {
+            "type": "object",
+            "description": "The exact object and storage revision read with this status. Treat both strings as opaque.",
+            "properties": {
+              "uid": {
+                "type": "string",
+                "minLength": 1
+              },
+              "resourceVersion": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "uid",
+              "resourceVersion"
+            ]
           }
         },
         "required": [
           "generation",
-          "status"
+          "status",
+          "preconditions"
         ]
       },
       "CatalogEntry": {

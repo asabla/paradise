@@ -112,6 +112,23 @@ curl -fsS --config "$tmp/alice.curl" --get --data-urlencode limit=1 --data-urlen
  jq -e '(.items | map(.name)) == ["stale"] and (has("next") | not)' >/dev/null
 curl -fsS --config "$tmp/alice.curl" "$catalog" |
  jq -e '(.items | map(.name) | sort) == ["shared","snapshot-insert","stale"]' >/dev/null
+# The preconditions identify the exact Kubernetes object revision. A
+# metadata-only write changes resourceVersion without changing generation.
+read_revision() {
+  curl -fsS --config "$tmp/alice.curl" "$catalog/snapshot-insert/status" |
+    jq -ce '.preconditions | select((.uid | length)>0 and (.resourceVersion | length)>0)'
+}
+original=$(read_revision)
+live=$(kubectl -n "$alpha" get agent/snapshot-insert -o json)
+jq -e --argjson pre "$original" '.metadata | .uid==$pre.uid and .resourceVersion==$pre.resourceVersion' <<< "$live" >/dev/null
+kubectl -n "$alpha" annotate agent/snapshot-insert test-revision=changed
+changed=$(read_revision)
+jq -e --argjson old "$original" '.uid==$old.uid and .resourceVersion!=$old.resourceVersion' <<< "$changed" >/dev/null
+kubectl -n "$alpha" delete agent/snapshot-insert --timeout=60s
+jq '.metadata.name="snapshot-insert"' internal/contract/testdata/v1alpha1/document-assistant.json |
+ kubectl -n "$alpha" create -f -
+replacement=$(read_revision)
+jq -e --argjson old "$changed" '.uid!=$old.uid and .resourceVersion!=$old.resourceVersion' <<< "$replacement" >/dev/null
 kubectl -n "$alpha" delete agent/snapshot-insert --timeout=60s
 
 PARADISE_PROJECT_TEST_DIR="$tmp" PARADISE_PROJECT_TEST_ISSUER="$issuer" \
