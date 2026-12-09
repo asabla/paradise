@@ -1,0 +1,34 @@
+import {expect,test} from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import {readFile} from 'node:fs/promises';
+import {join} from 'node:path';
+
+const fixture=process.env.PARADISE_EXPLORER_FIXTURE;
+const run=process.env.PARADISE_EXPLORER_RUN;
+const origin='http://127.0.0.1:19359';
+test.skip(!fixture,'Requires real project trace and evaluation stores');
+test('inspect a retained run and its consented evaluation',async({page},info)=>{
+ const owner=await readFile(join(fixture!,'explorer-alice'),'utf8');
+ const other=await readFile(join(fixture!,'explorer-bob'),'utf8');
+ await page.route(origin+'/**',async route=>route.continue({headers:{...await route.request().allHeaders(),authorization:'Bearer '+owner}}));
+ await page.goto(origin+'/projects/alpha/runs');
+ await page.getByLabel('Run ID').fill(run!);
+ await page.getByRole('button',{name:'Open run'}).press('Enter');
+ await expect(page.getByRole('table')).toContainText('runtime');
+ await expect(page.getByRole('table')).toContainText('sandbox');
+ await expect(page.getByText('latency-trial',{exact:true})).toBeVisible();
+ await expect(page.getByText('unhelpful · latency')).toBeVisible();
+ await page.getByLabel('Source').selectOption('sandbox');
+ await page.getByRole('button',{name:'Filter observations'}).press('Enter');
+ await expect(page.getByRole('table')).not.toContainText('runtime');
+ await page.getByText('Run identifiers',{exact:true}).click();
+ await page.setViewportSize({width:360,height:800});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ expect((await new AxeBuilder({page}).analyze()).violations).toEqual([]);
+ await page.screenshot({path:info.outputPath('run-explorer.png'),fullPage:true});
+ const get=(url:string,token:string)=>page.request.get(origin+url,{headers:{Authorization:'Bearer '+token}});
+ expect((await get('/projects/alpha/runs/'+run,other)).status()).toBe(404);
+ expect((await get('/projects/beta/runs/'+run,owner)).status()).toBe(403);
+ const last=await get('/projects/alpha/runs/'+run+'?after=ffffffffffffffff',owner);
+ expect(await last.text()).toContain('No matching retained observations');
+});

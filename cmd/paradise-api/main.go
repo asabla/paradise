@@ -39,7 +39,12 @@ func main() {
 	key := flag.String("tls-key-file", "", "PEM server key")
 	portalOrigin := flag.String("portal-origin", "", "public origin for browser deployment reviews")
 	reviewKey := flag.String("portal-review-key-file", "", "shared 32-byte review signing key")
+	runProject := flag.String("portal-run-project", "", "project whose run explorer is enabled")
+	runDB := flag.String("portal-run-reader", "", "private run explorer database login file")
 	flag.Parse()
+	if (*runProject != "" || *runDB != "") && (!*enablePortal || *runProject == "" || *runDB == "") {
+		log.Fatal("run explorer requires --portal, a project and a reader")
+	}
 	if (*portalOrigin != "" || *reviewKey != "") && (!*enablePortal || *deploymentProject == "" || *portalOrigin == "" || *reviewKey == "") {
 		log.Fatal("portal publishing requires --portal, deployment configuration, a public origin and review key")
 	}
@@ -88,7 +93,15 @@ func main() {
 					log.Fatal(err)
 				}
 			}
-			mux.Handle("/", portal.WithProjects(reads, verifier, publish))
+			if *runProject != "" {
+				if _, err := reads.Policy.ProvisioningNamespace(*runProject); err != nil {
+					log.Fatal(err)
+				}
+				explorer := verifier.Authenticated(portal.RunExplorer{Project: *runProject, Database: *runDB, Policy: reads.Policy})
+				mux.Handle("GET /projects/{project}/runs", explorer)
+				mux.Handle("GET /projects/{project}/runs/{run}", explorer)
+			}
+			mux.Handle("/", portal.WithProjects(reads, verifier, publish, *runProject))
 		}
 	}
 	server := http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}

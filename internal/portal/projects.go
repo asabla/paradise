@@ -14,7 +14,7 @@ import (
 )
 
 type projectPage struct {
-	Projects, CanPublish                                                      bool
+	Projects, CanPublish, CanExplore                                          bool
 	Section, Title, Project, Agent, Tab, Search, Next, Message, Cursor, Limit string
 	Items                                                                     any
 }
@@ -37,7 +37,7 @@ func renderProject(w http.ResponseWriter, status int, data projectPage) {
 }
 
 // WithProjects uses the same authorizer and Kubernetes reader as the JSON API.
-func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *Publish) http.Handler {
+func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *Publish, runProject string) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", reference(true))
 	mux.HandleFunc("GET /projects", func(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +61,7 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 	pages.HandleFunc("GET /projects/{project}/agents", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("project")
 		data := projectPage{Title: "Project agents", Project: name, Tab: "agents", Search: r.URL.Query().Get("q"), Cursor: r.URL.Query().Get("cursor"), Limit: r.URL.Query().Get("limit")}
+		data.CanExplore = name == runProject
 		if publish != nil && publish.project == name {
 			_, err := agents.Policy.Authorize(r.Context(), name, project.Submit)
 			data.CanPublish = err == nil

@@ -1,0 +1,10 @@
+sql alpha_owner alpha_state -v project_name=alpha -v project_database=alpha_state -v reader_role=alpha_trace_reader < config/evaluation/run-page-v1.sql
+go build -o "$tmp/explorer" ./cmd/paradise-api
+"$tmp/explorer" --issuer "$issuer" --audience paradise-traces --listen 127.0.0.1:19359 \
+ --portal --project-policy "$tmp/projects.json" --kubeconfig "$PWD/.paradise-local/kubeconfig" --portal-run-project alpha --portal-run-reader "$tmp/read-db" >"$tmp/explorer.log" 2>&1 &
+explorer_pid=$!
+trap 'kill "$explorer_pid" "$feedback_pid" 2>/dev/null || true' EXIT
+curl -fsS --retry 8 --retry-connrefused --config "$tmp/alice.curl" "http://127.0.0.1:19359/projects/alpha/runs/$run" > "$tmp/rendered-run"
+grep -F latency-trial "$tmp/rendered-run" >/dev/null
+for user in alice bob; do sed -nE 's/^header = "Authorization: Bearer ([^"]+)"$/\1/p' "$tmp/$user.curl" | tr -d '\n' > "$tmp/explorer-$user"; done
+(cd quality && PARADISE_EXPLORER_FIXTURE="$tmp" PARADISE_EXPLORER_RUN="$run" npx --no-install playwright test run-live.spec.ts)
