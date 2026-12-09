@@ -47,19 +47,40 @@ type Policy struct {
 }
 type Trust struct{ PolicyFile, TrustDirectory string }
 
+type Evidence struct {
+	Image            string `json:"image"`
+	ProvenanceDigest string `json:"provenanceDigest"`
+	Builder          string `json:"builder"`
+	PolicySigner     string `json:"policySigner"`
+}
+
 func (t Trust) Verify(ctx context.Context, image string) error {
+	_, err := t.Evidence(ctx, image, "")
+	return err
+}
+
+// Evidence verifies the image and a signed provenance attachment. When a release
+// already names an attachment, verify that digest rather than substituting another.
+func (t Trust) Evidence(ctx context.Context, image, requiredProvenance string) (Evidence, error) {
+	if requiredProvenance != "" {
+		digestValue, err := digest.Parse(requiredProvenance)
+		if err != nil || digestValue.Algorithm() != digest.SHA256 {
+			return Evidence{}, errors.New("provenance requires a SHA-256 digest")
+		}
+	}
+
 	name, sum, ok := strings.Cut(image, "@")
 	d, err := digest.Parse(sum)
 	if !ok || err != nil || d.Algorithm() != digest.SHA256 {
-		return errors.New("image requires an immutable SHA-256 digest")
+		return Evidence{}, errors.New("image requires an immutable SHA-256 digest")
 	}
 	data, err := os.ReadFile(t.PolicyFile)
 	if err != nil {
-		return errors.New("artifact policy unavailable")
+		return Evidence{}, errors.New("artifact policy unavailable")
 	}
 	var p Policy
 	if problems, err := strict.UnmarshalStrict(data, &p); err != nil || len(problems) > 0 {
-		return errors.New("invalid artifact policy")
+		return Evidence{}, errors.New("invalid artifact policy")
 	}
 	var rule *Rule
 	for i := range p.Rules {
@@ -68,16 +89,16 @@ func (t Trust) Verify(ctx context.Context, image string) error {
 			continue
 		}
 		if rule != nil || r.Builder == "" || r.TrustStore == "" || !strings.HasPrefix(r.Signer, "x509.subject:") || strings.Contains(r.Signer, "*") {
-			return errors.New("invalid repository trust rule")
+			return Evidence{}, errors.New("invalid repository trust rule")
 		}
 		rule = r
 	}
 	if rule == nil {
-		return errors.New("registry or repository is not approved")
+		return Evidence{}, errors.New("registry or repository is not approved")
 	}
 	repo, err := remote.NewRepository(name)
 	if err != nil || repo.Reference.Reference != "" || repo.Reference.Registry+"/"+repo.Reference.Repository != name {
-		return errors.New("invalid repository")
+		return Evidence{}, errors.New("invalid repository")
 	}
 	repo.MaxMetadataBytes = metadataLimit
 	repo.Client = &auth.Client{Client: &http.Client{Transport: registryTransport{repo.Reference.Registry}}}
@@ -87,7 +108,7 @@ func (t Trust) Verify(ctx context.Context, image string) error {
 	}}}
 	v, err := verifier.New(&policy, truststore.NewX509TrustStore(dir.NewSysFS(t.TrustDirectory)), nil)
 	if err != nil {
-		return errors.New("invalid signer policy")
+		return Evidence{}, errors.New("invalid signer policy")
 	}
 	signed := func(ref string) (oci.Descriptor, error) {
 		desc, _, err := notation.Verify(ctx, v, nregistry.NewRepository(repo), notation.VerifyOptions{ArtifactReference: ref, MaxSignatureAttempts: 12})
@@ -95,7 +116,19 @@ func (t Trust) Verify(ctx context.Context, image string) error {
 	}
 	subject, err := signed(image)
 	if err != nil || subject.Digest != d {
-		return errors.New("image signature could not be verified")
+		return Evidence{}, errors.New("image signature could not be verified")
+	}
+	verifiedAttachment := func(d digest.Digest) bool {
+		attachment, err := signed(name + "@" + d.String())
+		return err == nil && attachment.Digest == d && validProvenance(ctx, repo, attachment, subject, *rule)
+	}
+	receipt := Evidence{Image: image, Builder: rule.Builder, PolicySigner: rule.Signer}
+	if requiredProvenance != "" {
+		if !verifiedAttachment(digest.Digest(requiredProvenance)) {
+			return Evidence{}, errors.New("recorded provenance could not be verified")
+		}
+		receipt.ProvenanceDigest = requiredProvenance
+		return receipt, nil
 	}
 	// Bound the admission work even when a repository contains many attestations.
 	accepted := errors.New("verified signed provenance")
@@ -112,17 +145,17 @@ func (t Trust) Verify(ctx context.Context, image string) error {
 			if ref.Digest.Validate() != nil || ref.Digest.Algorithm() != digest.SHA256 || ref.Size <= 0 || ref.Size > metadataLimit {
 				continue
 			}
-			attachment, err := signed(name + "@" + ref.Digest.String())
-			if err == nil && attachment.Digest == ref.Digest && validProvenance(ctx, repo, attachment, subject, *rule) {
+			if verifiedAttachment(ref.Digest) {
+				receipt.ProvenanceDigest = ref.Digest.String()
 				return accepted
 			}
 		}
 		return nil
 	})
 	if !errors.Is(err, accepted) {
-		return errors.New("signed provenance for the image and approved builder could not be verified")
+		return Evidence{}, errors.New("signed provenance for the image and approved builder could not be verified")
 	}
-	return nil
+	return receipt, nil
 }
 
 func validProvenance(ctx context.Context, repo *remote.Repository, ref, subject oci.Descriptor, rule Rule) bool {

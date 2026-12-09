@@ -100,6 +100,10 @@ reject verify_statement "$valid"
 check_admission "$image" false "signed provenance"
 sign "$valid"
 verify_statement "$valid"
+evidence() { "$tmp/admission" verify --policy rules.json --trust-dir "$verifier/notation" "$@" "$image"; }
+evidence | jq -e --arg image "$image" --arg digest "${valid##*@}" --arg builder "$builder" \
+  '.image==$image and .provenanceDigest==$digest and .builder==$builder' >/dev/null
+evidence --provenance-digest "${valid##*@}" >/dev/null
 check_admission "$image" true ""
 wrong_subject=$(publish_statement "$(printf fixture | sha256sum | cut -d' ' -f1)" "$builder")
 sign "$wrong_subject"
@@ -107,6 +111,8 @@ reject verify_statement "$wrong_subject"
 grep -Fx "unexpected provenance subject" "$tmp/rejection" >/dev/null
 wrong_builder=$(publish_statement "${digest#sha256:}" https://other.example.invalid/builder)
 sign "$wrong_builder"
+reject evidence --provenance-digest "${wrong_subject##*@}"
+reject evidence --provenance-digest "${wrong_builder##*@}"
 reject verify_statement "$wrong_builder"
 grep -Fx "unexpected builder identity" "$tmp/rejection" >/dev/null
 # An independently signed image with identical content has a different repository scope.
@@ -123,5 +129,6 @@ mv new-rules.json rules.json
 XDG_CONFIG_HOME="$verifier" notation cert delete --yes --type ca --store fixture "$identity.crt" >/dev/null
 reject verify_signature "$image"
 check_admission "$image" false "image signature"
+reject evidence --provenance-digest "${valid##*@}"
 check_webhook_outage
 echo 'Verified the signed OCI fixture, provenance binding, repository scope and trust removal.'

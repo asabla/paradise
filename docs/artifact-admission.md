@@ -65,3 +65,19 @@ annotations. Enable Kubernetes metadata auditing for Pod admission, webhook
 configuration and the resources delivering policy. Keep signing keys and
 customer content out of audit records. Remove temporary trust after the
 approved window and repeat the denial case.
+
+## Record and recheck release evidence
+
+Use the same verifier and public trust policy as the admission service to
+identify the signed provenance attachment that qualified an immutable image.
+
+```sh
+paradise-admission verify --policy rules.json --trust-dir ./notation "$IMAGE" > evidence.json
+paradise-admission verify --policy rules.json --trust-dir ./notation \
+  --provenance-digest "$(jq -er .provenanceDigest evidence.json)" "$IMAGE"
+```
+
+Record the image, attachment digest and builder with the release. The second
+command requires that particular attachment to pass current policy. An
+unrelated acceptable attachment on the image cannot satisfy the request.
+The receipt identifies what was verified and carries no promotion authority.
