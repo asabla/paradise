@@ -78,6 +78,11 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 		applied, err := r.sync(ctx, item, refs)
 		if err != nil {
+			if apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err) {
+				// A second reconciler won the optimistic write. Re-read before
+				// changing the last successful ownership or readiness observation.
+				return ctrl.Result{}, err
+			}
 			reason := "ReconcileError"
 			if errors.Is(err, errForeign) {
 				reason = "OwnershipConflict"
