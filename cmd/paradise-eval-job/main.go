@@ -39,6 +39,12 @@ func run() error {
 	name := flag.String("job", "", "observed Job name")
 	uid := flag.String("uid", "", "observed Job UID")
 	var gate gateOptions
+	flag.StringVar(&gate.database, "gate-database", "", "project evaluator login file to record gate decisions")
+	flag.StringVar(&gate.project, "project", "", "gate project")
+	flag.StringVar(&gate.agent, "agent-uid", "", "gate source Agent UID")
+	flag.StringVar(&gate.release, "release-uid", "", "gate release UID")
+	flag.StringVar(&gate.worker, "worker-uid", "", "gate worker UID")
+	flag.Int64Var(&gate.revision, "revision", -1, "observed release routing revision")
 	flag.StringVar(&gate.policy, "gate-policy", "", "operator-owned release gate policy")
 	flag.StringVar(&gate.baselinePath, "baseline-bundle", "", "baseline evaluation bundle")
 	flag.StringVar(&gate.baselineJob, "baseline-job", "", "observed baseline Job name")

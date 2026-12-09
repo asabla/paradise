@@ -30,6 +30,7 @@ import (
 
 type options struct {
 	receipt, callerToken, audience                                                            string
+	gateDecision                                                                              string
 	context, project, policy, issuer, database, trust, roots, agent, release, worker, session string
 	revision                                                                                  int64
 }
@@ -157,7 +158,15 @@ func (o options) execute(ctx context.Context, op string) (any, error) {
 		return w, db.Stage(ctx, o.agent, o.release, o.worker)
 	}
 	if op == "promote" {
-		next, err := db.Promote(ctx, o.agent, o.release, o.worker, o.revision)
+		var next int64
+		if o.gateDecision != "" {
+			if !validUID(o.gateDecision) {
+				return nil, errors.New("invalid gate decision UID")
+			}
+			next, err = db.PromoteGated(ctx, o.agent, o.release, o.worker, o.revision, w.Image, w.ProvenanceDigest, o.gateDecision)
+		} else {
+			next, err = db.Promote(ctx, o.agent, o.release, o.worker, o.revision)
+		}
 		return map[string]any{"releaseUID": o.release, "revision": next}, err
 	}
 	instances, err := target.Instances(ctx, w)
@@ -220,6 +229,7 @@ func main() {
 	flag.StringVar(&o.release, "release-uid", "", "release UID")
 	flag.StringVar(&o.worker, "worker-uid", "", "worker UID")
 	flag.StringVar(&o.session, "session", "", "session UUID")
+	flag.StringVar(&o.gateDecision, "gate-decision", "", "release gate decision UUID")
 	flag.Int64Var(&o.revision, "revision", -1, "expected promotion revision")
 	flag.Parse()
 	if flag.NArg() != 1 {
