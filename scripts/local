@@ -123,6 +123,7 @@ DOCKERFILE
   go run ./cmd/paradise render --namespace "$ns" "$build/agent.json" | "${k[@]}" apply -f -
 fi
 "${k[@]}" get --raw=/readyz
+"${k[@]}" -n kube-system wait --for=create deployment/coredns --timeout=3m
 "${k[@]}" -n kube-system rollout status deployment/coredns --timeout=3m
 for deployment in identity document-assistant; do
   "${k[@]}" -n "$ns" rollout status "deployment/$deployment" --timeout=5m
