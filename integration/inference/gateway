@@ -3,6 +3,7 @@ set -euo pipefail
 umask 077
 ns=$1 endpoint=$2 tmp=$3
 k=(kubectl -n "$ns")
+source integration/inference/budget-samples
 pids=()
 cleanup() { for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done; }
 trap cleanup EXIT
@@ -52,19 +53,33 @@ grep -Fx "paradise_model_tokens_total{kind=\"input\"} $input" "$tmp/metrics"
 grep -Fx "paradise_model_tokens_total{kind=\"output\"} $output" "$tmp/metrics"
 grep -Fx 'paradise_model_request_duration_seconds_count{outcome="succeeded"} 1' "$tmp/metrics"
 if grep -Eq 'TEST_NO_CONTENT_LOG|smollm2-local|subject=|project=|agent=|session=|run=' "$tmp/metrics"; then exit 1; fi
-post 18241 "$chat" "$request" > "$tmp/status-1" & first=$!
-post 18242 "$chat" "$request" > "$tmp/status-2" & second=$!
-wait "$first"; wait "$second"
+# The race must run within one UTC budget day. Retry once if the real
+# calendar rolls while two independent gateway processes reserve their share.
+for attempt in 1 2; do
+  today=$(date -u +%F)
+  if [[ $attempt == 2 || $(read_budget "$ns" | jq -r .day) != "$today" ]]; then
+    "${k[@]}" patch configmap paradise-model-budget --type=merge -p '{"data":{"reserved":"0"}}'
+    test "$(post 18241 "$chat" "$request")" = 200
+  fi
+  post 18241 "$chat" "$request" > "$tmp/status-1" & first=$!
+  post 18242 "$chat" "$request" > "$tmp/status-2" & second=$!
+  wait "$first"; wait "$second"
+  [[ $(date -u +%F) == "$today" ]] && break
+done
 test "$(printf '%s\n' "$(cat "$tmp/status-1")" "$(cat "$tmp/status-2")" | sort | paste -sd,)" = 200,429
-test "$("${k[@]}" get configmap paradise-model-budget -o jsonpath='{.data.reserved}')" = 24
+before_trace=$(read_budget "$ns")
+jq -e '.reserved==24' <<< "$before_trace" >/dev/null
 # Bind an actual model score to a retained owner-consented trace through the local gateway.
 "${k[@]}" patch configmap paradise-model-budget --type=merge -p '{"data":{"dailyOutputTokens":"36"}}'
 curl -fsS --data-urlencode client_id=paradise-local-cli --data-urlencode username=developer \
   --data-urlencode password@.paradise-local/password --data-urlencode grant_type=password \
   "$issuer/protocol/openid-connect/token" | jq -erj .access_token > "$tmp/judge-token"
-PARADISE_JUDGE_FIXTURE_TOKEN="$tmp/judge-token" PARADISE_INFERENCE_BINARY="$tmp/model-gateway" PARADISE_INFERENCE_NAMESPACE="$ns" PARADISE_INFERENCE_ENDPOINT="$endpoint" \
+PARADISE_INFERENCE_BUDGET_SAMPLE="$tmp/after-model" PARADISE_JUDGE_FIXTURE_TOKEN="$tmp/judge-token" \
+ PARADISE_INFERENCE_BINARY="$tmp/model-gateway" PARADISE_INFERENCE_NAMESPACE="$ns" PARADISE_INFERENCE_ENDPOINT="$endpoint" \
  PARADISE_INFERENCE_KUBECONFIG="$tmp/gateway-kubeconfig" ./scripts/test-checkpoint-store --trace-ingress
-test "$("${k[@]}" get configmap paradise-model-budget -o jsonpath='{.data.reserved}')" = 36
+after_model=$(cat "$tmp/after-model")
+check_charge "$before_trace" "$after_model" 4
+check_charge "$after_model" "$(read_budget "$ns")" 8
 "${k[@]}" patch configmap paradise-model-budget --type=merge -p '{"data":{"dailyOutputTokens":"48"}}'
 "${k[@]}" scale deploy/local-model --replicas=0
 "${k[@]}" wait --for=delete pod -l app.kubernetes.io/name=paradise-local-model --timeout=90s

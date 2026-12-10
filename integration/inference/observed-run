@@ -24,3 +24,7 @@ test "$(invoke_model alice "$run")" = 200
 tr -d '\r' < "$tmp/model-headers" > "$tmp/model-record"
 grep -iq '^X-Paradise-Observation: recorded$' "$tmp/model-record"
 jq -e '.usage.prompt_tokens>0 and .usage.completion_tokens>0 and .choices[0].message.role=="assistant"' "$tmp/observed-model-response" >/dev/null
+if [[ -n ${PARADISE_INFERENCE_BUDGET_SAMPLE:-} ]]; then
+  source integration/inference/budget-samples
+  read_budget "$PARADISE_INFERENCE_NAMESPACE" > "$PARADISE_INFERENCE_BUDGET_SAMPLE"
+fi
