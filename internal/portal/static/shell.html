@@ -38,8 +38,9 @@
       {{if .Projects}}
       {{if .Project}}
       <a href="/projects/{{.Project}}/overview" {{if eq .Tab "overview"}}aria-current="page"{{end}}>Overview</a>
-      <a href="/projects/{{.Project}}/agents" {{if and (eq .Section "projects") (ne .Tab "overview")}}aria-current="page"{{end}}>Agents</a>
+      <a href="/projects/{{.Project}}/agents" {{if and (eq .Section "projects") (ne .Tab "overview") (ne .Tab "sessions")}}aria-current="page"{{end}}>Agents</a>
       {{if .CanExplore}}<a href="/projects/{{.Project}}/runs" {{if eq .Section "runs"}}aria-current="page"{{end}}>Runs</a>{{end}}
+      {{if .CanSessions}}<a href="/projects/{{.Project}}/sessions" {{if eq .Tab "sessions"}}aria-current="page"{{end}}>Sessions</a>{{end}}
       {{else}}<a href="/projects" {{if eq .Section "projects"}}aria-current="page"{{end}}>Projects</a>{{end}}
       {{else if eq .Section "settings"}}<a href="/settings/{{.Project}}" aria-current="page">Settings</a>{{end}}
       <a href="/frameworks" {{if eq .Section "frameworks"}}aria-current="page"{{end}}>Framework profiles</a>

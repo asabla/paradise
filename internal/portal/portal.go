@@ -21,7 +21,7 @@ func page(section, title string, projects bool) http.HandlerFunc {
 		Section, Title, Version string
 		Projects                bool
 		Project, Tab            string
-		CanExplore              bool
+		CanExplore, CanSessions bool
 	}{Section: section, Title: title, Version: contract.APIVersion, Projects: projects}
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

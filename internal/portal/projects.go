@@ -10,21 +10,23 @@ import (
 	"github.com/asabla/paradise/internal/contract"
 	"github.com/asabla/paradise/internal/identity"
 	"github.com/asabla/paradise/internal/project"
+	"github.com/google/uuid"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 type projectPage struct {
-	Projects, CanPublish, CanExplore                                          bool
+	Projects, CanPublish, CanExplore, CanSessions                             bool
 	Section, Title, Project, Agent, Tab, Search, Next, Message, Cursor, Limit string
 	Items                                                                     any
 	Total, Ready, NotReady, Pending                                           int
 	Definition                                                                contract.Manifest
 	Observation                                                               project.StatusSnapshot
 	ProjectNames                                                              []string
+	SessionID, WorkspaceURL                                                   string
 }
 
-var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html", "static/deployment.html"))
+var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html", "static/deployment.html", "static/workspace.html"))
 
 func renderProject(w http.ResponseWriter, status int, data projectPage) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -42,7 +44,7 @@ func renderProject(w http.ResponseWriter, status int, data projectPage) {
 }
 
 // WithProjects uses the same authorizer and Kubernetes reader as the JSON API.
-func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *Publish, runProject string) http.Handler {
+func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *Publish, runProject string, workspaces bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", reference(true))
 	mux.Handle("GET /projects", verifier.Authenticated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -76,6 +78,10 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 			data.Title, data.Tab = "Overview", "overview"
 		}
 		data.CanExplore = name == runProject
+		if workspaces {
+			_, err := agents.Policy.Authorize(r.Context(), name, project.Run)
+			data.CanSessions = err == nil
+		}
 		if publish != nil && publish.project == name {
 			_, err := agents.Policy.Authorize(r.Context(), name, project.Submit)
 			data.CanPublish = err == nil
@@ -109,6 +115,10 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 		data := projectPage{Project: r.PathValue("project"), Agent: r.PathValue("agent"), Tab: r.PathValue("tab")}
 		data.Title = data.Agent
 		data.CanExplore = data.Project == runProject
+		if workspaces {
+			_, err := agents.Policy.Authorize(r.Context(), data.Project, project.Run)
+			data.CanSessions = err == nil
+		}
 		switch data.Tab {
 		case "overview":
 			data.Tab = "agent-overview"
@@ -143,6 +153,27 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 		}
 		renderProject(w, 200, data)
 	})
+	if workspaces {
+		pages.HandleFunc("GET /projects/{project}/sessions", func(w http.ResponseWriter, r *http.Request) {
+			data := projectPage{Title: "Sessions", Project: r.PathValue("project"), Tab: "sessions"}
+			if _, err := agents.Policy.Authorize(r.Context(), data.Project, project.Run); err != nil {
+				projectError(w, data, err)
+				return
+			}
+			data.CanSessions, data.CanExplore = true, data.Project == runProject
+			if r.URL.Query().Has("session") {
+				id, err := uuid.Parse(r.URL.Query().Get("session"))
+				if err != nil || id == uuid.Nil || id.String() != r.URL.Query().Get("session") {
+					data.Message = "Enter a valid session ID."
+					renderProject(w, 400, data)
+					return
+				}
+				data.SessionID = id.String()
+				data.WorkspaceURL = "/v1/projects/" + data.Project + "/workspaces/" + data.SessionID
+			}
+			renderProject(w, 200, data)
+		})
+	}
 	mux.Handle("/projects/", verifier.Authenticated(pages))
 	return mux
 }

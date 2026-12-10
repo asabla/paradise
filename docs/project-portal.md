@@ -20,3 +20,11 @@ conditions and retains the observed and current generation numbers; the two
 reads are not an atomic snapshot of a changing deployment.
 
 Project selection is an authenticated read of the current project policy. It lists only names covered by the caller’s existing definition-read grant; opening a project or agent performs its normal fresh authorization check. No namespace mapping or other users’ assignments are included.
+
+When workspace support is enabled, Sessions provides an owner-scoped
+lookup by session ID using the existing workspace API. Stop and resume
+use the same reviewed lifecycle requests as the run detail view. The
+requested state and observed phase remain separate; the portal does not
+infer checkpoint durability, release pinning or session completion from a
+workspace status response. Run observations show exact retained timestamps
+and relative duration within the filtered page, not whole-run timing.
