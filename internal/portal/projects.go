@@ -5,6 +5,7 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/asabla/paradise/internal/contract"
@@ -26,6 +27,9 @@ type projectPage struct {
 	SessionID, WorkspaceURL, WorkbenchURL, GateReviewURL                      string
 	CanPromote                                                                bool
 	Directory                                                                 retainedDirectory
+	WorkspaceItems                                                            any
+	WorkspaceNext, WorkspaceMessage                                           string
+	WorkspaceDirectory                                                        bool
 }
 
 var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html", "static/deployment.html", "static/workspace.html", "static/workbench.html", "static/promotion.html"))
@@ -198,9 +202,49 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 				}
 				data.SessionID = id.String()
 				data.WorkspaceURL = "/v1/projects/" + data.Project + "/workspaces/" + data.SessionID
-			} else if data.Project == runProject && runDatabase != "" {
-				dir, status := readDirectory(w, r, agents.Policy, runDatabase, data.Project, "sessions")
-				data.Directory = dir
+			} else {
+				data.WorkspaceDirectory = true
+				q := url.Values{}
+				if r.URL.Query().Has("workspaceCursor") {
+					q["cursor"] = r.URL.Query()["workspaceCursor"]
+				}
+				if r.URL.Query().Has("workspaceLimit") {
+					q["limit"] = r.URL.Query()["workspaceLimit"]
+				}
+				result, err := agents.WorkspaceCatalog(r.Context(), data.Project, q.Encode())
+				status := 200
+				if err != nil {
+					if errors.Is(err, project.ErrDenied) {
+						projectError(w, data, err)
+						return
+					}
+					data.WorkspaceMessage = "Workspace inventory is unavailable. Known-ID lookup remains available."
+					if project.IsInvalidPage(err) {
+						data.WorkspaceMessage = "Invalid workspace continuation. Reopen the first page."
+						status = 400
+					}
+				} else {
+					data.WorkspaceItems = result.Items
+					if result.Next != "" {
+						next := url.Values{}
+						next.Set("workspaceCursor", result.Next)
+						if q.Has("limit") {
+							next.Set("workspaceLimit", q.Get("limit"))
+						}
+						data.WorkspaceNext = "?" + next.Encode()
+					}
+				}
+				if data.Project == runProject && runDatabase != "" {
+					dir, dirStatus := readDirectory(w, r, agents.Policy, runDatabase, data.Project, "sessions")
+					data.Directory = dir
+					if dirStatus == 403 {
+						projectError(w, data, project.ErrDenied)
+						return
+					}
+					if status == 200 && dirStatus == 400 {
+						status = 400
+					}
+				}
 				renderProject(w, status, data)
 				return
 			}

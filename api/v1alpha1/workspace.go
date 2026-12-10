@@ -6,6 +6,9 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced
 // +kubebuilder:subresource:status
+// +kubebuilder:selectablefield:JSONPath=".spec.owner.project"
+// +kubebuilder:selectablefield:JSONPath=".spec.owner.issuer"
+// +kubebuilder:selectablefield:JSONPath=".spec.owner.subject"
 type AgentWorkspace struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

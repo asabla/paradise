@@ -4,4 +4,4 @@ metadata: {name: paradise-workspace-requests}
 rules:
   - apiGroups: [agents.paradise.dev]
     resources: [agentworkspaces]
-    verbs: [get, create, update]
+    verbs: [get, list, create, update]
