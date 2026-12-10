@@ -13,8 +13,11 @@ test('browse authoritative project releases and revisions', async ({ page }, inf
     headers: { ...route.request().headers(), authorization: 'Bearer ' + token }
   }));
   await page.goto(origin + '/projects');
-  await page.getByLabel('Project name').fill('alpha');
-  await page.getByRole('button', { name: 'Open project' }).press('Enter');
+  const picker = page.getByRole('region', { name: 'Your projects' });
+  await expect(picker.getByRole('link')).toHaveCount(2);
+  await expect(picker.getByRole('link', { name: 'beta Open workspace' })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('project-picker.png'), fullPage: true });
+  await picker.getByRole('link', { name: 'alpha Open workspace' }).click();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   await expect(page.getByRole('row', { name: /stale/ })).toContainText('Awaiting status');
   const headers = { authorization: 'Bearer ' + token };
@@ -90,6 +93,12 @@ test('deny foreign project pages without disclosing release data', async ({ page
   await page.route(origin + '/**', route => route.continue({
     headers: { ...route.request().headers(), authorization: 'Bearer ' + token }
   }));
+  await page.goto(origin + '/projects');
+  const picker = page.getByRole('region', { name: 'Your projects' });
+  await expect(picker.getByRole('link')).toHaveCount(1);
+  await expect(picker.getByRole('link', { name: 'alpha Open workspace' })).toBeVisible();
+  await expect(picker.getByRole('link', { name: 'beta Open workspace' })).toHaveCount(0);
+  expect((await page.request.get(origin + '/projects')).status()).toBe(401);
   const denied = await page.goto(origin + '/projects/beta/agents/shared/releases');
   expect(denied?.status()).toBe(403);
   await expect(page.getByRole('alert')).toHaveText('Your account does not have access to this project.');

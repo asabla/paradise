@@ -1,6 +1,6 @@
 # Browse project agents
 
-Start `paradise-api` with its usual verified issuer, audience, project policy and Kubernetes credentials, and add `--portal`. Open `/projects` on the API origin and enter the project name. Put this listener behind the site's signed-in HTTPS gateway. Configure the gateway to pass the current user's Keycloak access token for the API audience in the Authorization header, and to discard client-supplied identity headers. The portal uses the same project grants and Kubernetes reads as the JSON API. The standalone reference portal remains available through `paradise-portal`.
+Start `paradise-api` with its usual verified issuer, audience, project policy and Kubernetes credentials, and add `--portal`. Open `/projects` on the API origin and select one of the projects assigned to your verified identity. Put this listener behind the site's signed-in HTTPS gateway. Configure the gateway to pass the current user's Keycloak access token for the API audience in the Authorization header, and to discard client-supplied identity headers. The portal uses the same project grants and Kubernetes reads as the JSON API. The standalone reference portal remains available through `paradise-portal`.
 
 The agent list shows readiness for the observed generation. Filter names within the current page or follow the next page of the Kubernetes snapshot. Open an agent to browse its release records or workload revisions. Expand a record to inspect its immutable identity and image. Release records document an artifact associated with an agent. Deployment revision numbers describe a workload's rollout history.
 
@@ -18,3 +18,5 @@ Agent overview shows the desired deployment definition and a separate
 controller observation from the same authorized API reads. It marks stale
 conditions and retains the observed and current generation numbers; the two
 reads are not an atomic snapshot of a changing deployment.
+
+Project selection is an authenticated read of the current project policy. It lists only names covered by the caller’s existing definition-read grant; opening a project or agent performs its normal fresh authorization check. No namespace mapping or other users’ assignments are included.

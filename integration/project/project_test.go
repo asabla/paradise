@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/asabla/paradise/internal/identity"
@@ -69,6 +70,27 @@ func TestVerifiedProjectAccess(t *testing.T) {
 	if _, err := policy.Authorize(context.Background(), "alpha", project.ReadDefinition); err == nil {
 		t.Fatal("accepted unauthenticated service call")
 	}
+	if got, err := policy.AccessibleProjects(context.Background()); err == nil || len(got) != 0 {
+		t.Fatal("listed projects for unauthenticated caller")
+	}
+	listProjects := func(user string, want []string, valid bool) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/", nil)
+		req.Header.Set("Authorization", "Bearer "+tokens[user])
+		res := httptest.NewRecorder()
+		verifier.Authenticated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got, err := policy.AccessibleProjects(r.Context())
+			if (err == nil) != valid || !slices.Equal(got, want) {
+				t.Errorf("project listing for %s: got %v, want %v, error %v", user, got, want, err)
+			}
+		})).ServeHTTP(res, req)
+		if res.Code != 200 {
+			t.Fatalf("fixture identity failed: %d", res.Code)
+		}
+	}
+	listProjects("alice", []string{"alpha", "beta"}, true)
+	listProjects("bob", []string{"alpha"}, true)
+	listProjects("worker", []string{"alpha"}, true)
 
 	request := func(user, route string, want int) map[string]any {
 		t.Helper()
@@ -160,7 +182,9 @@ func TestVerifiedProjectAccess(t *testing.T) {
 	}
 	t.Cleanup(func() { replace(string(original)) })
 	replace(`{"projects":{}}`)
+	listProjects("alice", nil, true)
 	request("alice", "alpha/agents/shared", 403)
 	replace("{")
+	listProjects("alice", nil, false)
 	request("alice", "alpha/agents/shared", 503)
 }
