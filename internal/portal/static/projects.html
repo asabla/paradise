@@ -12,7 +12,11 @@
 {{else}}
 <p class="breadcrumbs"><a href="/projects">Projects</a> / <a href="/projects/{{.Project}}/overview">{{.Project}}</a>{{if .Agent}} / <a href="/projects/{{.Project}}/agents">Agents</a> / {{.Agent}}{{end}}</p>
 {{end}}
-{{if .Message}}<p role="alert" class="notice">{{.Message}}</p>{{else if or (eq .Tab "new") (eq .Tab "review") (eq .Tab "submitted")}}{{template "deployment" .}}{{else if and (not .Agent) (or (eq .Tab "agents") (eq .Tab "overview"))}}
+{{if .Message}}<p role="alert" class="notice">{{.Message}}</p>{{else if eq .Tab "sessions"}}
+<section class="panel panel-inset" aria-labelledby="session-lookup"><h2 id="session-lookup">Find a session workspace</h2><p class="intro">Open the workspace associated with a known session ID. Only your authorized workspace is returned.</p>
+<form method="get" class="filters"><label>Session ID<input name="session" value="{{.SessionID}}" required autocomplete="off" maxlength="36"></label><button class="primary">Open session</button></form></section>
+{{if .WorkspaceURL}}{{template "workspace" .}}{{end}}
+{{else if or (eq .Tab "new") (eq .Tab "review") (eq .Tab "submitted")}}{{template "deployment" .}}{{else if and (not .Agent) (or (eq .Tab "agents") (eq .Tab "overview"))}}
 {{if eq .Tab "overview"}}
 <div class="page-actions"><p class="intro">Workload readiness from the current catalog page.</p>{{if .CanPublish}}<a class="button primary" href="/projects/{{.Project}}/new">Deploy an Agent</a>{{end}}</div>
 <section class="metrics" aria-label="Workload readiness on this page">

@@ -27,11 +27,14 @@ type RunExplorer struct {
 type observedSpan struct {
 	SpanID, Source, StartTimeUnixNano, EndTimeUnixNano, Category string
 	Duration                                                     string
+	StartUTC, EndUTC                                             string
+	DurationNS                                                   int64
 }
 type runView struct {
 	Title, Section, Project, RunID, SessionID, AgentUID, ReleaseUID, TraceID, RootSpanID, Result, Message, Next, Source string
-	Projects, CanExplore                                                                                                bool
+	Projects, CanExplore, CanSessions                                                                                   bool
 	Tab                                                                                                                 string
+	MaxDurationNS                                                                                                       int64
 	WorkspaceURL                                                                                                        string
 	Observations                                                                                                        []observedSpan
 	Evaluation                                                                                                          *struct {
@@ -46,7 +49,7 @@ type runView struct {
 }
 
 var spanCursor = regexp.MustCompile(`^[0-9a-f]{16}$`)
-var runTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/run.html"))
+var runTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/run.html", "static/workspace.html"))
 
 func renderRun(w http.ResponseWriter, status int, v runView) {
 	var body bytes.Buffer
@@ -66,6 +69,10 @@ func renderRun(w http.ResponseWriter, status int, v runView) {
 
 func (e RunExplorer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	v := runView{Title: "Run explorer", Project: e.Project, Source: r.URL.Query().Get("source")}
+	if !e.EvaluationOnly && e.Workspaces && r.PathValue("project") == e.Project {
+		_, err := e.Policy.Authorize(r.Context(), e.Project, project.Run)
+		v.CanSessions = err == nil
+	}
 	fail := func(status int, message string) {
 		if e.EvaluationOnly {
 			w.Header().Set("Content-Type", "application/json")
@@ -159,6 +166,7 @@ func (e RunExplorer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		v.Next = "/projects/" + e.Project + "/runs/" + id.String() + "?" + q.Encode()
 	}
 	rows := v.Observations[:0]
+	v.MaxDurationNS = 1
 	for _, s := range v.Observations {
 		if v.Source != "" && s.Source != v.Source {
 			continue
@@ -169,7 +177,12 @@ func (e RunExplorer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(503, "Observation timing is unavailable.")
 			return
 		}
-		s.Duration = time.Duration(end - start).String()
+		s.DurationNS = end - start
+		s.Duration = time.Duration(s.DurationNS).String()
+		s.StartUTC, s.EndUTC = time.Unix(0, start).UTC().Format(time.RFC3339Nano), time.Unix(0, end).UTC().Format(time.RFC3339Nano)
+		if s.DurationNS > v.MaxDurationNS {
+			v.MaxDurationNS = s.DurationNS
+		}
 		rows = append(rows, s)
 	}
 	v.Observations = rows
