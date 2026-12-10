@@ -1,7 +1,7 @@
 {{define "deployment"}}
-{{with .Items}}{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}{{end}}
+{{with .Items}}{{if .Error}}<p role="alert" class="notice">{{.Error}}</p>{{end}}{{end}}
 {{if eq .Tab "new"}}
-<details><summary>Check a local build</summary>
+<p class="intro">Configure an Agent using the framework profile and signed image you have already published to a registry. Paradise verifies the artifact and admission policy before publication.</p><details class="panel panel-inset"><summary>Check a local build</summary>
   <p>Save a receipt with <code>paradise build --receipt build.json</code>. Open it here to check the result before entering a signed image digest.</p>
   <label for="build-receipt">Local build receipt</label><input id="build-receipt" type="file" accept=".json,application/json">
   <p id="build-result" role="status" aria-live="polite"></p>
@@ -18,15 +18,15 @@
     <label>Memory (MiB)<input name="memory" type="number" value="{{.Items.Memory}}" min="128" max="8192" required></label>
     <label>Service port<input name="port" type="number" value="{{.Items.Port}}" min="1024" max="65535" required></label>
   </details>
-  <button name="action" value="preview">Preview deployment</button>
+  <button class="primary" name="action" value="preview">Preview deployment</button>
 </form>
 {{else if eq .Tab "review"}}
-<p>Project policy, artifact verification and Kubernetes admission passed for this preview.</p>
+<section class="panel panel-inset"><p class="positive"><strong>Preview checks passed.</strong></p><p>Project policy, artifact verification and Kubernetes admission passed for this preview.</p>
 <dl><dt>Project</dt><dd>{{.Project}}</dd><dt>Agent</dt><dd>{{.Items.Name}}</dd><dt>Framework</dt><dd>{{.Items.Framework}}</dd><dt>Image</dt><dd><code>{{.Items.Image}}</code></dd>
 <dt>Verified provenance</dt><dd><code>{{.Items.Proof}}</code></dd><dt>Workload</dt><dd>{{.Items.Replicas}} replica(s), {{.Items.CPU}} millicores and {{.Items.Memory}} MiB per replica, port {{.Items.Port}}</dd></dl>
 <p>Publishing creates this Agent in {{.Project}} under your project deployment permission.</p>
-<form method="post"><input type="hidden" name="ticket" value="{{.Items.Ticket}}"><button name="action" value="publish">Publish Agent</button></form>
-<p><a href="/projects/{{.Project}}/new">Start another preview</a></p>
-{{else}}<p>Kubernetes accepted the deployment request for <strong>{{.Agent}}</strong>. Check the project catalog for rollout readiness.</p>
-<p><a href="/projects/{{.Project}}/agents?q={{.Agent}}">Check rollout</a></p>{{end}}
+<form method="post"><input type="hidden" name="ticket" value="{{.Items.Ticket}}"><button class="primary" name="action" value="publish">Publish Agent</button></form>
+<p><a href="/projects/{{.Project}}/new">Start another preview</a></p></section>
+{{else}}<section class="panel panel-inset"><p>Kubernetes accepted the deployment request for <strong>{{.Agent}}</strong>. Check the project catalog for rollout readiness.</p>
+<p><a href="/projects/{{.Project}}/agents?q={{.Agent}}">Check rollout</a></p></section>{{end}}
 {{end}}

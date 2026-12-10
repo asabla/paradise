@@ -17,6 +17,7 @@ type projectPage struct {
 	Projects, CanPublish, CanExplore                                          bool
 	Section, Title, Project, Agent, Tab, Search, Next, Message, Cursor, Limit string
 	Items                                                                     any
+	Total, Ready, NotReady, Pending                                           int
 }
 
 var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html", "static/deployment.html"))
@@ -41,7 +42,7 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 	mux := http.NewServeMux()
 	mux.Handle("/", reference(true))
 	mux.HandleFunc("GET /projects", func(w http.ResponseWriter, r *http.Request) {
-		page := projectPage{Title: "Project agents"}
+		page := projectPage{Title: "Open a project"}
 		if r.URL.Query().Has("project") {
 			name := r.URL.Query().Get("project")
 			if len(validation.IsDNS1123Label(name)) != 0 {
@@ -49,7 +50,7 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 				renderProject(w, 400, page)
 				return
 			}
-			http.Redirect(w, r, "/projects/"+name+"/agents", http.StatusSeeOther)
+			http.Redirect(w, r, "/projects/"+name+"/overview", http.StatusSeeOther)
 			return
 		}
 		renderProject(w, 200, page)
@@ -58,9 +59,12 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 	if publish != nil {
 		publish.register(pages, agents)
 	}
-	pages.HandleFunc("GET /projects/{project}/agents", func(w http.ResponseWriter, r *http.Request) {
+	list := func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("project")
 		data := projectPage{Title: "Project agents", Project: name, Tab: "agents", Search: r.URL.Query().Get("q"), Cursor: r.URL.Query().Get("cursor"), Limit: r.URL.Query().Get("limit")}
+		if strings.HasSuffix(r.URL.Path, "/overview") {
+			data.Title, data.Tab = "Overview", "overview"
+		}
 		data.CanExplore = name == runProject
 		if publish != nil && publish.project == name {
 			_, err := agents.Policy.Authorize(r.Context(), name, project.Submit)
@@ -73,16 +77,28 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 		}
 		rows := result.Items[:0]
 		for _, row := range result.Items {
+			data.Total++
+			switch row.Readiness() {
+			case "Ready":
+				data.Ready++
+			case "Not ready":
+				data.NotReady++
+			default:
+				data.Pending++
+			}
 			if strings.Contains(row.Name, strings.ToLower(data.Search)) {
 				rows = append(rows, row)
 			}
 		}
 		data.Items, data.Next = rows, nextPage(r, result.Next)
 		renderProject(w, 200, data)
-	})
+	}
+	pages.HandleFunc("GET /projects/{project}/overview", list)
+	pages.HandleFunc("GET /projects/{project}/agents", list)
 	pages.HandleFunc("GET /projects/{project}/agents/{agent}/{tab}", func(w http.ResponseWriter, r *http.Request) {
 		data := projectPage{Project: r.PathValue("project"), Agent: r.PathValue("agent"), Tab: r.PathValue("tab")}
 		data.Title = data.Agent
+		data.CanExplore = data.Project == runProject
 		switch data.Tab {
 		case "releases":
 			result, err := agents.Releases(r.Context(), data.Project, data.Agent, listQuery(r))

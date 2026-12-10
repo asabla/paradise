@@ -30,7 +30,8 @@ type observedSpan struct {
 }
 type runView struct {
 	Title, Section, Project, RunID, SessionID, AgentUID, ReleaseUID, TraceID, RootSpanID, Result, Message, Next, Source string
-	Projects                                                                                                            bool
+	Projects, CanExplore                                                                                                bool
+	Tab                                                                                                                 string
 	WorkspaceURL                                                                                                        string
 	Observations                                                                                                        []observedSpan
 	Evaluation                                                                                                          *struct {
@@ -49,7 +50,7 @@ var runTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "s
 
 func renderRun(w http.ResponseWriter, status int, v runView) {
 	var body bytes.Buffer
-	v.Projects = true
+	v.Projects, v.CanExplore = true, true
 	v.Section = "runs"
 	if err := runTemplate.Execute(&body, v); err != nil {
 		http.Error(w, "Unable to render run", 500)

@@ -1,4 +1,4 @@
-const narrow = matchMedia('(max-width: 44rem)');
+const narrow = matchMedia(document.body.classList.contains('workspace') ? '(max-width: 58rem)' : '(max-width: 44rem)');
 const menu = /** @type {HTMLButtonElement} */ (document.querySelector('#menu'));
 const nav = /** @type {HTMLElement} */ (document.querySelector('#primary'));
 

@@ -8,21 +8,23 @@
   <link rel="stylesheet" href="/static/shell.css">
   <script defer src="/static/shell.js"></script>
 </head>
-<body>
+<body{{if or .Projects (eq .Section "settings")}} class="workspace"{{end}}>
   <a class="skip" href="#main">Skip to content</a>
-  <header>
+  <header{{if or .Projects (eq .Section "settings")}} data-theme="dark"{{end}}>
+    {{if or .Projects (eq .Section "settings")}}
+    <a class="brand" href="{{if .Projects}}/projects{{else}}/frameworks{{end}}"><img src="/design/brand/mark-dark.svg" alt="" width="32" height="32">Paradise</a>
+    {{if and .Projects .Project}}<a class="project-context" href="/projects"><span>Project</span><strong>{{.Project}}</strong><span aria-hidden="true">⌄</span></a>{{else if eq .Section "settings"}}<span class="project-context"><span>Administration</span><strong>{{.Project}}</strong></span>{{end}}
+    {{else}}
     <a class="brand" href="/frameworks">
       <picture><source media="(prefers-color-scheme: dark)" srcset="/design/brand/mark-dark.svg"><img src="/design/brand/mark.svg" alt="" width="32" height="32"></picture>
       Paradise
     </a>
+    {{end}}
     <button class="menu" id="menu" aria-controls="primary" aria-expanded="false" hidden>Menu</button>
+    {{if or .Projects (eq .Section "settings")}}{{template "primary" .}}{{end}}
   </header>
   <div class="layout">
-    <nav id="primary" aria-label="Primary">
-      {{if .Projects}}<a href="/projects" {{if eq .Section "projects"}}aria-current="page"{{end}}>Project agents</a>{{end}}
-      <a href="/frameworks" {{if eq .Section "frameworks"}}aria-current="page"{{end}}>Framework profiles</a>
-      <a href="/contract" {{if eq .Section "contract"}}aria-current="page"{{end}}>Deployment contract</a>
-    </nav>
+    {{if not (or .Projects (eq .Section "settings"))}}{{template "primary" .}}{{end}}
     <main id="main" tabindex="-1">
       <h1>{{.Title}}</h1>
       {{template "content" .}}
@@ -30,3 +32,17 @@
   </div>
 </body>
 </html>
+
+{{define "primary"}}
+    <nav id="primary" aria-label="Primary">
+      {{if .Projects}}
+      {{if .Project}}
+      <a href="/projects/{{.Project}}/overview" {{if eq .Tab "overview"}}aria-current="page"{{end}}>Overview</a>
+      <a href="/projects/{{.Project}}/agents" {{if and (eq .Section "projects") (ne .Tab "overview")}}aria-current="page"{{end}}>Agents</a>
+      {{if .CanExplore}}<a href="/projects/{{.Project}}/runs" {{if eq .Section "runs"}}aria-current="page"{{end}}>Runs</a>{{end}}
+      {{else}}<a href="/projects" {{if eq .Section "projects"}}aria-current="page"{{end}}>Projects</a>{{end}}
+      {{else if eq .Section "settings"}}<a href="/settings/{{.Project}}" aria-current="page">Settings</a>{{end}}
+      <a href="/frameworks" {{if eq .Section "frameworks"}}aria-current="page"{{end}}>Framework profiles</a>
+      <a href="/contract" {{if eq .Section "contract"}}aria-current="page"{{end}}>Deployment contract</a>
+    </nav>
+{{end}}

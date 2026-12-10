@@ -20,7 +20,9 @@ func page(section, title string, projects bool) http.HandlerFunc {
 	data := struct {
 		Section, Title, Version string
 		Projects                bool
-	}{section, title, contract.APIVersion, projects}
+		Project, Tab            string
+		CanExplore              bool
+	}{Section: section, Title: title, Version: contract.APIVersion, Projects: projects}
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if err := shell.Execute(w, data); err != nil {
@@ -34,7 +36,11 @@ func Handler() http.Handler { return reference(false) }
 
 func reference(projects bool) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("GET /{$}", http.RedirectHandler("/frameworks", http.StatusFound))
+	home := "/frameworks"
+	if projects {
+		home = "/projects"
+	}
+	mux.Handle("GET /{$}", http.RedirectHandler(home, http.StatusFound))
 	mux.HandleFunc("GET /frameworks", page("frameworks", "Framework profiles", projects))
 	mux.HandleFunc("GET /contract", page("contract", "Deployment contract", projects))
 	mux.HandleFunc("GET /catalog/frameworks.json", func(w http.ResponseWriter, _ *http.Request) {

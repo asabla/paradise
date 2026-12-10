@@ -50,7 +50,7 @@
   --paradise-motion-easing: cubic-bezier(0.2, 0, 0, 1);
   color-scheme: light;
 }
-:root[data-theme="dark"] {
+[data-theme="dark"] {
   --paradise-canvas: #101A16;
   --paradise-surface: #192720;
   --paradise-surface-muted: #23362B;
