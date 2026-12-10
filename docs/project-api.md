@@ -75,6 +75,48 @@ Send a `AgentDefinition` JSON body. Supply the complete manifest for the named s
 | 422 | `Error` Signature, provenance, policy or admission rejected the manifest. |
 | 503 | The project policy or storage is unavailable. |
 
+## `GET /v1/projects/{project}/agents/{agent}/promotion`
+
+Read current gate decisions for staged, never-promoted candidate workers for a project operator.
+
+| Parameter | Location | Meaning |
+| --- | --- | --- |
+| `project` | path | Administrator-configured project name. |
+| `agent` | path | Name of the Agent in the authorized project. |
+
+| HTTP status | Response |
+| --- | --- |
+| 200 | `PromotionOptions` Current project routing record. |
+| 400 | The page request is invalid. |
+| 401 | A valid API access token is required. |
+| 403 | The caller has no project grant for this operation. |
+| 404 | The Agent does not exist in the authorized project. |
+| 409 | `WorkspaceError` The observed release or gate changed. |
+| 503 | The project policy or storage is unavailable. |
+
+## `POST /v1/projects/{project}/agents/{agent}/promotion`
+
+Promote a gated candidate for new sessions at the observed routing revision.
+
+| Parameter | Location | Meaning |
+| --- | --- | --- |
+| `project` | path | Administrator-configured project name. |
+| `agent` | path | Name of the Agent in the authorized project. |
+| `Origin` | header | Exact configured portal origin. |
+
+Send a `PromotionRequest` JSON body. Use the exact new candidate release, worker and gate decision for the observed routing revision.
+
+| HTTP status | Response |
+| --- | --- |
+| 200 | `RollbackReceipt` Current project routing record. |
+| 400 | The page request is invalid. |
+| 401 | A valid API access token is required. |
+| 403 | The caller has no project grant for this operation. |
+| 404 | The Agent does not exist in the authorized project. |
+| 409 | `WorkspaceError` The observed release or gate changed. |
+| 422 | `WorkspaceError` Signature or provenance verification failed. |
+| 503 | The project policy or storage is unavailable. |
+
 ## `GET /v1/projects/{project}/agents/{agent}/releases`
 
 List immutable release records for the current Agent UID in the authorized project.

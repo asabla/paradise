@@ -1,9 +1,10 @@
 # Sourced at the end of the real two-release routing exercise.
 verify_submissions() (
   set -euo pipefail
-  local realm_server="" server="" issuer pw port
+  local realm_server="" server="" reviewer="" issuer pw port
   cleanup_submission(){
     if [[ -n $server ]]; then kill "$server" 2>/dev/null || true; fi
+    if [[ -n $reviewer ]]; then kill "$reviewer" 2>/dev/null || true; fi
     if [[ -n $realm_server ]]; then docker rm -fv "$realm_server" >/dev/null; fi
   }
   trap cleanup_submission EXIT
@@ -39,7 +40,7 @@ verify_submissions() (
   go build -o "$tmp/submit-api" ./cmd/paradise-api
   openssl rand -out "$tmp/portal-review-key" 32
   "$tmp/submit-api" --portal --portal-origin http://127.0.0.1:13731 --portal-review-key-file "$tmp/portal-review-key" --listen 127.0.0.1:13731 --issuer "$issuer" --audience paradise-api --project-policy "$tmp/submit-policy" \
-    --rollback-database-file "$tmp/undo.dsn" --deployment-project alpha --deployment-trust-policy "$tmp/rules.json" --deployment-trust-dir "$trust" --audit-dsn-file "$tmp/deploy-audit" \
+    --rollback-database-file "$tmp/undo.dsn" --promotion-database-file "$tmp/promote.dsn" --portal-gate-reviews --deployment-project alpha --deployment-trust-policy "$tmp/rules.json" --deployment-trust-dir "$trust" --audit-dsn-file "$tmp/deploy-audit" \
     --kubeconfig "$tmp/submit-kubeconfig" > "$tmp/submit-api.log" 2>&1 &
   server=$!
   local base=http://127.0.0.1:13731/v1
@@ -49,6 +50,15 @@ verify_submissions() (
       '{projects:{alpha:{namespace:$ns,assignments:[($id[0]+{role:$role})]}}}' > "$tmp/submit-policy.new"
     mv "$tmp/submit-policy.new" "$tmp/submit-policy"
   }
+  go build -o "$tmp/gate-review" ./cmd/paradise-gate-review
+  "$tmp/gate-review" --issuer "$issuer" --audience paradise-api --project-policy "$tmp/submit-policy" \
+    --project alpha --database "$tmp/gate-review.dsn" --listen 127.0.0.1:13732 >"$tmp/gate-review.log" 2>&1 &
+  reviewer=$!
+  sql route_owner rollback_test -v issuer="$issuer" -v subject="$(jq -er .subject "$tmp/submit-identity")" <<'SQL'
+INSERT INTO paradise_gate.reviewers(issuer,subject,may_override) VALUES(:'issuer',:'subject',false);
+SQL
+  source integration/project/promotion
+  exercise_promotion
   local endpoint="$base/projects/alpha/agents/submitted/deployment"
   call(){ curl -sS -o "$tmp/submit-result" -w '%{http_code}' --config "$tmp/submit-token.curl" -X PUT --json "@$tmp/submit-manifest" "$@"; }
   jq --arg image "$image1" '.metadata.name="submitted"|.spec.image=$image' examples/document-assistant.json > "$tmp/submit-manifest"

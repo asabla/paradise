@@ -33,18 +33,24 @@ type Rollbacks struct {
 	Reader            client.Client
 	Audit             *audit.Store
 	Trust             admission.Trust
+	Promotion         bool
+	Origin            string
 }
 type RollbackRequest struct {
 	AgentUID   string `json:"agentUID"`
 	ReleaseUID string `json:"releaseUID"`
 	WorkerUID  string `json:"workerUID"`
 	Decision   string `json:"decision"`
-	Revision   int64  `json:"revision"`
+	Revision   *int64 `json:"revision"`
 }
 
 func (s Rollbacks) Register(mux *http.ServeMux) {
-	mux.Handle("GET /v1/projects/{project}/agents/{agent}/rollback", s)
-	mux.Handle("POST /v1/projects/{project}/agents/{agent}/rollback", s)
+	path := "/v1/projects/{project}/agents/{agent}/rollback"
+	if s.Promotion {
+		path = "/v1/projects/{project}/agents/{agent}/promotion"
+	}
+	mux.Handle("GET "+path, s)
+	mux.Handle("POST "+path, s)
 }
 
 func (s Rollbacks) target(ctx context.Context, obj *agents.Agent, id string) (releaseworker.Target, error) {
@@ -70,6 +76,10 @@ func (s Rollbacks) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	p, name := r.PathValue("project"), r.PathValue("agent")
 	mutation := r.Method == http.MethodPost
+	operation, auditOperation := Rollback, "agent.rollback"
+	if s.Promotion {
+		operation, auditOperation = ReviewRelease, "agent.promote"
+	}
 	target := audit.Target{Project: s.Project, Agent: auditName(name), RequestID: uuid.NewString()}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
@@ -77,7 +87,7 @@ func (s Rollbacks) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	record := func(result string) error {
 		end, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer done()
-		return s.Audit.RecordAction(end, "agent.rollback", target, result)
+		return s.Audit.RecordAction(end, auditOperation, target, result)
 	}
 	reply := func(status int, result string, body any) {
 		if mutation && record(result) != nil {
@@ -92,13 +102,17 @@ func (s Rollbacks) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(body)
 	}
 	actor, ok := identity.Caller(ctx)
-	ns, err := s.Policy.Authorize(ctx, p, Rollback)
+	ns, err := s.Policy.Authorize(ctx, p, operation)
 	if !ok || p != s.Project || errors.Is(err, ErrDenied) {
 		reply(403, "denied", nil)
 		return
 	}
 	if err != nil {
 		reply(503, "unavailable", nil)
+		return
+	}
+	if s.Promotion && mutation && (s.Origin == "" || r.Header.Get("Origin") != s.Origin || r.Header.Get("Sec-Fetch-Site") == "cross-site") {
+		reply(403, "denied", nil)
 		return
 	}
 	if len(validation.IsDNS1123Label(name)) != 0 || r.URL.RawQuery != "" {
@@ -126,7 +140,12 @@ func (s Rollbacks) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer db.Close(ctx)
 	if !mutation {
-		data, err := db.RollbackOptions(ctx, string(a.UID))
+		var data json.RawMessage
+		if s.Promotion {
+			data, err = db.PromotionOptions(ctx, string(a.UID))
+		} else {
+			data, err = db.RollbackOptions(ctx, string(a.UID))
+		}
 		if err != nil {
 			reply(503, "unavailable", nil)
 			return
@@ -142,7 +161,7 @@ func (s Rollbacks) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bad, err := strict.UnmarshalStrict(raw, &request)
-	if err != nil || len(bad) > 0 || request.Revision < 1 {
+	if err != nil || len(bad) > 0 || request.Revision == nil || *request.Revision < 0 || (!s.Promotion && *request.Revision < 1) {
 		reply(400, "invalid", nil)
 		return
 	}
@@ -153,7 +172,7 @@ func (s Rollbacks) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	target.ResourceVersion = strconv.FormatInt(request.Revision, 10)
+	target.ResourceVersion = strconv.FormatInt(*request.Revision, 10)
 	if request.AgentUID != string(a.UID) {
 		reply(409, "conflict", nil)
 		return
@@ -186,11 +205,16 @@ func (s Rollbacks) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(409, "conflict", nil)
 		return
 	}
-	if nowNS, err := s.Policy.Authorize(ctx, p, Rollback); err != nil || nowNS != ns || !identity.ValidUntil(ctx).After(time.Now()) {
+	if nowNS, err := s.Policy.Authorize(ctx, p, operation); err != nil || nowNS != ns || !identity.ValidUntil(ctx).After(time.Now()) {
 		reply(403, "denied", nil)
 		return
 	}
-	applied, err := db.Rollback(ctx, request.AgentUID, request.ReleaseUID, request.WorkerUID, request.Revision, worker.Image, worker.ProvenanceDigest, request.Decision, actor)
+	var applied int64
+	if s.Promotion {
+		applied, err = db.PromoteCandidate(ctx, request.AgentUID, request.ReleaseUID, request.WorkerUID, *request.Revision, worker.Image, worker.ProvenanceDigest, request.Decision, actor)
+	} else {
+		applied, err = db.Rollback(ctx, request.AgentUID, request.ReleaseUID, request.WorkerUID, *request.Revision, worker.Image, worker.ProvenanceDigest, request.Decision, actor)
+	}
 	if err != nil {
 		var pg *pgconn.PgError
 		if errors.As(err, &pg) && (pg.Code == "P0001" || pg.Code == "P0002") {

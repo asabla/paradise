@@ -31,6 +31,8 @@ func main() {
 	kubeconfig := flag.String("kubeconfig", "", "explicit kubeconfig for project reads (default: in-cluster credentials)")
 	deploymentProject := flag.String("deployment-project", "", "enable signed source Agent writes for this named project")
 	rollbackDB := flag.String("rollback-database-file", "", "dedicated project rollback connection file")
+	promotionDB := flag.String("promotion-database-file", "", "dedicated project promotion connection file")
+	gateReviews := flag.Bool("portal-gate-reviews", false, "advertise site-configured gate review gateway")
 	trustPolicy := flag.String("deployment-trust-policy", "", "repository and signer policy for this project")
 	trustDirectory := flag.String("deployment-trust-dir", "", "Notation public trust directory for this project")
 	enableRetirement := flag.Bool("enable-retirement", false, "enable audited, project-scoped Agent retirement")
@@ -52,6 +54,12 @@ func main() {
 	}
 	if (*portalOrigin != "" || *reviewKey != "") && (!*enablePortal || *deploymentProject == "" || *portalOrigin == "" || *reviewKey == "") {
 		log.Fatal("portal publishing requires --portal, deployment configuration, a public origin and review key")
+	}
+	if *promotionDB != "" && (!*enablePortal || *deploymentProject == "" || *portalOrigin == "" || *reviewKey == "") {
+		log.Fatal("promotion requires portal deployment and browser origin configuration")
+	}
+	if *gateReviews && *promotionDB == "" {
+		log.Fatal("gate reviews require promotion configuration")
 	}
 	if *rollbackDB != "" && *deploymentProject == "" {
 		log.Fatal("rollback requires the signed deployment project and trust configuration")
@@ -88,7 +96,7 @@ func main() {
 		log.Fatal("--portal requires --project-policy")
 	}
 	if *policyFile != "" {
-		handler, reads, err := projectHandler(*issuer, *policyFile, *kubeconfig, store, *enableRetirement, *workspaces, *deploymentProject, *rollbackDB, admission.Trust{PolicyFile: *trustPolicy, TrustDirectory: *trustDirectory})
+		handler, reads, err := projectHandler(*issuer, *policyFile, *kubeconfig, store, *enableRetirement, *workspaces, *deploymentProject, *rollbackDB, *promotionDB, *portalOrigin, admission.Trust{PolicyFile: *trustPolicy, TrustDirectory: *trustDirectory})
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -119,7 +127,11 @@ func main() {
 					log.Fatal(err)
 				}
 			}
-			mux.Handle("/", portal.WithProjects(reads, verifier, publish, *runProject, *runDB, *workspaces, benches))
+			promotionProject := ""
+			if *promotionDB != "" {
+				promotionProject = *deploymentProject
+			}
+			mux.Handle("/", portal.WithProjects(reads, verifier, publish, *runProject, *runDB, *workspaces, benches, promotionProject, *gateReviews))
 		}
 	}
 	server := http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}
@@ -130,7 +142,7 @@ func main() {
 	log.Fatal(server.ListenAndServe())
 }
 
-func projectHandler(issuer, path, kubeconfig string, store *audit.Store, retire, workspaces bool, deployments, rollbackDB string, trust admission.Trust) (http.Handler, project.Agents, error) {
+func projectHandler(issuer, path, kubeconfig string, store *audit.Store, retire, workspaces bool, deployments, rollbackDB, promotionDB, portalOrigin string, trust admission.Trust) (http.Handler, project.Agents, error) {
 	policy, err := project.OpenPolicy(path, issuer)
 	if err != nil {
 		return nil, project.Agents{}, fmt.Errorf("load project policy: %w", err)
@@ -169,6 +181,10 @@ func projectHandler(issuer, path, kubeconfig string, store *audit.Store, retire,
 	}
 	if rollbackDB != "" {
 		service := project.Rollbacks{Project: deployments, Database: rollbackDB, Policy: policy, Reader: reader, Audit: store, Trust: trust}
+		service.Register(mux)
+	}
+	if promotionDB != "" {
+		service := project.Rollbacks{Project: deployments, Database: promotionDB, Policy: policy, Reader: reader, Audit: store, Trust: trust, Promotion: true, Origin: portalOrigin}
 		service.Register(mux)
 	}
 	if retire {

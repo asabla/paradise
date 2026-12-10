@@ -1,15 +1,22 @@
 # Install an independent gated route for the two signed, ready fixture workers.
 prepare_rollback(){
- local pw hash first second
+ local pw promote_pw review_pw hash first second
  pw=$(openssl rand -hex 32)
  printf "CREATE ROLE undo_api LOGIN PASSWORD '%s'; CREATE ROLE undo_eval LOGIN; CREATE ROLE undo_reviewer LOGIN;\n" "$pw" | sql postgres postgres
+ promote_pw=$(openssl rand -hex 32)
+ review_pw=$(openssl rand -hex 32)
+ printf "CREATE ROLE promote_api LOGIN PASSWORD '%s'; ALTER ROLE undo_reviewer PASSWORD '%s';\n" "$promote_pw" "$review_pw" | sql postgres postgres
  sql postgres postgres -c 'CREATE DATABASE rollback_test OWNER route_owner'
+ printf 'postgres://promote_api:%s@127.0.0.1:%s/rollback_test?sslmode=disable\n' "$promote_pw" "$port" > "$tmp/promote.dsn"
+ printf 'postgres://undo_reviewer:%s@127.0.0.1:%s/rollback_test?sslmode=disable\n' "$review_pw" "$port" > "$tmp/gate-review.dsn"
+ unset promote_pw review_pw
  printf 'postgres://undo_api:%s@127.0.0.1:%s/rollback_test?sslmode=disable\n' "$pw" "$port" > "$tmp/undo.dsn"
- local migrate=(-v project_name=alpha -v project_database=rollback_test -v operator_role=route_operator -v router_role=route_router -v writer_role=route_writer -v evaluator_role=undo_eval -v review_role=undo_reviewer -v rollback_role=undo_api)
- for file in config/state/v1.sql config/routing/{v1,instances-v1,gates-v1,rollback-v1}.sql; do
+ local migrate=(-v project_name=alpha -v project_database=rollback_test -v operator_role=route_operator -v router_role=route_router -v writer_role=route_writer -v evaluator_role=undo_eval -v review_role=undo_reviewer -v rollback_role=undo_api -v promotion_role=promote_api)
+ for file in config/state/v1.sql config/routing/{v1,instances-v1,gates-v1,rollback-v1,promotion-portal-v1}.sql; do
    sql route_owner rollback_test "${migrate[@]}" < "$file"
  done
  sql postgres deployment_audit < config/audit/rollback-v1.sql
+ sql postgres deployment_audit < config/audit/promotion-v1.sql
  hash="sha256:$(printf '%064d' 1)"
  sql route_owner rollback_test -c "SELECT paradise_gate.set_policy('$hash')"
  for pair in "$r1 $w1" "$r2 $w2"; do
@@ -26,9 +33,12 @@ SQL
  promote_fixture(){ sql route_operator rollback_test -c "SELECT paradise_gate.promote('$agent','$1','$2',$3,'$4','$5','$6')"; }
  first=$(decision "$r1" "$w1" 0 "$image1" "$proof1")
  test "$(promote_fixture "$r1" "$w1" 0 "$image1" "$proof1" "$first")" = 1
- second=$(decision "$r2" "$w2" 1 "$image2" "$proof2")
- test "$(promote_fixture "$r2" "$w2" 1 "$image2" "$proof2" "$second")" = 2
- decision "$r1" "$w1" 2 "$image1" "$proof1" > "$tmp/rollback-decision"
+ for state in blocked review_required; do
+   if [[ $state == blocked ]]; then why=critical_case_failed; evidence="sha256:$(printf '%064d' 2)"; else why=policy_requires_review; evidence="sha256:$(printf '%064d' 3)"; fi
+   sql undo_eval rollback_test -v a="$agent" -v r="$r2" -v w="$w2" -v image="$image2" -v proof="$proof2" -v hash="$hash" -v state="$state" -v reason="$why" -v evidence="$evidence" <<'SQL' > "$tmp/promotion-$state"
+SELECT paradise_gate.record(:'a',:'r',:'w',1,:'hash',:'image',:'proof',:'evidence',:'proof',gen_random_uuid(),gen_random_uuid(),:'state',:'reason');
+SQL
+ done
  "${k[@]}" apply -f config/project-reader/role.yaml
  "${k[@]}" create rolebinding rollback-portal-read --role=paradise-project-reader --serviceaccount="$ns:source-api"
  "${k[@]}" apply -f config/project-reader/rollback-role.yaml

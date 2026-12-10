@@ -1,0 +1,48 @@
+import {expect,test} from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import {readFile} from 'node:fs/promises';
+import {join} from 'node:path';
+const fixture=process.env.PARADISE_PROMOTION_FIXTURE;
+const target=process.env.PARADISE_PROMOTION_TARGET;
+const origin='http://127.0.0.1:13731';
+const prefix='/workbench/release-review/alpha';
+test.skip(!fixture||!target,'Requires real signed workers, reviewer and gated route');
+test('review a candidate and promote only its authorized release',async({page},info)=>{
+ const token=(await readFile(join(fixture!,'portal-access'),'utf8')).trim();
+ const decision=(await readFile(join(fixture!,'promotion-review_required'),'utf8')).trim();
+ await page.route(origin+'/**',async route=>{
+  const request=route.request(), url=new URL(request.url());
+  if(url.pathname.startsWith(prefix+'/')){
+   expect(request.headers()['origin']).toBe(origin);
+   await route.fulfill({response:await route.fetch({url:'http://127.0.0.1:13732'+url.pathname.slice(prefix.length),headers:{...await request.allHeaders(),authorization:'Bearer '+token},maxRedirects:0})});
+  } else await route.continue({headers:{...await request.allHeaders(),authorization:'Bearer '+token}});
+ });
+ await page.goto(origin+'/projects/alpha/agents/traffic/releases');
+ const panel=page.getByRole('region',{name:'Candidate decisions'});
+ await expect(panel.getByRole('status')).toContainText('Routing revision 1');
+ const choice=panel.getByLabel('Candidate release and decision');
+ await choice.selectOption({label:target+' · critical_case_failed'});
+ await expect(panel.getByText('blocked',{exact:true})).toBeVisible();
+ await expect(panel.getByRole('button',{name:'Promote candidate'})).toBeHidden();
+ await expect(panel.getByRole('button',{name:'Record review'})).toBeHidden();
+ await choice.selectOption({label:target+' · policy_requires_review'});
+ await expect(panel.getByRole('button',{name:'Promote candidate'})).toBeHidden();
+ await panel.getByLabel('Review reference').fill('fixture-review');
+ await panel.getByLabel('Confirm the exact decision ID').fill('wrong');
+ await expect(panel.getByRole('button',{name:'Record review'})).toBeDisabled();
+ await panel.getByLabel('Confirm the exact decision ID').fill(decision);
+ await panel.getByRole('button',{name:'Record review'}).click();
+ await expect(panel.getByRole('status')).toContainText('Review recorded');
+ await choice.selectOption({label:target+' · policy_requires_review'});
+ await expect(panel.getByText('Gate permits promotion; live verification required')).toBeVisible();
+ await panel.getByLabel('Confirm candidate release UID').fill('wrong');
+ await expect(panel.getByRole('button',{name:'Promote candidate'})).toBeDisabled();
+ await panel.getByLabel('Confirm candidate release UID').fill(target!);
+ await page.setViewportSize({width:390,height:800});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ expect((await new AxeBuilder({page}).analyze()).violations).toEqual([]);
+ await page.screenshot({path:info.outputPath('promotion-review.png'),fullPage:true});
+ await panel.getByRole('button',{name:'Promote candidate'}).click();
+ await expect(panel.getByRole('status')).toContainText('Promotion accepted. Routing revision 2');
+ await expect(panel.getByRole('status')).toContainText(target!);
+});
