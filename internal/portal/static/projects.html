@@ -1,32 +1,61 @@
 {{define "content"}}
 {{if not .Project}}
-<form action="/projects" method="get" class="filters"><label>Project name<input required name="project" maxlength="63" autocomplete="off"></label><button>Open project</button></form>
+<p class="intro">Choose the project you have been granted access to. Your signed-in account determines what you can see and do.</p>
+<section class="panel project-picker" aria-labelledby="project-picker-title">
+<h2 id="project-picker-title">Project workspace</h2>
+<form action="/projects" method="get" class="filters"><label>Project name<input required name="project" maxlength="63" autocomplete="off"></label><button class="primary">Open project</button></form>
+</section>
 {{else}}
-<p><a href="/projects">{{.Project}}</a> / <a href="/projects/{{.Project}}/agents">Agents</a>{{if .Agent}} / {{.Agent}}{{end}}</p>
+<p class="breadcrumbs"><a href="/projects">Projects</a> / <a href="/projects/{{.Project}}/overview">{{.Project}}</a>{{if .Agent}} / <a href="/projects/{{.Project}}/agents">Agents</a> / {{.Agent}}{{end}}</p>
 {{end}}
-{{if .Message}}<p role="alert">{{.Message}}</p>{{else if or (eq .Tab "new") (eq .Tab "review") (eq .Tab "submitted")}}{{template "deployment" .}}{{else if eq .Tab "agents"}}
-{{if .CanExplore}}<p><a href="/projects/{{.Project}}/runs">Open run explorer</a></p>{{end}}
-{{if .CanPublish}}<p><a href="/projects/{{.Project}}/new">Deploy an Agent</a></p>{{end}}
-<form method="get" class="filters">{{if .Cursor}}<input type="hidden" name="cursor" value="{{.Cursor}}">{{end}}{{if .Limit}}<input type="hidden" name="limit" value="{{.Limit}}">{{end}}<label>Filter this page by name<input type="search" name="q" value="{{.Search}}"></label><button>Filter</button></form>
+{{if .Message}}<p role="alert" class="notice">{{.Message}}</p>{{else if or (eq .Tab "new") (eq .Tab "review") (eq .Tab "submitted")}}{{template "deployment" .}}{{else if or (eq .Tab "agents") (eq .Tab "overview")}}
+{{if eq .Tab "overview"}}
+<div class="page-actions"><p class="intro">Workload readiness from the current catalog page.</p>{{if .CanPublish}}<a class="button primary" href="/projects/{{.Project}}/new">Deploy an Agent</a>{{end}}</div>
+<section class="metrics" aria-label="Workload readiness on this page">
+<div><span>Workloads</span><strong>{{.Total}}</strong><p>On this catalog page</p></div>
+<div><span>Ready</span><strong class="positive">{{.Ready}}</strong><p>Observed current generation</p></div>
+<div><span>Needs attention</span><strong>{{.NotReady}}</strong><p>Observed not ready</p></div>
+<div><span>Awaiting status</span><strong>{{.Pending}}</strong><p>No current readiness observation</p></div>
+</section>
+{{end}}
+<div class="project-grid{{if eq .Tab "agents"}} directory{{end}}">
+<section class="panel" aria-labelledby="agents-title">
+<div class="panel-heading"><h2 id="agents-title">Agents</h2>{{if eq .Tab "overview"}}<a class="button" href="/projects/{{.Project}}/agents">All agents</a>{{else if .CanPublish}}<a class="button primary" href="/projects/{{.Project}}/new">Deploy an Agent</a>{{end}}</div>
+<form method="get" class="filters panel-inset">{{if .Cursor}}<input type="hidden" name="cursor" value="{{.Cursor}}">{{end}}{{if .Limit}}<input type="hidden" name="limit" value="{{.Limit}}">{{end}}<label>Filter this page by name<input type="search" name="q" value="{{.Search}}"></label><button>Filter</button></form>
 {{if .Items}}<table><caption class="sr-only">Agents in {{.Project}}</caption><thead><tr><th scope="col">Agent</th><th scope="col">Framework</th><th scope="col">Rollout</th></tr></thead><tbody>
-{{range .Items}}<tr><td><a href="/projects/{{$.Project}}/agents/{{.Name}}/releases">{{.Name}}</a></td><td>{{.Framework}}</td><td>{{.Readiness}}</td></tr>{{end}}
-</tbody></table>{{else}}<p>No matching agents on this page.</p>{{end}}
+{{range .Items}}<tr><td><a class="record-link" href="/projects/{{$.Project}}/agents/{{.Name}}/releases">{{.Name}}</a></td><td>{{.Framework}}</td><td><span class="badge {{if eq .Readiness "Ready"}}positive{{else if eq .Readiness "Not ready"}}warning{{else}}info{{end}}">{{.Readiness}}</span></td></tr>{{end}}
+</tbody></table>{{else}}<div class="empty panel-inset"><strong>No matching agents on this page.</strong><p>{{if .Search}}Clear the filter to browse all records on this page.{{else}}Published agents will appear here once the platform records them.{{end}}</p></div>{{end}}
+{{if .Next}}<p class="panel-inset"><a href="{{.Next}}">Next page</a></p>{{end}}
+</section>
+{{if eq .Tab "overview"}}
+<aside class="panel next-steps" aria-labelledby="attention-title"><div class="panel-heading"><h2 id="attention-title">Workload status</h2></div>
+<div class="panel-inset">
+{{if or .NotReady .Pending}}<p><strong>{{.NotReady}} not ready · {{.Pending}} awaiting status</strong></p><p class="intro">Open an agent to inspect its recorded releases and workload revisions.</p>{{else if .Total}}<p class="positive"><strong>All workloads on this page are ready.</strong></p>{{else}}<p>No workloads on this page.</p>{{end}}
+<p class="intro">Readiness reflects observed workload state, not release approval or run success.</p>
+</div>
+{{if .CanExplore}}<div class="panel-inset section-divider"><h3>Run explorer</h3><p class="intro">Inspect retained execution observations by run ID.</p><a href="/projects/{{.Project}}/runs">Open run explorer</a></div>{{end}}
+</aside>
+{{else if .CanExplore}}<p><a href="/projects/{{.Project}}/runs">Open run explorer</a></p>{{end}}
+</div>
 {{else if .Agent}}
-<p><a href="/projects/{{.Project}}/agents/{{.Agent}}/releases" {{if eq .Tab "releases"}}aria-current="page"{{end}}>Releases</a> · <a href="/projects/{{.Project}}/agents/{{.Agent}}/revisions" {{if eq .Tab "revisions"}}aria-current="page"{{end}}>Workload revisions</a></p>
-{{if eq .Tab "releases"}}<h2>Releases</h2>
-<section hidden data-rollback="/v1/projects/{{.Project}}/agents/{{.Agent}}/rollback" aria-labelledby="rollback-title">
-<h3 id="rollback-title">Restore a previous release</h3><p data-route role="status"></p>
+<nav class="tabs" aria-label="Agent views"><a href="/projects/{{.Project}}/agents/{{.Agent}}/releases" {{if eq .Tab "releases"}}aria-current="page"{{end}}>Releases</a><a href="/projects/{{.Project}}/agents/{{.Agent}}/revisions" {{if eq .Tab "revisions"}}aria-current="page"{{end}}>Workload revisions</a></nav>
+{{if eq .Tab "releases"}}
+<section hidden class="panel panel-inset rollback-panel" data-rollback="/v1/projects/{{.Project}}/agents/{{.Agent}}/rollback" aria-labelledby="rollback-title">
+<h2 id="rollback-title">Restore a previous release</h2><p data-route role="status"></p>
 <label for="rollback-target">Previous release and gate decision</label>
 <select id="rollback-target"></select> <button type="button" data-review>Review rollback</button>
 <div data-confirmation hidden><dl><dt>Target image</dt><dd data-image></dd><dt>Provenance</dt><dd data-proof></dd><dt>Gate decision</dt><dd data-decision></dd></dl>
 <p>New sessions will use this release. Existing sessions keep their assigned worker.</p>
 <label for="rollback-confirm">Confirm the target release UID</label><input id="rollback-confirm" autocomplete="off">
-<button type="button" data-apply>Apply rollback</button> <button type="button" data-back>Cancel review</button></div>
+<button type="button" class="primary" data-apply>Apply rollback</button> <button type="button" data-back>Cancel review</button></div>
 <button type="button" data-refresh>Refresh routing</button></section>
 <script src="/static/rollback.js" defer></script>
-{{range .Items}}<details><summary>{{.Name}} · generation {{.AgentGeneration}}</summary><dl><dt>Release UID</dt><dd><code>{{.UID}}</code></dd><dt>Image</dt><dd><code>{{.Image}}</code></dd><dt>Provenance digest</dt><dd><code>{{.ProvenanceDigest}}</code></dd></dl></details>{{else}}<p>No releases on this page.</p>{{end}}
-{{else}}<h2>Workload revisions</h2>
-{{range .Items}}<details><summary>Revision {{if .Revision}}{{.Revision}}{{else}}unknown{{end}}</summary><dl><dt>Ready replicas</dt><dd>{{if .ReadyReplicas}}{{.ReadyReplicas}}{{else}}Awaiting status{{end}}</dd><dt>Image</dt><dd><code>{{.Image}}</code></dd><dt>ReplicaSet UID</dt><dd><code>{{.UID}}</code></dd></dl></details>{{else}}<p>No workload revisions on this page.</p>{{end}}
-{{end}}{{end}}
+<section class="panel" aria-labelledby="releases-title"><div class="panel-heading"><h2 id="releases-title">Releases</h2></div><p class="panel-inset intro">Immutable artifact records. A recorded release is not necessarily the active routing target.</p>
+{{range .Items}}<details class="panel-inset"><summary>{{.Name}} · generation {{.AgentGeneration}}</summary><dl><dt>Release UID</dt><dd><code>{{.UID}}</code></dd><dt>Image</dt><dd><code>{{.Image}}</code></dd><dt>Provenance digest</dt><dd><code>{{.ProvenanceDigest}}</code></dd></dl></details>{{else}}<p class="panel-inset">No releases on this page.</p>{{end}}</section>
+{{else}}
+<section class="panel" aria-labelledby="revisions-title"><div class="panel-heading"><h2 id="revisions-title">Workload revisions</h2></div>
+{{range .Items}}<details class="panel-inset"><summary>Revision {{if .Revision}}{{.Revision}}{{else}}unknown{{end}}</summary><dl><dt>Ready replicas</dt><dd>{{if .ReadyReplicas}}{{.ReadyReplicas}}{{else}}Awaiting status{{end}}</dd><dt>Image</dt><dd><code>{{.Image}}</code></dd><dt>ReplicaSet UID</dt><dd><code>{{.UID}}</code></dd></dl></details>{{else}}<p class="panel-inset">No workload revisions on this page.</p>{{end}}</section>
+{{end}}
 {{if .Next}}<p><a href="{{.Next}}">Next page</a></p>{{end}}
+{{end}}
 {{end}}

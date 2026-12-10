@@ -1,23 +1,23 @@
 {{define "content"}}
-<p><a href="/projects/{{.Project}}/agents">{{.Project}} agents</a></p>
-<form method="get" action="/projects/{{.Project}}/runs" class="filters">
-<label>Run ID<input name="run" required value="{{.RunID}}" autocomplete="off" maxlength="36"></label><button>Open run</button>
-</form>
-{{if .Message}}<p role="alert">{{.Message}}</p>{{else if .RunID}}
-<h2>Execution observations</h2>
-<form method="get" action="/projects/{{.Project}}/runs/{{.RunID}}" class="filters"><label>Source<select name="source">
+<p class="breadcrumbs"><a href="/projects/{{.Project}}/overview">{{.Project}}</a> / Runs{{if .RunID}} / {{.RunID}}{{end}}</p>
+<section class="panel panel-inset" aria-labelledby="run-lookup"><h2 id="run-lookup">Find a retained run</h2><p class="intro">Enter the run ID to inspect observations available to your account.</p><form method="get" action="/projects/{{.Project}}/runs" class="filters">
+<label>Run ID<input name="run" required value="{{.RunID}}" autocomplete="off" maxlength="36"></label><button class="primary">Open run</button>
+</form></section>
+{{if .Message}}<p role="alert" class="notice">{{.Message}}</p>{{else if .RunID}}
+<section class="panel" aria-labelledby="observations-title"><div class="panel-heading"><h2 id="observations-title">Execution observations</h2></div>
+<form method="get" action="/projects/{{.Project}}/runs/{{.RunID}}" class="filters panel-inset"><label>Source<select name="source">
 <option value="">All sources</option><option {{if eq .Source "runtime"}}selected{{end}}>runtime</option><option {{if eq .Source "inference"}}selected{{end}}>inference</option><option {{if eq .Source "sandbox"}}selected{{end}}>sandbox</option></select></label><button>Filter observations</button></form>
 {{if .Observations}}<table><caption class="sr-only">Retained observations</caption><thead><tr><th scope="col">Source</th><th scope="col">Duration</th><th scope="col">Category</th></tr></thead><tbody>
-{{range .Observations}}<tr><td>{{.Source}}</td><td>{{.Duration}}</td><td>{{if .Category}}{{.Category}}{{else}}Unspecified{{end}}</td></tr>{{end}}</tbody></table>{{else}}<p>No matching retained observations on this page.</p>{{end}}
-{{if .Next}}<a href="{{.Next}}">Next observations</a>{{end}}
-<h2>Evaluation</h2>
-{{with .Evaluation}}<dl><dt>Baseline</dt><dd>{{.Baseline}}</dd><dt>Duration check</dt><dd>{{if .Passed}}Passed{{else}}Failed{{end}} against {{.ThresholdMs}} ms threshold</dd><dt>Owner feedback</dt><dd>{{.Verdict}} · {{.Reason}}</dd><dt>Feedback revision</dt><dd>{{.Revision}}</dd></dl>{{else}}<p>No retained evaluation with owner consent.</p>{{end}}
-{{if .WorkspaceURL}}<section data-workspace="{{.WorkspaceURL}}" aria-labelledby="workspace-heading">
+{{range .Observations}}<tr><td>{{.Source}}</td><td>{{.Duration}}</td><td>{{if .Category}}{{.Category}}{{else}}Unspecified{{end}}</td></tr>{{end}}</tbody></table>{{else}}<p class="panel-inset">No matching retained observations on this page.</p>{{end}}
+{{if .Next}}<p class="panel-inset"><a href="{{.Next}}">Next observations</a></p>{{end}}</section>
+<section class="panel panel-inset" aria-labelledby="evaluation-title"><h2 id="evaluation-title">Evaluation</h2>
+{{with .Evaluation}}<dl><dt>Baseline</dt><dd>{{.Baseline}}</dd><dt>Duration check</dt><dd>{{if .Passed}}Passed{{else}}Failed{{end}} against {{.ThresholdMs}} ms threshold</dd><dt>Owner feedback</dt><dd>{{.Verdict}} · {{.Reason}}</dd><dt>Feedback revision</dt><dd>{{.Revision}}</dd></dl>{{else}}<p>No retained evaluation with owner consent.</p>{{end}}</section>
+{{if .WorkspaceURL}}<section class="panel panel-inset" data-workspace="{{.WorkspaceURL}}" aria-labelledby="workspace-heading">
 <h2 id="workspace-heading">Session workspace</h2>
 <p role="status" data-state>Loading workspace status.</p>
 <button type="button" data-review hidden></button>
 <div data-confirmation hidden><p data-summary></p><button type="button" data-apply>Confirm change</button> <button type="button" data-back>Cancel</button></div>
 <button type="button" data-refresh>Refresh workspace</button></section>
 <script src="/static/workspace.js" defer></script>{{end}}
-<details><summary>Run identifiers</summary><dl><dt>Trace</dt><dd><code>{{.TraceID}}</code></dd><dt>Agent UID</dt><dd><code>{{.AgentUID}}</code></dd><dt>Release UID</dt><dd><code>{{.ReleaseUID}}</code></dd><dt>Session</dt><dd><code>{{.SessionID}}</code></dd></dl></details>
+<details class="panel panel-inset"><summary>Run identifiers</summary><dl><dt>Trace</dt><dd><code>{{.TraceID}}</code></dd><dt>Agent UID</dt><dd><code>{{.AgentUID}}</code></dd><dt>Release UID</dt><dd><code>{{.ReleaseUID}}</code></dd><dt>Session</dt><dd><code>{{.SessionID}}</code></dd></dl></details>
 {{end}}{{end}}

@@ -15,7 +15,34 @@ test('browse authoritative project releases and revisions', async ({ page }, inf
   await page.goto(origin + '/projects');
   await page.getByLabel('Project name').fill('alpha');
   await page.getByRole('button', { name: 'Open project' }).press('Enter');
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   await expect(page.getByRole('row', { name: /stale/ })).toContainText('Awaiting status');
+  const headers = { authorization: 'Bearer ' + token };
+  const catalog = await page.request.get(origin + '/v1/projects/alpha/agents', { headers });
+  expect(catalog.ok()).toBe(true);
+  const { items } = await catalog.json() as { items: { ready: boolean | null }[] };
+  const metrics = page.getByRole('region', { name: 'Workload readiness on this page' });
+  const expected = [items.length, items.filter(row => row.ready === true).length,
+    items.filter(row => row.ready === false).length, items.filter(row => row.ready == null).length];
+  await expect(metrics.locator('strong')).toHaveText(expected.map(String));
+  for (const mode of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: mode, reducedMotion: 'reduce' });
+    for (const width of [1440, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+      if (width === 1440 || width === 390)
+        await page.screenshot({ path: info.outputPath(`overview-${mode}-${width}.png`), fullPage: true });
+    }
+  }
+  const menu = page.getByRole('button', { name: 'Menu' });
+  await menu.click();
+  await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByRole('link', { name: 'All agents' }).click();
+  await expect(page.getByRole('heading', { name: 'Project agents' })).toBeVisible();
   await page.goto(origin + '/projects/alpha/agents?limit=1');
   await page.getByRole('link', { name: 'Next page' }).click();
   await page.getByRole('searchbox').fill('stale');
@@ -50,4 +77,7 @@ test('deny foreign project pages without disclosing release data', async ({ page
   expect(denied?.status()).toBe(403);
   await expect(page.getByRole('alert')).toHaveText('Your account does not have access to this project.');
   await expect(page.locator('details')).toHaveCount(0);
+  expect((await page.goto(origin + '/projects/beta/overview'))?.status()).toBe(403);
+  await expect(page.getByRole('alert')).toHaveText('Your account does not have access to this project.');
+  await expect(page.getByRole('region', { name: 'Workload readiness on this page' })).toHaveCount(0);
 });
