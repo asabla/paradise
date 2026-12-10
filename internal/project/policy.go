@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 
 	"github.com/asabla/paradise/internal/identity"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -138,11 +139,40 @@ func (p *Policy) Authorize(ctx context.Context, project string, op Operation) (s
 	}
 	cfg := d.Projects[project]
 	for _, a := range cfg.Assignments {
-		if a.Issuer == principal.Issuer && a.Subject == principal.Subject && (a.Role.allows(op) || op == ApproveRun && a.RuntimeApprover) {
+		if a.permits(principal, op) {
 			return cfg.Namespace, nil
 		}
 	}
 	return "", ErrDenied
+}
+
+func (a assignment) permits(principal identity.Principal, op Operation) bool {
+	return a.Issuer == principal.Issuer && a.Subject == principal.Subject && (a.Role.allows(op) || op == ApproveRun && a.RuntimeApprover)
+}
+
+// AccessibleProjects returns only project names for which the verified caller
+// has the existing definition-read grant. It returns no namespaces or other
+// memberships, and is not a cached authorization decision for later reads.
+func (p *Policy) AccessibleProjects(ctx context.Context) ([]string, error) {
+	principal, ok := identity.Caller(ctx)
+	if !ok {
+		return nil, ErrDenied
+	}
+	d, err := p.read()
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for name, cfg := range d.Projects {
+		for _, a := range cfg.Assignments {
+			if a.permits(principal, ReadDefinition) {
+				names = append(names, name)
+				break
+			}
+		}
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 // ProvisioningNamespace resolves the project for an administrator provisioning
