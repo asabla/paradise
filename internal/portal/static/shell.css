@@ -196,3 +196,8 @@ main dd { overflow-wrap: anywhere; }
 .workspace .check-row input { width: auto; }
 .workspace .settings-form button { justify-self: start; }
 .workspace .settings-form .field { display: grid; gap: var(--paradise-space-xs); min-width: 0; }
+.workspace .definition-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--paradise-space-sm) var(--paradise-space-lg); }
+.workspace .definition-grid dd { margin: 0; font-weight: var(--paradise-weight-medium); }
+.workspace code { overflow-wrap: anywhere; }
+.workspace .condition { border-top: 1px solid var(--paradise-border); padding-block: var(--paradise-space-md); overflow-wrap: anywhere; }
+.workspace .condition p { margin: var(--paradise-space-xs) 0 0; }

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/asabla/paradise/internal/contract"
 	"github.com/asabla/paradise/internal/identity"
 	"github.com/asabla/paradise/internal/project"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -18,6 +19,8 @@ type projectPage struct {
 	Section, Title, Project, Agent, Tab, Search, Next, Message, Cursor, Limit string
 	Items                                                                     any
 	Total, Ready, NotReady, Pending                                           int
+	Definition                                                                contract.Manifest
+	Observation                                                               project.StatusSnapshot
 }
 
 var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html", "static/deployment.html"))
@@ -100,6 +103,19 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 		data.Title = data.Agent
 		data.CanExplore = data.Project == runProject
 		switch data.Tab {
+		case "overview":
+			data.Tab = "agent-overview"
+			definition, err := agents.Definition(r.Context(), data.Project, data.Agent)
+			if err != nil {
+				projectError(w, data, err)
+				return
+			}
+			observation, err := agents.Status(r.Context(), data.Project, data.Agent)
+			if err != nil {
+				projectError(w, data, err)
+				return
+			}
+			data.Definition, data.Observation = definition, observation
 		case "releases":
 			result, err := agents.Releases(r.Context(), data.Project, data.Agent, listQuery(r))
 			if err != nil {

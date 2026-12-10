@@ -21,33 +21,55 @@ type Agents struct {
 	Reader client.Reader
 }
 
-func (s Agents) read(ctx context.Context, project, name string, op Operation) (any, error) {
+// StatusSnapshot is the same observed status and precondition identity exposed by
+// the project status API.
+type StatusSnapshot struct {
+	Generation    int64                `json:"generation"`
+	Status        agents.AgentStatus   `json:"status"`
+	Preconditions metav1.Preconditions `json:"preconditions"`
+}
+
+func (s Agents) read(ctx context.Context, project, name string, op Operation) (agents.Agent, error) {
+	var agent agents.Agent
 	namespace, err := s.Policy.Authorize(ctx, project, op)
 	if err != nil {
-		return nil, err
+		return agent, err
 	}
 	if len(validation.IsDNS1123Label(name)) != 0 {
-		return nil, apierrors.NewNotFound(agents.GroupVersion.WithResource("agents").GroupResource(), name)
+		return agent, apierrors.NewNotFound(agents.GroupVersion.WithResource("agents").GroupResource(), name)
 	}
-	var agent agents.Agent
-	if err = s.Reader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
-		return nil, err
-	}
-	if op == ReadStatus {
-		return struct {
-			Generation    int64                `json:"generation"`
-			Status        agents.AgentStatus   `json:"status"`
-			Preconditions metav1.Preconditions `json:"preconditions"`
-		}{agent.Generation, agent.Status, metav1.Preconditions{UID: &agent.UID, ResourceVersion: &agent.ResourceVersion}}, nil
+	err = s.Reader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent)
+	return agent, err
+}
+
+// Definition reads the authorized deployment definition.
+func (s Agents) Definition(ctx context.Context, project, name string) (contract.Manifest, error) {
+	agent, err := s.read(ctx, project, name, ReadDefinition)
+	if err != nil {
+		return contract.Manifest{}, err
 	}
 	return contract.Manifest{APIVersion: agents.GroupVersion.String(), Kind: "Agent", Metadata: contract.Metadata{Name: agent.Name}, Spec: agent.Spec}, nil
+}
+
+// Status reads the authorized controller observation, independently of Definition.
+func (s Agents) Status(ctx context.Context, project, name string) (StatusSnapshot, error) {
+	agent, err := s.read(ctx, project, name, ReadStatus)
+	if err != nil {
+		return StatusSnapshot{}, err
+	}
+	return StatusSnapshot{agent.Generation, agent.Status, metav1.Preconditions{UID: &agent.UID, ResourceVersion: &agent.ResourceVersion}}, nil
 }
 
 func (s Agents) Handler() http.Handler {
 	mux := http.NewServeMux()
 	handler := func(op Operation) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			result, err := s.read(r.Context(), r.PathValue("project"), r.PathValue("agent"), op)
+			if op == ReadStatus {
+				result, err := s.Status(r.Context(), r.PathValue("project"), r.PathValue("agent"))
+				respond(w, result, err)
+				return
+			}
+			result, err := s.Definition(r.Context(), r.PathValue("project"), r.PathValue("agent"))
 			respond(w, result, err)
 		}
 	}
