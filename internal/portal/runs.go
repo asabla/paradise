@@ -93,7 +93,7 @@ func (e RunExplorer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if raw == "" {
 		raw = r.URL.Query().Get("run")
 		if raw == "" {
-			dir, status := readDirectory(w, r, e.Policy, e.Database, e.Project, "runs")
+			dir, status := readDirectory(w, r, e.Policy, e.Database, e.Project, "runs", r.URL.Query().Get("agent"), r.URL.Query().Get("cursor"))
 			v.Directory = dir
 			renderRun(w, status, v)
 			return

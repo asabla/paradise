@@ -21,7 +21,11 @@ psql "$OWNER_DSN" -X -v ON_ERROR_STOP=1 -v project_name=alpha \
 ```
 
 The Runs directory shows the caller's records with a currently retained
-observation, newest observation first, in keyset pages of 25. Sessions are
+observation, newest observation first, in keyset pages of 25. Filter by an
+Agent UID; agent overview and workbench previews link to that exact identity.
+Root observation duration appears only when retained and is never treated as
+whole-run completion. The project overview and agent workbench show up to five
+recent authorized records. Sessions are
 derived from the same records, grouped by Agent and session identity, and
 link to the recorded run or existing owner-authorized workspace. An empty
 directory does not establish that no run or session exists. Old deployments

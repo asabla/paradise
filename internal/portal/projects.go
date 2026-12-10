@@ -28,11 +28,11 @@ type projectPage struct {
 	CanPromote                                                                bool
 	Directory                                                                 retainedDirectory
 	WorkspaceItems                                                            any
-	WorkspaceNext, WorkspaceMessage                                           string
+	WorkspaceNext, WorkspaceMessage, HistoryURL                               string
 	WorkspaceDirectory                                                        bool
 }
 
-var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html", "static/deployment.html", "static/workspace.html", "static/workbench.html", "static/promotion.html"))
+var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html", "static/deployment.html", "static/workspace.html", "static/workbench.html", "static/promotion.html", "static/history.html"))
 
 func renderProject(w http.ResponseWriter, status int, data projectPage) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -84,6 +84,10 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 			data.Title, data.Tab = "Overview", "overview"
 		}
 		data.CanExplore = name == runProject
+		if data.CanExplore {
+			_, err := agents.Policy.Authorize(r.Context(), name, project.Run)
+			data.CanExplore = err == nil
+		}
 		if workspaces {
 			_, err := agents.Policy.Authorize(r.Context(), name, project.Run)
 			data.CanSessions = err == nil
@@ -113,6 +117,19 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 			}
 		}
 		data.Items, data.Next = rows, nextPage(r, result.Next)
+		if data.Tab == "overview" && data.CanExplore {
+			dir, _ := readDirectory(w, r, agents.Policy, runDatabase, name, "runs", "", "")
+			for i := range dir.Items {
+				for _, agent := range rows {
+					if agent.UID == dir.Items[i].AgentUID {
+						dir.Items[i].AgentName = agent.Name
+						break
+					}
+				}
+			}
+			data.Directory = recentHistory(dir)
+			data.HistoryURL = "/projects/" + name + "/runs"
+		}
 		renderProject(w, 200, data)
 	}
 	pages.HandleFunc("GET /projects/{project}/overview", list)
@@ -134,6 +151,10 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 			}
 		}
 		data.CanExplore = data.Project == runProject
+		if data.CanExplore {
+			_, err := agents.Policy.Authorize(r.Context(), data.Project, project.Run)
+			data.CanExplore = err == nil
+		}
 		if workspaces {
 			_, err := agents.Policy.Authorize(r.Context(), data.Project, project.Run)
 			data.CanSessions = err == nil
@@ -151,6 +172,14 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 			if _, err := agents.Definition(r.Context(), data.Project, data.Agent); err != nil {
 				projectError(w, data, err)
 				return
+			}
+			if data.CanExplore {
+				observation, err := agents.Status(r.Context(), data.Project, data.Agent)
+				if err != nil {
+					projectError(w, data, err)
+					return
+				}
+				data.Observation = observation
 			}
 		case "overview":
 			data.Tab = "agent-overview"
@@ -182,6 +211,16 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 		default:
 			http.NotFound(w, r)
 			return
+		}
+		if data.CanExplore && (data.Tab == "test" || data.Tab == "agent-overview") && data.Observation.Preconditions.UID != nil {
+			uid := string(*data.Observation.Preconditions.UID)
+			dir, _ := readDirectory(w, r, agents.Policy, runDatabase, data.Project, "runs", uid, "")
+			data.Directory = recentHistory(dir)
+			for i := range data.Directory.Items {
+				data.Directory.Items[i].AgentName = data.Agent
+			}
+			q := url.Values{"agent": []string{uid}}
+			data.HistoryURL = "/projects/" + data.Project + "/runs?" + q.Encode()
 		}
 		renderProject(w, 200, data)
 	})
@@ -235,7 +274,7 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 					}
 				}
 				if data.Project == runProject && runDatabase != "" {
-					dir, dirStatus := readDirectory(w, r, agents.Policy, runDatabase, data.Project, "sessions")
+					dir, dirStatus := readDirectory(w, r, agents.Policy, runDatabase, data.Project, "sessions", "", r.URL.Query().Get("cursor"))
 					data.Directory = dir
 					if dirStatus == 403 {
 						projectError(w, data, project.ErrDenied)
@@ -287,4 +326,13 @@ func projectError(w http.ResponseWriter, p projectPage, err error) {
 		p.Message = "Project data is temporarily unavailable."
 	}
 	renderProject(w, status, p)
+}
+
+// The overview is a preview of the same authorized directory, not a project-wide
+// count or implied runtime success.
+func recentHistory(dir retainedDirectory) retainedDirectory {
+	if len(dir.Items) > 5 {
+		dir.Items = dir.Items[:5]
+	}
+	return dir
 }

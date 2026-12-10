@@ -42,6 +42,7 @@ grep -F "data-workspace=\"/v1/projects/alpha/workspaces/$observed_session\"" "$t
 ws="http://127.0.0.1:19359/v1/projects/alpha/workspaces/$observed_session"
 curl -fsS --config "$tmp/alice.curl" -X PUT "$ws" | jq -e '.desired=="Running" and .phase=="Pending"' >/dev/null
 printf '%s' "$observed_session" > "$tmp/explorer-session"
+printf '%s' "$route_agent" > "$tmp/explorer-agent"
 no_run_session=00000000-0000-4000-8000-000000000456
 other_session=00000000-0000-4000-8000-000000000457
 printf '%s' "$no_run_session" > "$tmp/explorer-no-run-session"
