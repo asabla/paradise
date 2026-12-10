@@ -22,10 +22,12 @@ test('inspect a retained run and its consented evaluation',async({page},info)=>{
  expect(new URL(page.url()).searchParams.get('agent')).toBe(agent);
  await expect(page.getByRole('link',{name:run!,exact:true})).toHaveCount(0);
  await page.goBack();
+ await page.setViewportSize({width:1440,height:900});
+ await page.screenshot({path:info.outputPath('retained-run-directory-desktop.png')});
  await page.setViewportSize({width:390,height:800});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  expect((await new AxeBuilder({page}).analyze()).violations).toEqual([]);
- await page.screenshot({path:info.outputPath('retained-run-directory.png'),fullPage:true});
+ await page.screenshot({path:info.outputPath('retained-run-directory.png')});
  await page.getByRole('link',{name:run!,exact:true}).click();
  await expect(page.getByRole('table')).toContainText('runtime');
  await expect(page.getByRole('table')).toContainText('sandbox');
@@ -50,6 +52,9 @@ test('inspect a retained run and its consented evaluation',async({page},info)=>{
  await expect(inventory.getByRole('link',{name:otherSession,exact:true})).toHaveCount(0);
  expect((await new AxeBuilder({page}).analyze()).violations).toEqual([]);
  await page.screenshot({path:info.outputPath('workspace-inventory.png'),fullPage:true});
+ await page.setViewportSize({width:1440,height:900});
+ await page.screenshot({path:info.outputPath('workspace-inventory-desktop.png'),fullPage:true});
+ await page.setViewportSize({width:390,height:800});
  await page.goto(origin+'/projects/alpha/sessions?workspaceLimit=1');
  await expect(inventory.getByRole('row')).toHaveCount(2);
  const next=await inventory.getByRole('link',{name:'Next workspace page'}).getAttribute('href');

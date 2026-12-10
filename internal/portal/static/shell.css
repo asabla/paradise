@@ -222,3 +222,21 @@ main dd { overflow-wrap: anywhere; }
   .workspace .workspace-state div:last-child { grid-column: 1 / -1; border-inline-start: 0; border-top: 1px solid var(--paradise-border); }
 }
 .workspace textarea { width: 100%; min-width: 0; padding: var(--paradise-space-md); color: var(--paradise-text); background: var(--paradise-canvas); border: 1px solid var(--paradise-control-border); border-radius: var(--paradise-radius-control); font: var(--paradise-text-small)/1.5 var(--paradise-font-mono); resize: vertical; }
+.mobile-record-label { display: none; }
+/* Keep a real table and explicit table roles; the narrow visual layout uses
+   full-width record identity and paired metadata instead of split words. */
+@media (max-width: 44rem) {
+  .workspace .responsive-records { display: block; }
+  .workspace .responsive-records thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .workspace .responsive-records tbody { display: block; }
+  .workspace .responsive-records tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--paradise-space-md);
+    padding: var(--paradise-space-lg);
+    border-top: 1px solid var(--paradise-border);
+  }
+  .workspace .responsive-records td { display: block; min-width: 0; padding: 0; border-bottom: 0; }
+  .workspace .responsive-records td:first-child, .workspace .run-records td:nth-child(2) { grid-column: 1 / -1; }
+  .workspace .responsive-records .mobile-record-label { display: block; margin-bottom: var(--paradise-space-xs); color: var(--paradise-text-muted); font-size: var(--paradise-text-caption); font-weight: var(--paradise-weight-semibold); }
+}
