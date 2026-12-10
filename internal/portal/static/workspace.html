@@ -3,8 +3,13 @@
 <h2 id="workspace-heading">Session workspace</h2>
 <p class="intro">The requested lifecycle and the observed workspace phase may differ while a change is reconciled.</p>
 <p role="status" data-state>Loading workspace status.</p>
+<div data-workspace-observation hidden>
+<dl class="workspace-state"><div><dt>Requested state</dt><dd data-desired></dd></div><div><dt>Observed phase</dt><dd data-phase></dd></div><div><dt>Generation</dt><dd data-generation></dd></div></dl>
+<p data-result hidden class="intro"></p>
+</div>
+<div class="workspace-actions">
 <button type="button" data-review hidden></button>
 <div data-confirmation hidden><p data-summary></p><p>Confirm a lifecycle request to the workspace. Completion is reported separately by observed phase.</p><button type="button" class="primary" data-apply>Confirm change</button> <button type="button" data-back>Cancel</button></div>
-<button type="button" data-refresh>Refresh workspace</button></section>
+<button type="button" data-refresh>Refresh workspace</button></div></section>
 <script src="/static/workspace.js" defer></script>
 {{end}}
