@@ -1,0 +1,33 @@
+# Exercise the already-installed exact candidate gate and the live signed worker.
+exercise_promotion(){
+ local endpoint="$base/projects/alpha/agents/traffic/promotion" decision blocked hash
+ hash="sha256:$(printf '%064d' 1)"
+ decision=$(cat "$tmp/promotion-review_required")
+ blocked=$(cat "$tmp/promotion-blocked")
+ jq -n --arg a "$agent" --arg r "$r2" --arg w "$w2" --arg d "$decision" '{agentUID:$a,releaseUID:$r,workerUID:$w,decision:$d,revision:1}' > "$tmp/promotion.json"
+ jq --arg d "$blocked" '.decision=$d' "$tmp/promotion.json" > "$tmp/promotion-hard-block.json"
+ post_promotion(){ curl -sS --config "$tmp/submit-token.curl" -H "Origin: $1" --json "@$2" -o "$tmp/promotion-result" -w '%{http_code}' "$endpoint"; }
+ grant developer
+ test "$(post_promotion http://127.0.0.1:13731 "$tmp/promotion.json")" = 403
+ grant operator
+ test "$(post_promotion https://unrelated.invalid "$tmp/promotion.json")" = 403
+ test "$(post_promotion http://127.0.0.1:13731 "$tmp/promotion-hard-block.json")" = 409
+ test "$(post_promotion http://127.0.0.1:13731 "$tmp/promotion.json")" = 409
+ test "$(sql route_owner rollback_test -c "SELECT current_release FROM paradise_routing.agents WHERE agent='$agent'")" = "$r1"
+ expect_promotion_error(){ local expected=$1; shift; if "$@" >"$tmp/promotion-denied" 2>&1; then echo 'unexpected promotion grant' >&2; return 1; fi; grep -F "$expected" "$tmp/promotion-denied" >/dev/null; }
+ expect_promotion_error 'permission denied for function' sql promote_api rollback_test -c "SELECT paradise_gate.promote('$agent','$r2','$w2',1,'$image2','$proof2','$decision')"
+ expect_promotion_error 'permission denied for table' sql promote_api rollback_test -c 'TABLE paradise_gate.decisions'
+ if [[ ${PARADISE_ROLLBACK_BROWSER:-} == 1 ]]; then
+   (cd quality && PARADISE_PROMOTION_FIXTURE="$tmp" PARADISE_PROMOTION_TARGET="$r2" npx --no-install playwright test promotion-live.spec.ts)
+ else
+   curl -fsS --retry 6 --retry-connrefused --config "$tmp/submit-token.curl" --json '{"action":"approve","reference":"fixture-review"}' "http://127.0.0.1:13732/v1/projects/alpha/release-gates/$decision/reviews"
+   test "$(post_promotion http://127.0.0.1:13731 "$tmp/promotion.json")" = 200
+ fi
+ test "$(post_promotion http://127.0.0.1:13731 "$tmp/promotion.json")" = 200
+ jq -e --arg r "$r2" '.revision==2 and .releaseUID==$r' "$tmp/promotion-result" >/dev/null
+ test "$(sql route_owner rollback_test -c "SELECT current_release FROM paradise_routing.agents WHERE agent='$agent'")" = "$r2"
+ test "$(sql route_owner rollback_test -c 'SELECT count(*) FROM paradise_gate.portal_promotions')" = 1
+ test "$(sql postgres deployment_audit -c "SELECT count(DISTINCT result) FROM paradise_audit.lifecycle_events WHERE operation='agent.promote' AND project='alpha' AND result IN ('received','accepted','conflict')")" = 3
+ decision "$r1" "$w1" 2 "$image1" "$proof1" > "$tmp/rollback-decision"
+ grant developer
+}

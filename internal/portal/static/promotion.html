@@ -1,0 +1,35 @@
+{{define "promotion"}}
+<section class="panel panel-inset" data-promotion="/v1/projects/{{.Project}}/agents/{{.Agent}}/promotion" data-review-gateway="{{.GateReviewURL}}" data-project="{{.Project}}" aria-labelledby="promotion-title">
+<h2 id="promotion-title">Candidate decisions</h2>
+<p class="intro">Review the recorded evaluation against its baseline. Hard failures cannot be approved. Promotion applies only to new sessions; existing bindings stay on their original release.</p>
+<p data-promotion-status role="status">Loading candidate decisions…</p>
+<button type="button" data-gate-refresh>Refresh candidates</button>
+<div data-candidate-controls hidden>
+<label for="candidate-decision">Candidate release and decision</label><select id="candidate-decision"></select>
+<div class="panel panel-inset">
+<h3>Gate evidence</h3>
+<dl class="definition-grid"><dt>Gate state</dt><dd data-gate-state></dd><dt>Reason</dt><dd data-gate-reason></dd><dt>Review</dt><dd data-gate-review></dd><dt>Promotion authorization</dt><dd data-gate-ready></dd></dl>
+<details><summary>Immutable evidence and artifact identities</summary><dl>
+<dt>Candidate job</dt><dd><code data-candidate-job></code></dd><dt>Baseline job</dt><dd><code data-baseline-job></code></dd>
+<dt>Candidate evidence</dt><dd><code data-candidate-evidence></code></dd><dt>Baseline evidence</dt><dd><code data-baseline-evidence></code></dd>
+<dt>Image</dt><dd><code data-gate-image></code></dd><dt>Provenance</dt><dd><code data-gate-provenance></code></dd>
+<dt>Decision ID</dt><dd><code data-gate-id></code></dd>
+</dl></details>
+</div>
+<form data-gate-review-form class="settings-form" hidden>
+<h3>Record review</h3><p class="intro">The review service checks designated reviewer authorization and the current policy epoch.</p>
+<label for="gate-action">Review decision</label><select id="gate-action"></select>
+<label for="gate-reference">Review reference<input id="gate-reference" name="reference" required maxlength="64" autocomplete="off"></label>
+<label for="gate-confirm">Confirm the exact decision ID<input id="gate-confirm" required autocomplete="off"></label>
+<button class="primary" type="submit" data-gate-review-submit disabled>Record review</button>
+</form>
+<form data-promotion-form class="settings-form" hidden>
+<h3>Promote candidate</h3>
+<p class="intro">Confirm the exact release UID. The server rechecks the gate, signed artifact, live worker and routing revision.</p>
+<label for="promotion-confirm">Confirm candidate release UID<input id="promotion-confirm" required autocomplete="off"></label>
+<button type="submit" class="primary" data-promote disabled>Promote candidate</button>
+</form>
+</div>
+</section>
+<script src="/static/promotion.js" defer></script>
+{{end}}

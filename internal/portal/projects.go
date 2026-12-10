@@ -23,11 +23,12 @@ type projectPage struct {
 	Definition                                                                contract.Manifest
 	Observation                                                               project.StatusSnapshot
 	ProjectNames                                                              []string
-	SessionID, WorkspaceURL, WorkbenchURL                                     string
+	SessionID, WorkspaceURL, WorkbenchURL, GateReviewURL                      string
+	CanPromote                                                                bool
 	Directory                                                                 retainedDirectory
 }
 
-var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html", "static/deployment.html", "static/workspace.html", "static/workbench.html"))
+var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html", "static/deployment.html", "static/workspace.html", "static/workbench.html", "static/promotion.html"))
 
 func renderProject(w http.ResponseWriter, status int, data projectPage) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -45,7 +46,7 @@ func renderProject(w http.ResponseWriter, status int, data projectPage) {
 }
 
 // WithProjects uses the same authorizer and Kubernetes reader as the JSON API.
-func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *Publish, runProject, runDatabase string, workspaces bool, benches *Workbenches) http.Handler {
+func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *Publish, runProject, runDatabase string, workspaces bool, benches *Workbenches, promotionProject string, gateReviews bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", reference(true))
 	mux.Handle("GET /projects", verifier.Authenticated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -115,6 +116,14 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 	pages.HandleFunc("GET /projects/{project}/agents/{agent}/{tab}", func(w http.ResponseWriter, r *http.Request) {
 		data := projectPage{Project: r.PathValue("project"), Agent: r.PathValue("agent"), Tab: r.PathValue("tab")}
 		data.Title = data.Agent
+		if data.Project == promotionProject {
+			if _, err := agents.Policy.Authorize(r.Context(), data.Project, project.ReviewRelease); err == nil {
+				data.CanPromote = true
+				if gateReviews {
+					data.GateReviewURL = "/workbench/release-review/" + data.Project
+				}
+			}
+		}
 		if path := benches.Path(data.Project, data.Agent); path != "" {
 			if _, err := agents.Policy.Authorize(r.Context(), data.Project, project.Run); err == nil {
 				data.WorkbenchURL = path

@@ -1007,6 +1007,130 @@
           "description": "Use the exact previously promoted release and a decision for the observed revision."
         }
       }
+    },
+    "/v1/projects/{project}/agents/{agent}/promotion": {
+      "get": {
+        "operationId": "inspectPromotion",
+        "summary": "Read current gate decisions for staged, never-promoted candidate workers for a project operator.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/project"
+          },
+          {
+            "$ref": "#/components/parameters/agent"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current project routing record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromotionOptions"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "description": "The observed release or gate changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          }
+        }
+      },
+      "post": {
+        "operationId": "applyPromotion",
+        "summary": "Promote a gated candidate for new sessions at the observed routing revision.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/project"
+          },
+          {
+            "$ref": "#/components/parameters/agent"
+          },
+          {
+            "$ref": "#/components/parameters/portalOrigin"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current project routing record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RollbackReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "description": "The observed release or gate changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          },
+          "422": {
+            "description": "Signature or provenance verification failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromotionRequest"
+              }
+            }
+          },
+          "description": "Use the exact new candidate release, worker and gate decision for the observed routing revision."
+        }
+      }
     }
   },
   "components": {
@@ -1134,6 +1258,15 @@
         "in": "header",
         "required": false,
         "description": "Require the provenance digest observed during deployment preview. Changed evidence returns 409.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "portalOrigin": {
+        "name": "Origin",
+        "in": "header",
+        "required": true,
+        "description": "Exact configured portal origin.",
         "schema": {
           "type": "string"
         }
@@ -1718,6 +1851,145 @@
                 "provenance": {
                   "type": "string",
                   "nullable": true
+                }
+              }
+            }
+          }
+        },
+        "nullable": true
+      },
+      "PromotionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agentUID",
+          "releaseUID",
+          "workerUID",
+          "decision",
+          "revision"
+        ],
+        "properties": {
+          "agentUID": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "releaseUID": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workerUID": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "decision": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "PromotionOptions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agentUID",
+          "currentReleaseUID",
+          "revision",
+          "options"
+        ],
+        "properties": {
+          "agentUID": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currentReleaseUID": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "options": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "releaseUID",
+                "workerUID",
+                "decision",
+                "state",
+                "reason",
+                "image",
+                "provenance",
+                "candidateJob",
+                "baselineJob",
+                "candidateEvidence",
+                "baselineEvidence",
+                "review",
+                "ready"
+              ],
+              "properties": {
+                "releaseUID": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "workerUID": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "decision": {
+                  "type": "string",
+                  "format": "uuid",
+                  "nullable": true
+                },
+                "state": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "reason": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "image": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "provenance": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "candidateJob": {
+                  "type": "string",
+                  "nullable": true,
+                  "format": "uuid"
+                },
+                "baselineJob": {
+                  "type": "string",
+                  "nullable": true,
+                  "format": "uuid"
+                },
+                "candidateEvidence": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "baselineEvidence": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "review": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "ready": {
+                  "type": "boolean"
                 }
               }
             }

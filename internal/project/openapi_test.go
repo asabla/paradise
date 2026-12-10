@@ -24,6 +24,7 @@ func TestDocumentedProjectRoutes(t *testing.T) {
 	Workspaces{}.Register(mux)
 	Deployments{}.Register(mux)
 	Rollbacks{}.Register(mux)
+	(Rollbacks{Promotion: true}).Register(mux)
 	for _, p := range doc.Paths.Path {
 		if !strings.HasPrefix(p.Name, "/v1/projects/") {
 			continue

@@ -83,6 +83,7 @@
 </section>
 </div>
 {{else if eq .Tab "releases"}}
+{{if .CanPromote}}{{template "promotion" .}}{{end}}
 <section hidden class="panel panel-inset rollback-panel" data-rollback="/v1/projects/{{.Project}}/agents/{{.Agent}}/rollback" aria-labelledby="rollback-title">
 <h2 id="rollback-title">Restore a previous release</h2><p data-route role="status"></p>
 <label for="rollback-target">Previous release and gate decision</label>

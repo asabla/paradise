@@ -57,3 +57,31 @@ reported state; a lost response is not retried automatically. For a previously
 known run, enter its ID. A session profile can use a known owned session. The
 configured route is responsible for preserving release/session binding; the UI
 does not claim a release identity unless the retained-run store confirms it.
+
+## Candidate promotion
+
+Install `config/routing/promotion-portal-v1.sql` after the existing gates
+migration as the project database owner, with a new dedicated
+`promotion_role` login, and apply `config/audit/promotion-v1.sql` after the
+last lifecycle audit migration. Configure the usual signed deployment and
+portal review origin/key settings plus
+`--promotion-database-file /run/project/promotion-dsn`. The promotion login
+can inspect current candidate decisions and invoke only the gated candidate
+wrapper; it cannot write gate evidence, review decisions or call the bare
+promotion function. Only project operators can see or apply the new
+candidate controls. The operation verifies the exact source, release and
+worker UIDs, current signed evidence and live readiness before rechecking the
+current grant and invoking the existing gate. Promotion of an already-promoted
+release belongs to the separately configured rollback path.
+
+To enable designated reviews, use `--portal-gate-reviews` and configure the
+identity-aware HTTPS gateway to route
+`/workbench/release-review/alpha/v1/projects/alpha/release-gates/ID/reviews`
+to the project's existing `paradise-gate-review` service, stripping
+`/workbench/release-review/alpha`. As with runtime routes, the gateway must
+obtain the current caller's token for that service's own audience and reject
+cross-origin writes. The portal displays the recorded gate state, reason and
+exact evidence/job identities, and requires the exact decision ID and a
+review reference. The separate service and database enforce designated
+reviewer and override grants. The browser cannot approve a hard failure,
+fabricate evaluation evidence or trigger promotion without the current gate.
