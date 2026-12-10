@@ -13,3 +13,8 @@ open an Agent to inspect its release records and workload revisions. Runs
 appears when the project has a configured run explorer. The separate
 administrator process continues to serve Settings under its own authorization
 and origin. The standalone reference portal does not offer project operations.
+
+Agent overview shows the desired deployment definition and a separate
+controller observation from the same authorized API reads. It marks stale
+conditions and retains the observed and current generation numbers; the two
+reads are not an atomic snapshot of a changing deployment.

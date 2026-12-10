@@ -8,7 +8,7 @@
 {{else}}
 <p class="breadcrumbs"><a href="/projects">Projects</a> / <a href="/projects/{{.Project}}/overview">{{.Project}}</a>{{if .Agent}} / <a href="/projects/{{.Project}}/agents">Agents</a> / {{.Agent}}{{end}}</p>
 {{end}}
-{{if .Message}}<p role="alert" class="notice">{{.Message}}</p>{{else if or (eq .Tab "new") (eq .Tab "review") (eq .Tab "submitted")}}{{template "deployment" .}}{{else if or (eq .Tab "agents") (eq .Tab "overview")}}
+{{if .Message}}<p role="alert" class="notice">{{.Message}}</p>{{else if or (eq .Tab "new") (eq .Tab "review") (eq .Tab "submitted")}}{{template "deployment" .}}{{else if and (not .Agent) (or (eq .Tab "agents") (eq .Tab "overview"))}}
 {{if eq .Tab "overview"}}
 <div class="page-actions"><p class="intro">Workload readiness from the current catalog page.</p>{{if .CanPublish}}<a class="button primary" href="/projects/{{.Project}}/new">Deploy an Agent</a>{{end}}</div>
 <section class="metrics" aria-label="Workload readiness on this page">
@@ -23,7 +23,7 @@
 <div class="panel-heading"><h2 id="agents-title">Agents</h2>{{if eq .Tab "overview"}}<a class="button" href="/projects/{{.Project}}/agents">All agents</a>{{else if .CanPublish}}<a class="button primary" href="/projects/{{.Project}}/new">Deploy an Agent</a>{{end}}</div>
 <form method="get" class="filters panel-inset">{{if .Cursor}}<input type="hidden" name="cursor" value="{{.Cursor}}">{{end}}{{if .Limit}}<input type="hidden" name="limit" value="{{.Limit}}">{{end}}<label>Filter this page by name<input type="search" name="q" value="{{.Search}}"></label><button>Filter</button></form>
 {{if .Items}}<table><caption class="sr-only">Agents in {{.Project}}</caption><thead><tr><th scope="col">Agent</th><th scope="col">Framework</th><th scope="col">Rollout</th></tr></thead><tbody>
-{{range .Items}}<tr><td><a class="record-link" href="/projects/{{$.Project}}/agents/{{.Name}}/releases">{{.Name}}</a></td><td>{{.Framework}}</td><td><span class="badge {{if eq .Readiness "Ready"}}positive{{else if eq .Readiness "Not ready"}}warning{{else}}info{{end}}">{{.Readiness}}</span></td></tr>{{end}}
+{{range .Items}}<tr><td><a class="record-link" href="/projects/{{$.Project}}/agents/{{.Name}}/overview">{{.Name}}</a></td><td>{{.Framework}}</td><td><span class="badge {{if eq .Readiness "Ready"}}positive{{else if eq .Readiness "Not ready"}}warning{{else}}info{{end}}">{{.Readiness}}</span></td></tr>{{end}}
 </tbody></table>{{else}}<div class="empty panel-inset"><strong>No matching agents on this page.</strong><p>{{if .Search}}Clear the filter to browse all records on this page.{{else}}Published agents will appear here once the platform records them.{{end}}</p></div>{{end}}
 {{if .Next}}<p class="panel-inset"><a href="{{.Next}}">Next page</a></p>{{end}}
 </section>
@@ -38,8 +38,33 @@
 {{else if .CanExplore}}<p><a href="/projects/{{.Project}}/runs">Open run explorer</a></p>{{end}}
 </div>
 {{else if .Agent}}
-<nav class="tabs" aria-label="Agent views"><a href="/projects/{{.Project}}/agents/{{.Agent}}/releases" {{if eq .Tab "releases"}}aria-current="page"{{end}}>Releases</a><a href="/projects/{{.Project}}/agents/{{.Agent}}/revisions" {{if eq .Tab "revisions"}}aria-current="page"{{end}}>Workload revisions</a></nav>
-{{if eq .Tab "releases"}}
+<nav class="tabs" aria-label="Agent views"><a href="/projects/{{.Project}}/agents/{{.Agent}}/overview" {{if eq .Tab "agent-overview"}}aria-current="page"{{end}}>Overview</a><a href="/projects/{{.Project}}/agents/{{.Agent}}/releases" {{if eq .Tab "releases"}}aria-current="page"{{end}}>Releases</a><a href="/projects/{{.Project}}/agents/{{.Agent}}/revisions" {{if eq .Tab "revisions"}}aria-current="page"{{end}}>Workload revisions</a></nav>
+{{if eq .Tab "agent-overview"}}
+<div class="project-grid">
+<section class="panel panel-inset" aria-labelledby="definition-title">
+<h2 id="definition-title">Configured workload</h2><p class="intro">Desired deployment from the Agent definition.</p>
+<dl class="definition-grid">
+<dt>Framework</dt><dd>{{.Definition.Spec.Framework}}</dd>
+<dt>Requested state</dt><dd>{{if .Definition.Spec.Suspended}}Suspended{{else}}Active{{end}}</dd>
+<dt>Configured replicas</dt><dd>{{.Definition.Spec.Replicas}}</dd>
+<dt>Desired service replicas</dt><dd>{{.Definition.Spec.ServiceReplicas}}</dd>
+<dt>CPU per replica</dt><dd>{{.Definition.Spec.Resources.CPUMillicores}} millicores</dd>
+<dt>Memory per replica</dt><dd>{{.Definition.Spec.Resources.MemoryMiB}} MiB</dd>
+<dt>Service port</dt><dd>{{.Definition.Spec.Port}}</dd>
+</dl>
+<details><summary>Immutable image</summary><p><code>{{.Definition.Spec.Image}}</code></p></details>
+</section>
+<section class="panel panel-inset" aria-labelledby="observation-title">
+<h2 id="observation-title">Controller observation</h2>
+<p class="intro">Separate status read. Refresh to check for new observations.</p>
+<dl><dt>Current generation</dt><dd>{{.Observation.Generation}}</dd><dt>Observed generation</dt><dd>{{.Observation.Status.ObservedGeneration}}</dd></dl>
+{{if or (le .Observation.Generation 0) (ne .Observation.Generation .Observation.Status.ObservedGeneration)}}<p class="badge warning">Awaiting status for current generation</p>{{end}}
+<h3>Reported conditions</h3>
+{{range .Observation.Status.Conditions}}<div class="condition"><strong>{{.Type}} · {{.Status}}</strong>{{if or (ne .ObservedGeneration $.Observation.Generation) (ne $.Observation.Status.ObservedGeneration $.Observation.Generation)}} <span class="badge warning">Stale observation</span>{{end}}<p>{{.Reason}}</p>{{if .Message}}<p class="intro">{{.Message}}</p>{{end}}</div>{{else}}<p>No controller conditions recorded.</p>{{end}}
+<details><summary>Observation identifiers</summary><dl><dt>Agent UID</dt><dd><code>{{with .Observation.Preconditions.UID}}{{.}}{{end}}</code></dd><dt>Resource version</dt><dd><code>{{with .Observation.Preconditions.ResourceVersion}}{{.}}{{end}}</code></dd></dl></details>
+</section>
+</div>
+{{else if eq .Tab "releases"}}
 <section hidden class="panel panel-inset rollback-panel" data-rollback="/v1/projects/{{.Project}}/agents/{{.Agent}}/rollback" aria-labelledby="rollback-title">
 <h2 id="rollback-title">Restore a previous release</h2><p data-route role="status"></p>
 <label for="rollback-target">Previous release and gate decision</label>
