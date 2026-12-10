@@ -34,6 +34,7 @@ test('inspect a retained run and its consented evaluation',async({page},info)=>{
  await page.getByRole('button',{name:'Filter observations'}).press('Enter');
  await expect(page.getByRole('table')).not.toContainText('runtime');
  const session = (await readFile(join(fixture!, 'explorer-session'), 'utf8')).trim();
+ await page.getByRole('button',{name:'Menu'}).click();
  await page.getByRole('link', {name:'Sessions',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Recent retained sessions'})).toBeVisible();
  await expect(page.getByRole('link',{name:session,exact:true})).toBeVisible();
