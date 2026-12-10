@@ -49,6 +49,23 @@ test('browse authoritative project releases and revisions', async ({ page }, inf
   await page.getByRole('button', { name: 'Filter' }).press('Enter');
   await expect(page.getByRole('link', { name: 'stale' })).toBeVisible();
   await page.getByRole('link', { name: 'stale' }).click();
+  const staleDefinition = await page.request.get(origin + '/v1/projects/alpha/agents/stale', { headers });
+  const staleStatus = await page.request.get(origin + '/v1/projects/alpha/agents/stale/status', { headers });
+  expect(staleDefinition.ok()).toBe(true);
+  expect(staleStatus.ok()).toBe(true);
+  const definition = await staleDefinition.json();
+  const status = await staleStatus.json();
+  await expect(page.getByRole('region', { name: 'Configured workload' }).locator('dd').first()).toHaveText(definition.spec.framework);
+  await expect(page.getByRole('region', { name: 'Controller observation' }).locator('dd').first()).toHaveText(String(status.generation));
+  await expect(page.getByText('Awaiting status for current generation')).toBeVisible();
+  await expect(page.getByText('Stale observation', { exact: true })).toBeVisible();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.screenshot({ path: info.outputPath(`agent-overview-${width}.png`), fullPage: true });
+  }
+  await page.getByRole('link', { name: 'Releases', exact: true }).click();
   await expect(page.getByText('No releases on this page.')).toBeVisible();
 
   await page.goto(origin + '/projects/alpha/agents/shared/releases?limit=1');
@@ -80,4 +97,7 @@ test('deny foreign project pages without disclosing release data', async ({ page
   expect((await page.goto(origin + '/projects/beta/overview'))?.status()).toBe(403);
   await expect(page.getByRole('alert')).toHaveText('Your account does not have access to this project.');
   await expect(page.getByRole('region', { name: 'Workload readiness on this page' })).toHaveCount(0);
+  expect((await page.goto(origin + '/projects/beta/agents/shared/overview'))?.status()).toBe(403);
+  await expect(page.getByRole('region', { name: 'Configured workload' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Controller observation' })).toHaveCount(0);
 });
