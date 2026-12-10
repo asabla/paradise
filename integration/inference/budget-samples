@@ -1,0 +1,10 @@
+# Compare real reservations against the gateway's UTC daily ConfigMap.
+read_budget() {
+  kubectl -n "$1" get configmap paradise-model-budget -o json |
+    jq -ce '.data | {day, reserved:(.reserved|tonumber)}'
+}
+check_charge() {
+  jq -en --argjson before "$1" --argjson after "$2" --argjson charge "$3" '
+    if $after.day == $before.day then $after.reserved == ($before.reserved + $charge)
+    else $after.day > $before.day and $after.reserved == $charge end' >/dev/null
+}
