@@ -21,11 +21,11 @@ test('review a candidate and promote only its authorized release',async({page},i
  const panel=page.getByRole('region',{name:'Candidate decisions'});
  await expect(panel.getByRole('status')).toContainText('Routing revision 1');
  const choice=panel.getByLabel('Candidate release and decision');
- await choice.selectOption({label:target+' · critical_case_failed'});
- await expect(panel.getByText('blocked',{exact:true})).toBeVisible();
+ await choice.selectOption({label:'Critical case failed · '+target!.slice(0,8)});
+ await expect(panel.getByText('Blocked',{exact:true})).toBeVisible();
  await expect(panel.getByRole('button',{name:'Promote candidate'})).toBeHidden();
  await expect(panel.getByRole('button',{name:'Record review'})).toBeHidden();
- await choice.selectOption({label:target+' · policy_requires_review'});
+ await choice.selectOption({label:'Policy requires review · '+target!.slice(0,8)});
  await expect(panel.getByRole('button',{name:'Promote candidate'})).toBeHidden();
  await panel.getByLabel('Review reference').fill('fixture-review');
  await panel.getByLabel('Confirm the exact decision ID').fill('wrong');
@@ -33,7 +33,7 @@ test('review a candidate and promote only its authorized release',async({page},i
  await panel.getByLabel('Confirm the exact decision ID').fill(decision);
  await panel.getByRole('button',{name:'Record review'}).click();
  await expect(panel.getByRole('status')).toContainText('Review recorded');
- await choice.selectOption({label:target+' · policy_requires_review'});
+ await choice.selectOption({label:'Policy requires review · '+target!.slice(0,8)});
  await expect(panel.getByText('Gate permits promotion; live verification required')).toBeVisible();
  await panel.getByLabel('Confirm candidate release UID').fill('wrong');
  await expect(panel.getByRole('button',{name:'Promote candidate'})).toBeDisabled();

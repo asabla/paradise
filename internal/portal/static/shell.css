@@ -240,3 +240,9 @@ main dd { overflow-wrap: anywhere; }
   .workspace .responsive-records td:first-child, .workspace .run-records td:nth-child(2) { grid-column: 1 / -1; }
   .workspace .responsive-records .mobile-record-label { display: block; margin-bottom: var(--paradise-space-xs); color: var(--paradise-text-muted); font-size: var(--paradise-text-caption); font-weight: var(--paradise-weight-semibold); }
 }
+.workspace .settings-form > h3, .workspace .settings-form > p { margin: 0; }
+.workspace [data-promotion] select { width: min(100%, 36rem); }
+.workspace [data-workbench] .settings-form { max-width: none; }
+@media (min-width: 58rem) {
+  .workspace [data-workbench] .project-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

@@ -30,6 +30,7 @@
   let plan = null;
   /** @type {Candidate|undefined} */ let selected;
   let busy = false;
+  const readable = (/** @type {string|null|undefined} */ value) => value ? value.charAt(0).toUpperCase() + value.slice(1).replace(/_/g,' ') : 'Not recorded';
   function fill(/** @type {string} */ key, /** @type {string|null|undefined} */ value) {elem(key).textContent = value || 'Not recorded';}
   function buttons() {
     reviewSubmit.disabled = busy || !selected || reviewConfirm.value !== selected.decision || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/.test(reference.value);
@@ -42,9 +43,11 @@
     reviewAction.replaceChildren();
     if (!selected) {controls.hidden=true;return;}
     controls.hidden=false;
-    fill('[data-gate-state]', selected.state || 'Fresh evaluation required');
-    fill('[data-gate-reason]', selected.reason);
-    fill('[data-gate-review]', selected.review);
+    fill('[data-release-uid]',selected.releaseUID);
+    fill('[data-worker-uid]',selected.workerUID);
+    fill('[data-gate-state]', selected.state ? readable(selected.state) : 'Fresh evaluation required');
+    fill('[data-gate-reason]', readable(selected.reason));
+    fill('[data-gate-review]', readable(selected.review));
     fill('[data-gate-ready]', selected.ready ? 'Gate permits promotion; live verification required' : 'Not authorized');
     fill('[data-candidate-job]',selected.candidateJob);
     fill('[data-baseline-job]',selected.baselineJob);
@@ -53,7 +56,9 @@
     fill('[data-gate-image]',selected.image);
     fill('[data-gate-provenance]',selected.provenance);
     fill('[data-gate-id]',selected.decision);
-    if (reviewGateway && validID(selected.decision) && !selected.review && (selected.state === 'review_required' || selected.state === 'override_required')) {
+    const needsReview = validID(selected.decision) && !selected.review && (selected.state === 'review_required' || selected.state === 'override_required');
+    elem('[data-review-unavailable]').hidden = !needsReview || !!reviewGateway;
+    if (reviewGateway && needsReview) {
       for (const name of [selected.state === 'review_required' ? 'approve' : 'override','reject']) {
         const option = document.createElement('option');option.value=name;option.textContent=name;reviewAction.append(option);
       }
@@ -76,7 +81,7 @@
       status.textContent=message+'Routing revision '+data.revision+'. Current release '+(data.currentReleaseUID||'not assigned')+'.';
       if (!data.options.length) {status.textContent+=' No new candidate decisions on this page.';return;}
       data.options.forEach((/** @type {Candidate} */ candidate,/** @type {number} */ index)=>{
-        const option=document.createElement('option');option.value=String(index);option.textContent=candidate.releaseUID+' · '+(candidate.reason||'Fresh evaluation required');
+        const option=document.createElement('option');option.value=String(index);option.textContent=(candidate.reason ? readable(candidate.reason) : 'Fresh evaluation required')+' · '+candidate.releaseUID.slice(0,8);
         select.append(option);
       });
       show();

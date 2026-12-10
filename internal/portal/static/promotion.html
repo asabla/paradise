@@ -8,14 +8,16 @@
 <label for="candidate-decision">Candidate release and decision</label><select id="candidate-decision"></select>
 <div class="panel panel-inset">
 <h3>Gate evidence</h3>
+<dl><dt>Candidate release UID</dt><dd><code data-release-uid></code></dd></dl>
 <dl class="definition-grid"><dt>Gate state</dt><dd data-gate-state></dd><dt>Reason</dt><dd data-gate-reason></dd><dt>Review</dt><dd data-gate-review></dd><dt>Promotion authorization</dt><dd data-gate-ready></dd></dl>
 <details><summary>Immutable evidence and artifact identities</summary><dl>
-<dt>Candidate job</dt><dd><code data-candidate-job></code></dd><dt>Baseline job</dt><dd><code data-baseline-job></code></dd>
+<dt>Worker UID</dt><dd><code data-worker-uid></code></dd><dt>Candidate job</dt><dd><code data-candidate-job></code></dd><dt>Baseline job</dt><dd><code data-baseline-job></code></dd>
 <dt>Candidate evidence</dt><dd><code data-candidate-evidence></code></dd><dt>Baseline evidence</dt><dd><code data-baseline-evidence></code></dd>
 <dt>Image</dt><dd><code data-gate-image></code></dd><dt>Provenance</dt><dd><code data-gate-provenance></code></dd>
 <dt>Decision ID</dt><dd><code data-gate-id></code></dd>
 </dl></details>
 </div>
+<p data-review-unavailable class="intro" hidden>The review gateway is not configured. Use the designated review service before promotion.</p>
 <form data-gate-review-form class="settings-form" hidden>
 <h3>Record review</h3><p class="intro">The review service checks designated reviewer authorization and the current policy epoch.</p>
 <label for="gate-action">Review decision</label><select id="gate-action"></select>
