@@ -25,6 +25,10 @@
         label.textContent = 'No workspace is available for this session.';
         return;
       }
+      if (response.status === 403 || response.status === 401) {
+        label.textContent = 'Workspace access is required.';
+        return;
+      }
       if (!response.ok) throw new Error();
       current = await response.json();
       if (!current) throw new Error();

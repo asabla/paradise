@@ -7,17 +7,11 @@
 <section class="panel" aria-labelledby="observations-title"><div class="panel-heading"><h2 id="observations-title">Execution observations</h2></div>
 <form method="get" action="/projects/{{.Project}}/runs/{{.RunID}}" class="filters panel-inset"><label>Source<select name="source">
 <option value="">All sources</option><option {{if eq .Source "runtime"}}selected{{end}}>runtime</option><option {{if eq .Source "inference"}}selected{{end}}>inference</option><option {{if eq .Source "sandbox"}}selected{{end}}>sandbox</option></select></label><button>Filter observations</button></form>
-{{if .Observations}}<table><caption class="sr-only">Retained observations</caption><thead><tr><th scope="col">Source</th><th scope="col">Duration</th><th scope="col">Category</th></tr></thead><tbody>
-{{range .Observations}}<tr><td>{{.Source}}</td><td>{{.Duration}}</td><td>{{if .Category}}{{.Category}}{{else}}Unspecified{{end}}</td></tr>{{end}}</tbody></table>{{else}}<p class="panel-inset">No matching retained observations on this page.</p>{{end}}
+{{if .Observations}}<p class="panel-inset intro">Duration bars compare observations on this page, not the entire run.</p><table><caption class="sr-only">Retained observations</caption><thead><tr><th scope="col">Source</th><th scope="col">Duration on this page</th><th scope="col">Category</th></tr></thead><tbody>
+{{range .Observations}}<tr><td>{{.Source}}</td><td><span class="duration-label">{{.Duration}}</span><meter aria-label="Relative observation duration: {{.Duration}}" min="0" max="{{$.MaxDurationNS}}" value="{{.DurationNS}}"></meter><details><summary>Timing</summary><dl><dt>Started (UTC)</dt><dd>{{.StartUTC}}</dd><dt>Ended (UTC)</dt><dd>{{.EndUTC}}</dd><dt>Span ID</dt><dd><code>{{.SpanID}}</code></dd></dl></details></td><td>{{if .Category}}{{.Category}}{{else}}Unspecified{{end}}</td></tr>{{end}}</tbody></table>{{else}}<p class="panel-inset">No matching retained observations on this page.</p>{{end}}
 {{if .Next}}<p class="panel-inset"><a href="{{.Next}}">Next observations</a></p>{{end}}</section>
 <section class="panel panel-inset" aria-labelledby="evaluation-title"><h2 id="evaluation-title">Evaluation</h2>
 {{with .Evaluation}}<dl><dt>Baseline</dt><dd>{{.Baseline}}</dd><dt>Duration check</dt><dd>{{if .Passed}}Passed{{else}}Failed{{end}} against {{.ThresholdMs}} ms threshold</dd><dt>Owner feedback</dt><dd>{{.Verdict}} · {{.Reason}}</dd><dt>Feedback revision</dt><dd>{{.Revision}}</dd></dl>{{else}}<p>No retained evaluation with owner consent.</p>{{end}}</section>
-{{if .WorkspaceURL}}<section class="panel panel-inset" data-workspace="{{.WorkspaceURL}}" aria-labelledby="workspace-heading">
-<h2 id="workspace-heading">Session workspace</h2>
-<p role="status" data-state>Loading workspace status.</p>
-<button type="button" data-review hidden></button>
-<div data-confirmation hidden><p data-summary></p><button type="button" data-apply>Confirm change</button> <button type="button" data-back>Cancel</button></div>
-<button type="button" data-refresh>Refresh workspace</button></section>
-<script src="/static/workspace.js" defer></script>{{end}}
+{{if .WorkspaceURL}}{{template "workspace" .}}{{end}}
 <details class="panel panel-inset"><summary>Run identifiers</summary><dl><dt>Trace</dt><dd><code>{{.TraceID}}</code></dd><dt>Agent UID</dt><dd><code>{{.AgentUID}}</code></dd><dt>Release UID</dt><dd><code>{{.ReleaseUID}}</code></dd><dt>Session</dt><dd><code>{{.SessionID}}</code></dd></dl></details>
 {{end}}{{end}}

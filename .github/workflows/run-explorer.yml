@@ -33,4 +33,10 @@ jobs:
         env:
           PARADISE_EXPLORER_BROWSER: '1'
       - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: retained-run-visual-review
+          path: quality/test-results/run-live-*/**/*.png
+          if-no-files-found: ignore
+      - if: always()
         run: ./scripts/local down

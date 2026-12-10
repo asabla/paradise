@@ -45,7 +45,7 @@ type settingsChange struct {
 }
 type settingsPage struct {
 	Title, Section, Project, Namespace, Issuer, Model, ModelBudget, Message, Notice, Ticket string
-	Projects, CanExplore                                                                    bool
+	Projects, CanExplore, CanSessions                                                       bool
 	Tab                                                                                     string
 	Members                                                                                 []project.Member
 	Sandbox                                                                                 string
