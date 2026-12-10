@@ -13,6 +13,14 @@
 <p class="breadcrumbs"><a href="/projects">Projects</a> / <a href="/projects/{{.Project}}/overview">{{.Project}}</a>{{if .Agent}} / <a href="/projects/{{.Project}}/agents">Agents</a> / {{.Agent}}{{end}}</p>
 {{end}}
 {{if .Message}}<p role="alert" class="notice">{{.Message}}</p>{{else if eq .Tab "sessions"}}
+{{if .Directory.Enabled}}
+<section class="panel" aria-labelledby="retained-sessions"><div class="panel-heading"><h2 id="retained-sessions">Recent retained sessions</h2></div>
+<p class="panel-inset intro">Sessions discovered from your retained run observations. The associated release is the recorded run's release, not an assertion about workspace state.</p>
+{{if .Directory.Message}}<p class="panel-inset" role="alert">{{.Directory.Message}}</p>{{else if .Directory.Items}}<table><caption class="sr-only">Your retained sessions</caption><thead><tr><th scope="col">Session</th><th scope="col">Recorded release</th><th scope="col">Last observed</th></tr></thead><tbody>
+{{range .Directory.Items}}<tr><td><a class="record-link" href="/projects/{{$.Project}}/sessions?session={{.SessionID}}">{{.SessionID}}</a><br><a href="/projects/{{$.Project}}/runs/{{.RunID}}">Inspect retained run</a></td><td><code>{{.ReleaseUID}}</code></td><td>{{.SeenUTC}}</td></tr>{{end}}
+</tbody></table>{{else}}<p class="panel-inset">No retained sessions found for your account.</p>{{end}}
+{{if .Directory.Next}}<p class="panel-inset"><a href="{{.Directory.Next}}">Next page</a></p>{{end}}</section>
+{{end}}
 <section class="panel panel-inset" aria-labelledby="session-lookup"><h2 id="session-lookup">Find a session workspace</h2><p class="intro">Open the workspace associated with a known session ID. Only your authorized workspace is returned.</p>
 <form method="get" class="filters"><label>Session ID<input name="session" value="{{.SessionID}}" required autocomplete="off" maxlength="36"></label><button class="primary">Open session</button></form></section>
 {{if .WorkspaceURL}}{{template "workspace" .}}{{end}}

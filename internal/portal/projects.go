@@ -24,6 +24,7 @@ type projectPage struct {
 	Observation                                                               project.StatusSnapshot
 	ProjectNames                                                              []string
 	SessionID, WorkspaceURL                                                   string
+	Directory                                                                 retainedDirectory
 }
 
 var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html", "static/deployment.html", "static/workspace.html"))
@@ -44,7 +45,7 @@ func renderProject(w http.ResponseWriter, status int, data projectPage) {
 }
 
 // WithProjects uses the same authorizer and Kubernetes reader as the JSON API.
-func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *Publish, runProject string, workspaces bool) http.Handler {
+func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *Publish, runProject, runDatabase string, workspaces bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", reference(true))
 	mux.Handle("GET /projects", verifier.Authenticated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -170,6 +171,11 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 				}
 				data.SessionID = id.String()
 				data.WorkspaceURL = "/v1/projects/" + data.Project + "/workspaces/" + data.SessionID
+			} else if data.Project == runProject && runDatabase != "" {
+				dir, status := readDirectory(w, r, agents.Policy, runDatabase, data.Project, "sessions")
+				data.Directory = dir
+				renderProject(w, status, data)
+				return
 			}
 			renderProject(w, 200, data)
 		})

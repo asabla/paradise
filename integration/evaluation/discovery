@@ -1,0 +1,49 @@
+# The real owner-bound run has been retained and the restricted reader exists.
+sql alpha_owner alpha_state -v project_name=alpha -v project_database=alpha_state -v reader_role=alpha_trace_reader < config/evaluation/discovery-v1.sql
+# Exercise bounded pages, no duplicate sessions, and retention filtering before
+# the scheduled purge. Copies reuse the fixture's real immutable binding.
+sql alpha_owner alpha_state -v run="$run" <<'SQL'
+WITH added AS (
+ INSERT INTO paradise_trace.runs(run_id,agent,session_id,release_id,pod,container_id,issuer,subject)
+ SELECT gen_random_uuid(),b.agent,b.session_id,b.release_id,b.pod,b.container_id,b.issuer,b.subject
+ FROM paradise_trace.runs b CROSS JOIN generate_series(1,27) WHERE b.run_id=:'run'::uuid
+ RETURNING run_id,root_span
+)
+INSERT INTO paradise_trace.observations(run_id,span_id,source,start_ns,end_ns,recorded_at)
+SELECT run_id,root_span,'runtime',1,2,now()-interval '10 minutes' FROM added;
+WITH added AS (
+ INSERT INTO paradise_trace.runs(run_id,agent,session_id,release_id,pod,container_id,issuer,subject)
+ SELECT '00000000-0000-4000-8000-000000000123',agent,session_id,release_id,pod,container_id,issuer,subject
+ FROM paradise_trace.runs WHERE run_id=:'run'::uuid
+ RETURNING run_id,root_span
+)
+INSERT INTO paradise_trace.observations(run_id,span_id,source,start_ns,end_ns,recorded_at)
+SELECT run_id,root_span,'runtime',1,2,now()-interval '2 hours' FROM added;
+SQL
+discover() {
+ sql alpha_trace_reader alpha_state -v issuer="$issuer" -v subject="$1" -v permitted="$2" -v directory="$3" -v before="$4" -v cursor="$5" <<'SQL'
+SELECT paradise_trace.discover(:'issuer',:'subject',:'permitted'::boolean,gen_random_uuid(),:'directory',
+ nullif(:'before','')::timestamptz,nullif(:'cursor','')::uuid);
+SQL
+}
+discover "$owner" true runs '' '' > "$tmp/discovery-first"
+jq -e --arg run "$run" '(.result=="read") and (.items|length==26) and (.items[0].runID==$run) and (all(.items[];.runID!="00000000-0000-4000-8000-000000000123"))' "$tmp/discovery-first" >/dev/null
+before=$(jq -er '.items[24].lastSeen' "$tmp/discovery-first")
+cursor=$(jq -er '.items[24].runID' "$tmp/discovery-first")
+discover "$owner" true runs "$before" "$cursor" > "$tmp/discovery-next"
+jq -e --arg cursor "$cursor" '(.items|length==3) and all(.items[];.runID!=$cursor)' "$tmp/discovery-next" >/dev/null
+discover "$owner" true sessions '' '' | jq -e --arg id "$observed_session" '(.items|length==1) and .items[0].sessionID==$id' >/dev/null
+discover "$other" true runs '' '' | jq -e '.result=="read" and .items==[]' >/dev/null
+discover "$other" true sessions '' '' | jq -e '.result=="read" and .items==[]' >/dev/null
+discover "$owner" false runs '' '' | jq -e '.result=="denied" and (has("items")|not)' >/dev/null
+expect_routing_error 'permission denied for table' sql alpha_trace_reader alpha_state -c 'TABLE paradise_trace.runs'
+expect_routing_error 'permission denied for table' sql alpha_trace_reader alpha_state -c 'TABLE paradise_trace.directory_reads'
+expect_routing_error 'permission denied for function' sql alpha_ingress alpha_state -c "SELECT paradise_trace.discover('fixture','fixture',true,gen_random_uuid(),'runs',NULL,NULL)"
+test "$(sql alpha_owner alpha_state -c "SELECT count(*) FROM paradise_trace.directory_reads WHERE result='denied'")" = 1
+sql alpha_owner alpha_state -c "UPDATE paradise_trace.directory_reads SET recorded_at=now()-interval '3 hours' WHERE result='denied'; SELECT paradise_trace.expire_inspections();" >/dev/null
+test "$(sql alpha_owner alpha_state -c "SELECT count(*) FROM paradise_trace.directory_reads WHERE result='denied'")" = 0
+test "$(sql alpha_owner alpha_state -c "SELECT count(*) FROM paradise_trace.directory_reads WHERE result='read'")" = 5
+sql alpha_owner alpha_state -c "ALTER TABLE paradise_trace.directory_reads ADD CONSTRAINT fixture_directory_audit_unavailable CHECK (result<>'read') NOT VALID"
+expect_routing_error 'violates check constraint' discover "$owner" true runs '' ''
+sql alpha_owner alpha_state -c "ALTER TABLE paradise_trace.directory_reads DROP CONSTRAINT fixture_directory_audit_unavailable"
+

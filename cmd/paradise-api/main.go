@@ -108,7 +108,7 @@ func main() {
 				mux.Handle("GET /projects/{project}/runs", explorer)
 				mux.Handle("GET /projects/{project}/runs/{run}", explorer)
 			}
-			mux.Handle("/", portal.WithProjects(reads, verifier, publish, *runProject, *workspaces))
+			mux.Handle("/", portal.WithProjects(reads, verifier, publish, *runProject, *runDB, *workspaces))
 		}
 	}
 	server := http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}

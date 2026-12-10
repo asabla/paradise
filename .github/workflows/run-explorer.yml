@@ -6,6 +6,9 @@ on:
       - 'internal/portal/**'
       - 'cmd/paradise-api/main.go'
       - 'config/evaluation/run-page-v1.sql'
+      - 'config/evaluation/discovery-v1.sql'
+      - 'integration/evaluation/discovery'
+      - 'internal/routing/discovery.go'
       - 'integration/evaluation/run-page'
       - 'quality/run-live.spec.ts'
   workflow_dispatch:
