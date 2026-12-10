@@ -16,7 +16,7 @@ SELECT current_database()=:'project_database' AND paradise_routing.project_name(
 CREATE INDEX runs_owner ON paradise_trace.runs(subject,run_id);
 CREATE TABLE paradise_trace.directory_reads (
  request_id uuid PRIMARY KEY, actor_issuer text NOT NULL, actor_subject text NOT NULL,
- directory text NOT NULL CHECK(directory IN ('runs','sessions')),
+ directory text NOT NULL CHECK(directory IN ('runs','sessions')), agent_filter uuid,
  result text NOT NULL CHECK(result IN ('read','denied')),
  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
@@ -27,7 +27,7 @@ REVOKE ALL ON paradise_trace.directory_reads FROM PUBLIC;
 -- does not expose payloads, other owners, undelivered runs or session status.
 -- The page uses a bounded keyset, not an offset into an unbounded result.
 CREATE FUNCTION paradise_trace.discover(who_issued text, who_owns text, permitted boolean, request uuid,
- directory_kind text, before_seen timestamptz, before_run uuid)
+ directory_kind text, before_seen timestamptz, before_run uuid, agent_filter uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE p paradise_trace.inspection_policy%ROWTYPE; outcome text; items jsonb;
 BEGIN
@@ -38,18 +38,18 @@ BEGIN
    RAISE EXCEPTION 'invalid retained directory request';
  END IF;
  outcome:=CASE WHEN permitted IS TRUE THEN 'read' ELSE 'denied' END;
- INSERT INTO paradise_trace.directory_reads(request_id,actor_issuer,actor_subject,directory,result)
- VALUES(request,who_issued,who_owns,directory_kind,outcome);
+ INSERT INTO paradise_trace.directory_reads(request_id,actor_issuer,actor_subject,directory,result,agent_filter)
+ VALUES(request,who_issued,who_owns,directory_kind,outcome,agent_filter);
  IF outcome<>'read' THEN RETURN jsonb_build_object('result',outcome); END IF;
  WITH retained AS MATERIALIZED (
-   SELECT b.run_id,b.agent,b.session_id,b.release_id,o.last_seen
+   SELECT b.run_id,b.agent,b.session_id,b.release_id,o.last_seen,o.root_duration
    FROM paradise_trace.runs b
    CROSS JOIN LATERAL (
-     SELECT max(s.recorded_at) AS last_seen
+     SELECT max(s.recorded_at) AS last_seen, max(s.end_ns-s.start_ns) FILTER(WHERE s.source='runtime' AND s.span_id=b.root_span) AS root_duration
      FROM paradise_trace.observations s
      WHERE s.run_id=b.run_id AND s.recorded_at>statement_timestamp()-make_interval(secs=>p.span_seconds)
    ) o
-   WHERE b.issuer=who_issued AND b.subject=who_owns AND o.last_seen IS NOT NULL
+   WHERE b.issuer=who_issued AND b.subject=who_owns AND (agent_filter IS NULL OR b.agent=agent_filter) AND o.last_seen IS NOT NULL
  ), chosen AS (
    SELECT * FROM retained WHERE directory_kind='runs'
    UNION ALL
@@ -63,12 +63,12 @@ BEGIN
    ORDER BY last_seen DESC,run_id DESC LIMIT 26
  )
  SELECT coalesce(jsonb_agg(jsonb_build_object('runID',run_id,'agentUID',agent,
-   'sessionID',session_id,'releaseUID',release_id,'lastSeen',last_seen)
+   'sessionID',session_id,'releaseUID',release_id,'lastSeen',last_seen,'rootDurationNS',root_duration::text)
    ORDER BY last_seen DESC,run_id DESC),'[]'::jsonb) INTO items FROM page;
  RETURN jsonb_build_object('result','read','items',items);
 END $$;
-REVOKE ALL ON FUNCTION paradise_trace.discover(text,text,boolean,uuid,text,timestamptz,uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION paradise_trace.discover(text,text,boolean,uuid,text,timestamptz,uuid) TO :"reader_role";
+REVOKE ALL ON FUNCTION paradise_trace.discover(text,text,boolean,uuid,text,timestamptz,uuid,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION paradise_trace.discover(text,text,boolean,uuid,text,timestamptz,uuid,uuid) TO :"reader_role";
 
 -- Preserve the existing policy-controlled expiry path and add directory audit
 -- events to that same retention window.

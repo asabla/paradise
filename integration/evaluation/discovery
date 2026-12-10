@@ -21,28 +21,30 @@ INSERT INTO paradise_trace.observations(run_id,span_id,source,start_ns,end_ns,re
 SELECT run_id,root_span,'runtime',1,2,now()-interval '2 hours' FROM added;
 SQL
 discover() {
- sql alpha_trace_reader alpha_state -v issuer="$issuer" -v subject="$1" -v permitted="$2" -v directory="$3" -v before="$4" -v cursor="$5" <<'SQL'
+ sql alpha_trace_reader alpha_state -v issuer="$issuer" -v subject="$1" -v permitted="$2" -v directory="$3" -v before="$4" -v cursor="$5" -v agent="${6:-}" <<'SQL'
 SELECT paradise_trace.discover(:'issuer',:'subject',:'permitted'::boolean,gen_random_uuid(),:'directory',
- nullif(:'before','')::timestamptz,nullif(:'cursor','')::uuid);
+ nullif(:'before','')::timestamptz,nullif(:'cursor','')::uuid,nullif(:'agent','')::uuid);
 SQL
 }
 discover "$owner" true runs '' '' > "$tmp/discovery-first"
-jq -e --arg run "$run" '(.result=="read") and (.items|length==26) and (.items[0].runID==$run) and (all(.items[];.runID!="00000000-0000-4000-8000-000000000123"))' "$tmp/discovery-first" >/dev/null
+jq -e --arg run "$run" '(.result=="read") and (.items|length==26) and (.items[0].runID==$run) and (.items[1].rootDurationNS=="1") and (all(.items[];.runID!="00000000-0000-4000-8000-000000000123"))' "$tmp/discovery-first" >/dev/null
 before=$(jq -er '.items[24].lastSeen' "$tmp/discovery-first")
 cursor=$(jq -er '.items[24].runID' "$tmp/discovery-first")
 discover "$owner" true runs "$before" "$cursor" > "$tmp/discovery-next"
 jq -e --arg cursor "$cursor" '(.items|length==3) and all(.items[];.runID!=$cursor)' "$tmp/discovery-next" >/dev/null
 discover "$owner" true sessions '' '' | jq -e --arg id "$observed_session" '(.items|length==1) and .items[0].sessionID==$id' >/dev/null
+discover "$owner" true runs '' '' "$route_agent" | jq -e --arg a "$route_agent" '(.items|length==26) and all(.items[];.agentUID==$a)' >/dev/null
+discover "$owner" true runs '' '' 00000000-0000-4000-8000-000000000999 | jq -e '.items==[]' >/dev/null
 discover "$other" true runs '' '' | jq -e '.result=="read" and .items==[]' >/dev/null
 discover "$other" true sessions '' '' | jq -e '.result=="read" and .items==[]' >/dev/null
 discover "$owner" false runs '' '' | jq -e '.result=="denied" and (has("items")|not)' >/dev/null
 expect_routing_error 'permission denied for table' sql alpha_trace_reader alpha_state -c 'TABLE paradise_trace.runs'
 expect_routing_error 'permission denied for table' sql alpha_trace_reader alpha_state -c 'TABLE paradise_trace.directory_reads'
-expect_routing_error 'permission denied for function' sql alpha_ingress alpha_state -c "SELECT paradise_trace.discover('fixture','fixture',true,gen_random_uuid(),'runs',NULL,NULL)"
+expect_routing_error 'permission denied for function' sql alpha_ingress alpha_state -c "SELECT paradise_trace.discover('fixture','fixture',true,gen_random_uuid(),'runs',NULL,NULL,NULL)"
 test "$(sql alpha_owner alpha_state -c "SELECT count(*) FROM paradise_trace.directory_reads WHERE result='denied'")" = 1
 sql alpha_owner alpha_state -c "UPDATE paradise_trace.directory_reads SET recorded_at=now()-interval '3 hours' WHERE result='denied'; SELECT paradise_trace.expire_inspections();" >/dev/null
 test "$(sql alpha_owner alpha_state -c "SELECT count(*) FROM paradise_trace.directory_reads WHERE result='denied'")" = 0
-test "$(sql alpha_owner alpha_state -c "SELECT count(*) FROM paradise_trace.directory_reads WHERE result='read'")" = 5
+test "$(sql alpha_owner alpha_state -c "SELECT count(*) FROM paradise_trace.directory_reads WHERE result='read'")" = 7
 sql alpha_owner alpha_state -c "ALTER TABLE paradise_trace.directory_reads ADD CONSTRAINT fixture_directory_audit_unavailable CHECK (result<>'read') NOT VALID"
 expect_routing_error 'violates check constraint' discover "$owner" true runs '' ''
 sql alpha_owner alpha_state -c "ALTER TABLE paradise_trace.directory_reads DROP CONSTRAINT fixture_directory_audit_unavailable"

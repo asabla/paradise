@@ -14,7 +14,12 @@ test('inspect a retained run and its consented evaluation',async({page},info)=>{
  await page.goto(origin+'/projects/alpha/runs');
  await expect(page.getByRole('heading',{name:'Recent retained runs'})).toBeVisible();
  await expect(page.getByRole('link',{name:run!,exact:true})).toBeVisible();
+ const agent = (await readFile(join(fixture!, 'explorer-agent'), 'utf8')).trim();
+ await page.getByLabel('Agent UID (optional)').fill(agent);
+ await page.getByRole('button',{name:'Filter runs'}).click();
+ await expect(page.getByRole('link',{name:run!,exact:true})).toBeVisible();
  await page.getByRole('link',{name:'Next page'}).click();
+ expect(new URL(page.url()).searchParams.get('agent')).toBe(agent);
  await expect(page.getByRole('link',{name:run!,exact:true})).toHaveCount(0);
  await page.goBack();
  await page.setViewportSize({width:390,height:800});

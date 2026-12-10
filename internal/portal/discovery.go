@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,22 +19,42 @@ import (
 type retainedEntry struct {
 	RunID, SessionID, AgentUID, ReleaseUID string
 	LastSeen                               time.Time
+	RootDurationNS                         *string
+	AgentName                              string
 }
 
 func (e retainedEntry) SeenUTC() string { return e.LastSeen.UTC().Format("2006-01-02 15:04:05 UTC") }
 
-type retainedDirectory struct {
-	Items                 []retainedEntry
-	Result, Next, Message string
-	Enabled               bool
+func (e retainedEntry) RootDuration() string {
+	if e.RootDurationNS == nil {
+		return "—"
+	}
+	ns, err := strconv.ParseInt(*e.RootDurationNS, 10, 64)
+	if err != nil || ns < 0 {
+		return "—"
+	}
+	return time.Duration(ns).String()
 }
 
-func readDirectory(w http.ResponseWriter, r *http.Request, policy *project.Policy, database, projectName, kind string) (retainedDirectory, int) {
-	result := retainedDirectory{Enabled: true}
+type retainedDirectory struct {
+	Items                              []retainedEntry
+	Result, Next, Message, AgentFilter string
+	Enabled                            bool
+}
+
+func readDirectory(w http.ResponseWriter, r *http.Request, policy *project.Policy, database, projectName, kind, filter, cursor string) (retainedDirectory, int) {
+	result := retainedDirectory{Enabled: true, AgentFilter: filter}
 	fail := func(status int, msg string) (retainedDirectory, int) { result.Message = msg; return result, status }
 	var before *time.Time
-	var run *uuid.UUID
-	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
+	var run, agent *uuid.UUID
+	if filter != "" {
+		parsed, err := uuid.Parse(filter)
+		if err != nil || parsed == uuid.Nil || parsed.String() != filter {
+			return fail(400, "Enter a valid Agent UID.")
+		}
+		agent = &parsed
+	}
+	if cursor != "" {
 		timeText, idText, ok := strings.Cut(cursor, "|")
 		t, terr := time.Parse(time.RFC3339Nano, timeText)
 		id, ierr := uuid.Parse(idText)
@@ -59,7 +80,7 @@ func readDirectory(w http.ResponseWriter, r *http.Request, policy *project.Polic
 	defer db.Close(ctx)
 	request := uuid.New()
 	w.Header().Set("X-Request-ID", request.String())
-	body, err := db.RetainedDirectory(ctx, actor, auth == nil, request, kind, before, run)
+	body, err := db.RetainedDirectory(ctx, actor, auth == nil, request, kind, before, run, agent)
 	if err != nil || json.Unmarshal(body, &result) != nil {
 		return fail(503, "Retained records are unavailable. Check the configured reader and discovery migration.")
 	}
@@ -89,6 +110,9 @@ func readDirectory(w http.ResponseWriter, r *http.Request, policy *project.Polic
 		last := result.Items[24]
 		q := url.Values{}
 		q.Set("cursor", last.LastSeen.UTC().Format(time.RFC3339Nano)+"|"+last.RunID)
+		if filter != "" {
+			q.Set("agent", filter)
+		}
 		result.Next = "?" + q.Encode()
 	}
 	return result, 200
