@@ -35,6 +35,7 @@ on:
       - 'integration/releases/**'
       - 'internal/portal/**'
       - 'quality/project-live.spec.ts'
+      - 'quality/workbench-live.spec.ts'
       - 'quality/settings-live.spec.ts'
       - 'config/settings/**'
       - 'cmd/paradise-settings/**'

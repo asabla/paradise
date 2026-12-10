@@ -87,9 +87,10 @@ kubectl -n "$alpha" patch agent/stale --type=merge -p '{"spec":{"replicas":3}}'
 
 # Start with zero memberships. Request tokens never enter argv or CI output.
 printf '{"projects":{}}\n' > "$tmp/policy.json"
+printf '{"projects":{"alpha":["shared"]}}\n' > "$tmp/workbench-map.json"
 go build -o "$tmp/paradise-api" ./cmd/paradise-api
 "$tmp/paradise-api" --portal --listen 127.0.0.1:13222 --issuer "$issuer" --audience paradise-api \
- --project-policy "$tmp/policy.json" --kubeconfig "$tmp/reader-kubeconfig" &
+ --project-policy "$tmp/policy.json" --kubeconfig "$tmp/reader-kubeconfig" --portal-workbench-map "$tmp/workbench-map.json" &
 pids+=($!)
 for user in alice bob worker; do
  jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/$user.token" |

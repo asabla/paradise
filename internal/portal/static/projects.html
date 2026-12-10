@@ -54,8 +54,10 @@
 {{else if .CanExplore}}<p><a href="/projects/{{.Project}}/runs">Open run explorer</a></p>{{end}}
 </div>
 {{else if .Agent}}
-<nav class="tabs" aria-label="Agent views"><a href="/projects/{{.Project}}/agents/{{.Agent}}/overview" {{if eq .Tab "agent-overview"}}aria-current="page"{{end}}>Overview</a><a href="/projects/{{.Project}}/agents/{{.Agent}}/releases" {{if eq .Tab "releases"}}aria-current="page"{{end}}>Releases</a><a href="/projects/{{.Project}}/agents/{{.Agent}}/revisions" {{if eq .Tab "revisions"}}aria-current="page"{{end}}>Workload revisions</a></nav>
-{{if eq .Tab "agent-overview"}}
+<nav class="tabs" aria-label="Agent views"><a href="/projects/{{.Project}}/agents/{{.Agent}}/overview" {{if eq .Tab "agent-overview"}}aria-current="page"{{end}}>Overview</a>{{if .WorkbenchURL}}<a href="/projects/{{.Project}}/agents/{{.Agent}}/test" {{if eq .Tab "test"}}aria-current="page"{{end}}>Test run</a>{{end}}<a href="/projects/{{.Project}}/agents/{{.Agent}}/releases" {{if eq .Tab "releases"}}aria-current="page"{{end}}>Releases</a><a href="/projects/{{.Project}}/agents/{{.Agent}}/revisions" {{if eq .Tab "revisions"}}aria-current="page"{{end}}>Workload revisions</a></nav>
+{{if eq .Tab "test"}}
+{{template "workbench" .}}
+{{else if eq .Tab "agent-overview"}}
 <div class="project-grid">
 <section class="panel panel-inset" aria-labelledby="definition-title">
 <h2 id="definition-title">Configured workload</h2><p class="intro">Desired deployment from the Agent definition.</p>

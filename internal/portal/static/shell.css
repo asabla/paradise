@@ -221,3 +221,4 @@ main dd { overflow-wrap: anywhere; }
   .workspace .workspace-state { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workspace .workspace-state div:last-child { grid-column: 1 / -1; border-inline-start: 0; border-top: 1px solid var(--paradise-border); }
 }
+.workspace textarea { width: 100%; min-width: 0; padding: var(--paradise-space-md); color: var(--paradise-text); background: var(--paradise-canvas); border: 1px solid var(--paradise-control-border); border-radius: var(--paradise-radius-control); font: var(--paradise-text-small)/1.5 var(--paradise-font-mono); resize: vertical; }
