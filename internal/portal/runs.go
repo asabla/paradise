@@ -36,6 +36,7 @@ type runView struct {
 	Tab                                                                                                                 string
 	MaxDurationNS                                                                                                       int64
 	WorkspaceURL                                                                                                        string
+	Directory                                                                                                           retainedDirectory
 	Observations                                                                                                        []observedSpan
 	Evaluation                                                                                                          *struct {
 		Verdict     string `json:"verdict"`
@@ -92,7 +93,9 @@ func (e RunExplorer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if raw == "" {
 		raw = r.URL.Query().Get("run")
 		if raw == "" {
-			renderRun(w, 200, v)
+			dir, status := readDirectory(w, r, e.Policy, e.Database, e.Project, "runs")
+			v.Directory = dir
+			renderRun(w, status, v)
 			return
 		}
 	}

@@ -30,6 +30,7 @@ sql postgres explorer_audit <config/audit/workspaces-v1.sql
 printf 'postgres://explorer_auditor:%s@127.0.0.1:%s/explorer_audit?sslmode=disable' "$pw" "$(port_of "$container" 5432)" > "$tmp/explorer-audit"
 unset pw
 sql alpha_owner alpha_state -v project_name=alpha -v project_database=alpha_state -v reader_role=alpha_trace_reader < config/evaluation/run-page-v1.sql
+source integration/evaluation/discovery
 go build -o "$tmp/explorer" ./cmd/paradise-api
 "$tmp/explorer" --issuer "$issuer" --audience paradise-traces --listen 127.0.0.1:19359 \
  --portal --enable-workspaces --audit-dsn-file "$tmp/explorer-audit" --project-policy "$tmp/explorer-policy" --kubeconfig "$tmp/explorer-kubeconfig" --portal-run-project alpha --portal-run-reader "$tmp/read-db" >"$tmp/explorer.log" 2>&1 &
