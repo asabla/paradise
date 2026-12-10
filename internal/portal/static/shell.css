@@ -195,3 +195,4 @@ main dd { overflow-wrap: anywhere; }
 .workspace .settings-form .check-row { display: flex; align-items: center; gap: var(--paradise-space-sm); }
 .workspace .check-row input { width: auto; }
 .workspace .settings-form button { justify-self: start; }
+.workspace .settings-form .field { display: grid; gap: var(--paradise-space-xs); min-width: 0; }
