@@ -13,6 +13,14 @@
 <p class="breadcrumbs"><a href="/projects">Projects</a> / <a href="/projects/{{.Project}}/overview">{{.Project}}</a>{{if .Agent}} / <a href="/projects/{{.Project}}/agents">Agents</a> / {{.Agent}}{{end}}</p>
 {{end}}
 {{if .Message}}<p role="alert" class="notice">{{.Message}}</p>{{else if eq .Tab "sessions"}}
+{{if .WorkspaceDirectory}}
+<section class="panel" aria-labelledby="workspace-inventory"><div class="panel-heading"><h2 id="workspace-inventory">Your session workspaces</h2></div>
+<p class="panel-inset intro">Current workspace inventory from the project controller. Requested state and observed phase may differ.</p>
+{{if .WorkspaceMessage}}<p class="panel-inset" role="alert">{{.WorkspaceMessage}}</p>{{else if .WorkspaceItems}}<table><caption class="sr-only">Owned workspace inventory</caption><thead><tr><th scope="col">Session</th><th scope="col">Requested state</th><th scope="col">Observed phase</th></tr></thead><tbody>
+{{range .WorkspaceItems}}<tr><td><a class="record-link" href="/projects/{{$.Project}}/sessions?session={{.SessionID}}">{{.SessionID}}</a></td><td>{{.Desired}}</td><td><span class="badge {{if eq .Phase "Running"}}positive{{else}}info{{end}}">{{.Phase}}</span><br><small>Generation {{.Generation}}</small></td></tr>{{end}}
+</tbody></table>{{else}}<p class="panel-inset">No workspaces found for your account.</p>{{end}}
+{{if .WorkspaceNext}}<p class="panel-inset"><a href="{{.WorkspaceNext}}">Next workspace page</a></p>{{end}}</section>
+{{end}}
 {{if .Directory.Enabled}}
 <section class="panel" aria-labelledby="retained-sessions"><div class="panel-heading"><h2 id="retained-sessions">Recent retained sessions</h2></div>
 <p class="panel-inset intro">Sessions discovered from your retained run observations. The associated release is the recorded run's release, not an assertion about workspace state.</p>

@@ -80,7 +80,7 @@ rules:
 {{- if .Values.api.enableWorkspaces }}
   - apiGroups: [agents.paradise.dev]
     resources: [agentworkspaces]
-    verbs: [get, create, update]
+    verbs: [get, list, create, update]
 {{- end }}
 {{- if .Values.api.enableRetirement }}
   - apiGroups: [agents.paradise.dev]

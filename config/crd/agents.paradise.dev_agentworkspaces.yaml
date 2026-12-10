@@ -102,6 +102,10 @@ spec:
         required:
         - spec
         type: object
+    selectableFields:
+    - jsonPath: .spec.owner.project
+    - jsonPath: .spec.owner.issuer
+    - jsonPath: .spec.owner.subject
     served: true
     storage: true
     subresources:

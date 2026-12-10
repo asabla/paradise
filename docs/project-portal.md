@@ -22,7 +22,11 @@ reads are not an atomic snapshot of a changing deployment.
 Project selection is an authenticated read of the current project policy. It lists only names covered by the caller’s existing definition-read grant; opening a project or agent performs its normal fresh authorization check. No namespace mapping or other users’ assignments are included.
 
 When workspace support is enabled, Sessions provides an owner-scoped
-lookup by session ID using the existing workspace API. Stop and resume
+workspace directory and lookup by session ID. Upgrade the AgentWorkspace CRD
+and requester Role (or Helm chart) together to enable exact owner field
+selection and inventory reads. The API lists only the verified caller’s
+records in the policy-selected namespace, with an owner-bound continuation.
+Workspaces without retained run observations still appear in the inventory. Stop and resume
 use the same reviewed lifecycle requests as the run detail view. The
 requested state and observed phase remain separate; the portal does not
 infer checkpoint durability, release pinning or session completion from a
