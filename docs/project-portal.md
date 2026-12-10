@@ -28,3 +28,32 @@ requested state and observed phase remain separate; the portal does not
 infer checkpoint durability, release pinning or session completion from a
 workspace status response. Run observations show exact retained timestamps
 and relative duration within the filtered page, not whole-run timing.
+
+## Runtime invocation workbench
+
+The workbench is opt-in per Agent. Configure the project API with
+`--portal-workbench-map /etc/paradise/workbenches.json` containing only
+administrator-selected project and Agent names:
+
+```json
+{"projects":{"alpha":["document-assistant"]}}
+```
+
+Configure the site's authenticated HTTPS gateway to route
+`/workbench/runtime/alpha/document-assistant/runtime/v1/…` to the approved
+runtime service for that exact project and Agent (strip the prefix
+`/workbench/runtime/alpha/document-assistant`). The gateway must issue the
+verified current user's access token for the runtime's own configured audience,
+discard untrusted client identity headers, and reject cross-origin mutations
+using the exact site origin and same-origin fetch metadata. Do not forward the
+API audience token to a different audience or use a shared service-account
+token. The project API neither proxies runtime requests nor accepts arbitrary
+runtime destinations. The runtime still performs its existing project and
+owner authorization; the configured mapping does not itself grant execution.
+
+The Test run tab negotiates actual runtime capabilities, accepts the framework's
+JSON input and submits one explicit invocation. Inspect results and refresh the
+reported state; a lost response is not retried automatically. For a previously
+known run, enter its ID. A session profile can use a known owned session. The
+configured route is responsible for preserving release/session binding; the UI
+does not claim a release identity unless the retained-run store confirms it.

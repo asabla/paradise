@@ -1,0 +1,34 @@
+{{define "workbench"}}
+<section data-workbench="{{.WorkbenchURL}}" data-project="{{.Project}}" data-explorer="{{.CanExplore}}" aria-labelledby="workbench-title">
+<h2 id="workbench-title">Invocation workbench</h2>
+<p class="intro">Send one explicit test invocation through this Agent's configured runtime gateway. Results and profiles come from the runtime. No input is retained by the portal.</p>
+<p data-feedback role="status">Checking available runtime profiles…</p>
+<div class="project-grid">
+<section class="panel panel-inset" aria-labelledby="input-title">
+<h3 id="input-title">Test input</h3>
+<form data-invocation class="settings-form">
+<label for="runtime-profile">Execution profile</label><select id="runtime-profile" name="profile" disabled required></select>
+<p data-persistence class="intro"></p>
+<label data-session-input hidden>Existing session ID (optional)<input name="session" autocomplete="off" maxlength="36"></label>
+<label for="runtime-input">JSON input</label><textarea id="runtime-input" name="input" rows="7" required disabled placeholder='{"value":"hello"}' spellcheck="false"></textarea>
+<p class="intro">Use the selected framework's input contract. Review the input before submitting.</p>
+<button type="submit" data-submit class="primary" disabled>Run test</button>
+</form>
+</section>
+<section class="panel panel-inset" aria-labelledby="result-title">
+<h3 id="result-title">Run result</h3>
+<div data-current hidden>
+<dl><dt>Run ID</dt><dd><code data-run></code></dd><dt>Runtime state</dt><dd data-state></dd><dt>Execution profile</dt><dd data-profile></dd><dt data-session-label hidden>Session ID</dt><dd data-session-value hidden><code data-session></code></dd></dl>
+<div data-output hidden><h4>Result</h4><pre data-result></pre></div>
+<p data-inspection hidden><a data-trace>Inspect retained observations</a></p>
+<button type="button" data-refresh>Refresh run</button>
+</div>
+<p data-empty class="intro">Submit a test or open a known run ID to inspect the runtime's reported state.</p>
+<form data-lookup class="settings-form">
+<label>Run ID<input name="run" autocomplete="off" maxlength="36" required></label><button type="submit">Open run</button>
+</form>
+</section>
+</div>
+</section>
+<script src="/static/workbench.js" defer></script>
+{{end}}

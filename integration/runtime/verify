@@ -16,3 +16,12 @@ curl -fsS --retry 8 --retry-connrefused "$PARADISE_RUNTIME_TEST_URL/readyz"
 go test -tags=integration -count=1 -timeout=90s ./integration/runtime
 (source integration/project/cli)
 ./integration/runtime/clients/verify
+if [[ ${PARADISE_PORTAL_BROWSER:-} == 1 ]]; then
+  # Separate bounded runtime for the browser workbench journey.
+  "$dir/runtime" --project-policy "$dir/runtime-policy.json" --issuer "$issuer" --audience paradise-api \
+    --runs-per-project 8 --events-per-run 32 --listen 127.0.0.1:13224 &
+  bench_pid=$!
+  trap 'kill "$bench_pid" "$pid" 2>/dev/null || true; wait "$bench_pid" "$pid" || true' EXIT
+  curl -fsS --retry 8 --retry-connrefused http://127.0.0.1:13224/readyz
+  (cd quality && PARADISE_WORKBENCH_FIXTURE="$dir" npx --no-install playwright test workbench-live.spec.ts)
+fi

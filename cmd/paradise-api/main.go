@@ -42,7 +42,11 @@ func main() {
 	reviewKey := flag.String("portal-review-key-file", "", "shared 32-byte review signing key")
 	runProject := flag.String("portal-run-project", "", "project whose run explorer is enabled")
 	runDB := flag.String("portal-run-reader", "", "private run explorer database login file")
+	workbenchMap := flag.String("portal-workbench-map", "", "site-configured same-origin runtime gateway Agent map")
 	flag.Parse()
+	if *workbenchMap != "" && !*enablePortal {
+		log.Fatal("workbench map requires --portal")
+	}
 	if (*runProject != "" || *runDB != "") && (!*enablePortal || *runProject == "" || *runDB == "") {
 		log.Fatal("run explorer requires --portal, a project and a reader")
 	}
@@ -108,7 +112,14 @@ func main() {
 				mux.Handle("GET /projects/{project}/runs", explorer)
 				mux.Handle("GET /projects/{project}/runs/{run}", explorer)
 			}
-			mux.Handle("/", portal.WithProjects(reads, verifier, publish, *runProject, *runDB, *workspaces))
+			var benches *portal.Workbenches
+			if *workbenchMap != "" {
+				benches, err = portal.OpenWorkbenches(*workbenchMap)
+				if err != nil {
+					log.Fatal(err)
+				}
+			}
+			mux.Handle("/", portal.WithProjects(reads, verifier, publish, *runProject, *runDB, *workspaces, benches))
 		}
 	}
 	server := http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}
