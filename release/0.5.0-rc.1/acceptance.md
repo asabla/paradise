@@ -15,3 +15,19 @@ The milestone covers 64 work items. Each work item links its acceptance evidence
 ## Distribution and verification
 
 The release workflow checks the reviewed main SHA and open milestone items. It builds the CLI, images and chart, emits SPDX inventories, verifies the Sigstore signatures, attests build provenance and exercises the published chart and control-plane digest on a disposable cluster before creating the prerelease. The signed checksum manifest covers the release reports and immutable OCI references. The publication run and release record identify the exact source revision. [Verification commands](https://github.com/asabla/paradise/blob/v0.5.0-rc.1/docs/candidate-publication.md) · [Publication record](https://github.com/asabla/paradise/issues/64)
+
+## Integrated qualification
+
+These workflows passed on the integrated implementation at [62393227d160](https://github.com/asabla/paradise/commit/62393227d160cdcefa95c850b0c54423a7a36f10). The candidate adds this acceptance record. Its signed `SOURCE_REVISION` identifies the publication commit.
+
+| Qualification | Passing jobs | Evidence |
+| --- | ---: | --- |
+| Framework workers | 11 | [Run 48455843315](https://github.com/asabla/paradise/actions/runs/48455843315) |
+| OpenShell and workspace lifecycle | 1 | [Run 48455866099](https://github.com/asabla/paradise/actions/runs/48455866099) |
+| Native Eve and PostgreSQL | 1 | [Run 48455889470](https://github.com/asabla/paradise/actions/runs/48455889470) |
+| Signed starter deployments and updates | 3 | [Run 48455914710](https://github.com/asabla/paradise/actions/runs/48455914710) |
+| Owner-scoped run explorer | 1 | [Run 48455939161](https://github.com/asabla/paradise/actions/runs/48455939161) |
+| Local vLLM inference | 1 | [Run 48455962311](https://github.com/asabla/paradise/actions/runs/48455962311) |
+| Native Claude SDK | 1 | [Run 48456083439](https://github.com/asabla/paradise/actions/runs/48456083439) |
+
+The repository owner authorized merging the milestone PRs and proceeding with the candidate once the implementation checks passed. The release decision covers the profiles in the compatibility matrix. Site operators choose their own retention periods, recovery objectives and external-provider credentials. The publication workflow verifies the signed artifacts and installs the candidate before creating the prerelease.
