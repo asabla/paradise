@@ -209,3 +209,15 @@ main dd { overflow-wrap: anywhere; }
 .workspace meter { display: block; width: min(10rem, 100%); height: var(--paradise-space-md); accent-color: var(--paradise-accent); }
 .workspace .duration-label { font-variant-numeric: tabular-nums; }
 .workspace td details { font-size: var(--paradise-text-caption); }
+.workspace .observations-table { table-layout: fixed; }
+.workspace .observations-table th:first-child, .workspace .observations-table th:last-child { width: 27%; }
+.workspace .workspace-state { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--paradise-border); border-radius: var(--paradise-radius-control); background: var(--paradise-surface-muted); }
+.workspace .workspace-state div { min-width: 0; padding: var(--paradise-space-md); }
+.workspace .workspace-state div + div { border-inline-start: 1px solid var(--paradise-border); }
+.workspace .workspace-state dd { margin: var(--paradise-space-xs) 0 0; font-weight: var(--paradise-weight-semibold); }
+.workspace .workspace-actions { display: flex; align-items: start; gap: var(--paradise-space-sm); flex-wrap: wrap; }
+.workspace .workspace-actions [data-confirmation] { flex: 1 0 100%; }
+@media (max-width: 44rem) {
+  .workspace .workspace-state { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workspace .workspace-state div:last-child { grid-column: 1 / -1; border-inline-start: 0; border-top: 1px solid var(--paradise-border); }
+}
