@@ -50,6 +50,8 @@ test('submit an explicit runtime test and read its owner-bound result', async ({
   expect(response.ok()).toBe(true);
   expect((await response.json()).result.value).toBe('hello');
   expect((await page.request.get(runtime+'/runtime/v1/projects/alpha/runs/'+run,{headers:{Authorization:'Bearer '+viewer}})).status()).toBe(403);
+  await page.setViewportSize({width:1440,height:900});
+  await page.screenshot({path:info.outputPath('runtime-workbench-desktop.png'),fullPage:true});
   await page.setViewportSize({width:390,height:800});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   expect((await new AxeBuilder({page}).analyze()).violations).toEqual([]);

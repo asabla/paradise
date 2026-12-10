@@ -4,8 +4,8 @@
 <div class="panel-heading"><h2 id="history-title">Recent retained runs</h2><a class="button" href="{{.HistoryURL}}">All retained runs</a></div>
 <p class="panel-inset intro">Up to five of your most recently observed runs. Root duration is shown only when retained; no completion state is inferred.</p>
 {{if .Directory.Message}}<p class="panel-inset" role="alert">{{.Directory.Message}}</p>{{else if .Directory.Items}}
-<table><caption class="sr-only">Recent authorized retained runs</caption><thead><tr><th scope="col">Run</th><th scope="col">Agent</th><th scope="col">Last observed</th><th scope="col">Root duration</th></tr></thead><tbody>
-{{range .Directory.Items}}<tr><td><a class="record-link" href="/projects/{{$.Project}}/runs/{{.RunID}}">{{.RunID}}</a></td><td>{{if .AgentName}}{{.AgentName}}{{else}}<code>{{.AgentUID}}</code>{{end}}</td><td>{{.SeenUTC}}</td><td>{{.RootDuration}}</td></tr>{{end}}
+<table class="responsive-records run-records" role="table"><caption class="sr-only">Recent authorized retained runs</caption><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Run</th><th scope="col" role="columnheader">Agent</th><th scope="col" role="columnheader">Last observed</th><th scope="col" role="columnheader">Root duration</th></tr></thead><tbody role="rowgroup">
+{{range .Directory.Items}}<tr role="row"><td role="cell"><span class="mobile-record-label" aria-hidden="true">Run</span><a class="record-link" href="/projects/{{$.Project}}/runs/{{.RunID}}">{{.RunID}}</a></td><td role="cell"><span class="mobile-record-label" aria-hidden="true">Agent</span>{{if .AgentName}}{{.AgentName}}{{else}}<code>{{.AgentUID}}</code>{{end}}</td><td role="cell"><span class="mobile-record-label" aria-hidden="true">Last observed</span>{{.SeenUTC}}</td><td role="cell"><span class="mobile-record-label" aria-hidden="true">Root duration</span>{{.RootDuration}}</td></tr>{{end}}
 </tbody></table>{{else}}<p class="panel-inset">No retained runs found for your account.</p>{{end}}
 </section>
 {{end}}{{end}}

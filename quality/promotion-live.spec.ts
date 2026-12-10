@@ -38,6 +38,8 @@ test('review a candidate and promote only its authorized release',async({page},i
  await panel.getByLabel('Confirm candidate release UID').fill('wrong');
  await expect(panel.getByRole('button',{name:'Promote candidate'})).toBeDisabled();
  await panel.getByLabel('Confirm candidate release UID').fill(target!);
+ await page.setViewportSize({width:1440,height:900});
+ await page.screenshot({path:info.outputPath('promotion-review-desktop.png'),fullPage:true});
  await page.setViewportSize({width:390,height:800});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  expect((await new AxeBuilder({page}).analyze()).violations).toEqual([]);
