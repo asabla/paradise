@@ -201,3 +201,8 @@ main dd { overflow-wrap: anywhere; }
 .workspace code { overflow-wrap: anywhere; }
 .workspace .condition { border-top: 1px solid var(--paradise-border); padding-block: var(--paradise-space-md); overflow-wrap: anywhere; }
 .workspace .condition p { margin: var(--paradise-space-xs) 0 0; }
+.workspace .project-choice { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--paradise-space-md); border-top: 1px solid var(--paradise-border); padding-block: var(--paradise-space-lg); text-decoration: none; color: var(--paradise-text); }
+.workspace .project-choice strong, .workspace .project-choice small { display: block; overflow-wrap: anywhere; }
+.workspace .project-choice small { color: var(--paradise-text-muted); }
+.workspace .project-choice:hover strong { text-decoration: underline; color: var(--paradise-accent); }
+.workspace .project-icon { display: grid; place-items: center; min-width: var(--paradise-size-control); min-height: var(--paradise-size-control); background: var(--paradise-surface-muted); border-radius: var(--paradise-radius-control); color: var(--paradise-accent); }

@@ -21,6 +21,7 @@ type projectPage struct {
 	Total, Ready, NotReady, Pending                                           int
 	Definition                                                                contract.Manifest
 	Observation                                                               project.StatusSnapshot
+	ProjectNames                                                              []string
 }
 
 var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html", "static/deployment.html"))
@@ -44,8 +45,14 @@ func renderProject(w http.ResponseWriter, status int, data projectPage) {
 func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *Publish, runProject string) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", reference(true))
-	mux.HandleFunc("GET /projects", func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET /projects", verifier.Authenticated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		page := projectPage{Title: "Open a project"}
+		names, err := agents.Policy.AccessibleProjects(r.Context())
+		if err != nil {
+			projectError(w, page, err)
+			return
+		}
+		page.ProjectNames = names
 		if r.URL.Query().Has("project") {
 			name := r.URL.Query().Get("project")
 			if len(validation.IsDNS1123Label(name)) != 0 {
@@ -57,7 +64,7 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 			return
 		}
 		renderProject(w, 200, page)
-	})
+	})))
 	pages := http.NewServeMux()
 	if publish != nil {
 		publish.register(pages, agents)

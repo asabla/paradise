@@ -1,9 +1,13 @@
 {{define "content"}}
 {{if not .Project}}
-<p class="intro">Choose the project you have been granted access to. Your signed-in account determines what you can see and do.</p>
+<p class="intro">Choose a workspace using your current signed-in project assignments.</p>
 <section class="panel project-picker" aria-labelledby="project-picker-title">
-<h2 id="project-picker-title">Project workspace</h2>
-<form action="/projects" method="get" class="filters"><label>Project name<input required name="project" maxlength="63" autocomplete="off"></label><button class="primary">Open project</button></form>
+<h2 id="project-picker-title">Your projects</h2>
+{{if not .Message}}
+{{range .ProjectNames}}
+<a class="project-choice" href="/projects/{{.}}/overview"><span class="project-icon" aria-hidden="true">◇</span><span><strong>{{.}}</strong><small>Open workspace</small></span><span aria-hidden="true">›</span></a>
+{{else}}<p>No project access is assigned to your account. Contact your project administrator.</p>{{end}}
+{{end}}
 </section>
 {{else}}
 <p class="breadcrumbs"><a href="/projects">Projects</a> / <a href="/projects/{{.Project}}/overview">{{.Project}}</a>{{if .Agent}} / <a href="/projects/{{.Project}}/agents">Agents</a> / {{.Agent}}{{end}}</p>
