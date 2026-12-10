@@ -153,7 +153,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: project-portal-visual-review
-          path: quality/test-results/project-live-*/**/*.png
+          path: |
+            quality/test-results/project-live-*/**/*.png
+            quality/portal-artifacts/workbench/**/*.png
           if-no-files-found: ignore
       - name: Verify project provisioning, storage quotas and network boundaries
         run: ./scripts/test-project-isolation

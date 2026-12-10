@@ -11,7 +11,9 @@ SELECT current_database()=:'project_database' AND paradise_routing.project_name(
  \quit 3
 \endif
 
-CREATE INDEX runs_owner ON paradise_trace.runs(issuer,subject,run_id);
+-- Subject is length-bounded; do not index the potentially long issuer.
+-- The query still matches both exact verified identity fields.
+CREATE INDEX runs_owner ON paradise_trace.runs(subject,run_id);
 CREATE TABLE paradise_trace.directory_reads (
  request_id uuid PRIMARY KEY, actor_issuer text NOT NULL, actor_subject text NOT NULL,
  directory text NOT NULL CHECK(directory IN ('runs','sessions')),

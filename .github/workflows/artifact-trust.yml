@@ -92,5 +92,12 @@ jobs:
           PARADISE_ADMISSION_CLUSTER: 'true'
           PARADISE_ROLLBACK_BROWSER: '1'
           PARADISE_SIGNED_JOURNEY: ${{ inputs.framework }}
+      - name: Retain candidate portal visual review
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: candidate-portal-visual-review
+          path: quality/portal-artifacts/promotion/**/*.png
+          if-no-files-found: ignore
       - if: always()
         run: k3d cluster delete paradise-admission-test

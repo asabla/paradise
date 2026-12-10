@@ -18,7 +18,7 @@ exercise_promotion(){
  expect_promotion_error 'permission denied for function' sql promote_api rollback_test -c "SELECT paradise_gate.promote('$agent','$r2','$w2',1,'$image2','$proof2','$decision')"
  expect_promotion_error 'permission denied for table' sql promote_api rollback_test -c 'TABLE paradise_gate.decisions'
  if [[ ${PARADISE_ROLLBACK_BROWSER:-} == 1 ]]; then
-   (cd quality && PARADISE_PROMOTION_FIXTURE="$tmp" PARADISE_PROMOTION_TARGET="$r2" npx --no-install playwright test promotion-live.spec.ts)
+   (cd quality && PARADISE_PROMOTION_FIXTURE="$tmp" PARADISE_PROMOTION_TARGET="$r2" npx --no-install playwright test promotion-live.spec.ts --output portal-artifacts/promotion)
  else
    curl -fsS --retry 6 --retry-connrefused --config "$tmp/submit-token.curl" --json '{"action":"approve","reference":"fixture-review"}' "http://127.0.0.1:13732/v1/projects/alpha/release-gates/$decision/reviews"
    test "$(post_promotion http://127.0.0.1:13731 "$tmp/promotion.json")" = 200
