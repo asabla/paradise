@@ -1,5 +1,5 @@
 {{- include "paradise.portal.validate" . }}
-{{- $portal := .Values.api.portal }}
+{{- $portal := .Values.api.portal | default dict }}
 {{- $readers := dict "run" $portal.runReaderDSNSecret "checkpoint" $portal.checkpointReaderDSNSecret }}
 {{- range $component := list "controller" "api" }}
 ---

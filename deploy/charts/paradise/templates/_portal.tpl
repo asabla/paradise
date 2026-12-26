@@ -1,5 +1,5 @@
 {{- define "paradise.portal.validate" -}}
-{{- $portal := .Values.api.portal -}}
+{{- $portal := .Values.api.portal | default dict -}}
 {{- $reader := or $portal.runReaderDSNSecret $portal.checkpointReaderDSNSecret -}}
 {{- if and (not $portal.enabled) (or $reader $portal.workbenchMapConfigMap $portal.databaseCAConfigMap $portal.project) -}}
 {{- fail "api.portal.enabled is required for portal configuration" -}}
