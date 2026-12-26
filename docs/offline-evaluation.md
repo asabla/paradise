@@ -1,5 +1,9 @@
 # Run an offline candidate evaluation
 
+The [verified release tools bundle](candidate-publication.md) includes the
+Job controller, observer binary and designated gate review service for the
+same source revision.
+
 The trusted Go evaluation controller creates an indexed Kubernetes Job. Each Pod runs one case against the exact signed candidate image on its runtime v1 job endpoint, with a separate local Keycloak test realm and observer. The candidate must accept the reference runtime arguments and the job capability. The observer sends only the case input. The deterministic evaluator compares its result with the versioned rubric outside the candidate Pod. A named `environment.definition.resultField` can select one top-level field from a structured result before comparison.
 
 Use a dedicated namespace labeled `agents.paradise.dev/evaluation=offline` with restricted Pod Security, an enforcing CNI, namespace-wide ingress and egress denial, and an effective quota for both Pods and Jobs. Only infrastructure operators may change its configuration or schedule work there. Provide a tokenless `paradise-eval` service account. Keep production credentials and integrations out of the namespace.

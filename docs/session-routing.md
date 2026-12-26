@@ -36,8 +36,9 @@ plane callers. Kubernetes observations and verification happen in those callers.
 
 ## Stage and observe a Kubernetes service
 
-Build the worker command with `go build ./cmd/paradise-release-worker`. Use a
-trusted project operator's Kubernetes context. The source Agent and
+Use `paradise-release-worker` from the [verified release tools bundle](candidate-publication.md)
+or build it with `go build ./cmd/paradise-release-worker`. Use a trusted project
+operator's Kubernetes context. The source Agent and
 AgentRelease must exist in the same project namespace. Retain the returned
 worker UID when registering the route.
 
@@ -65,8 +66,9 @@ operator's request record before retrying readiness or registering a route.
 ## Register, promote and resolve a session
 
 Install `config/routing/instances-v1.sql` after the initial routing migration
-with the same project, database, operator and router role settings. Build the
-trusted control-plane command with `go build ./cmd/paradise-route`.
+with the same project, database, operator and router role settings. Use
+`paradise-route` from the verified release tools bundle or build it with
+`go build ./cmd/paradise-route`.
 
 ```sh
 route=(./paradise-route --context "$KUBE_CONTEXT" --project "$PROJECT"
