@@ -10,11 +10,27 @@ mkdir "$out"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 epoch=$(git show -s --format=%ct HEAD)
+revision=$(git rev-parse HEAD)
+operator_commands=(paradise-admission paradise-eval-case paradise-eval-job paradise-gate-review
+  paradise-package paradise-release-worker paradise-route)
+operator_packages=("${operator_commands[@]/#/.\/cmd\/}")
 for arch in amd64 arm64; do
   name="paradise-linux-$arch"
   CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -mod=readonly -trimpath -buildvcs=true -o "$out/$name" ./cmd/paradise
-  go version -m "$out/$name" | grep -F "vcs.revision=$(git rev-parse HEAD)" >/dev/null
+  go version -m "$out/$name" | grep -F "vcs.revision=$revision" >/dev/null
   syft "file:$out/$name" --source-name "$name" --source-version "$version" -q -o "spdx-json=$out/$name.spdx.json"
+
+  tools="$tmp/linux-$arch/paradise-release-tools"
+  mkdir -p "$tools"
+  CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -mod=readonly -trimpath -buildvcs=true -o "$tools/" "${operator_packages[@]}"
+  cp LICENSE "$tools/"
+  for command in "${operator_commands[@]}"; do
+    go version -m "$tools/$command" | grep -F "vcs.revision=$revision" >/dev/null
+  done
+  name="paradise-release-tools-linux-$arch"
+  syft "dir:$tools" --source-name "$name" --source-version "$version" -q -o "spdx-json=$out/$name.spdx.json"
+  tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner -C "$(dirname "$tools")" \
+    -cf - paradise-release-tools | gzip -n > "$out/$name.tgz"
 done
 "$out/paradise-linux-amd64" validate internal/contract/testdata/v1alpha1/document-assistant.json >/dev/null
 helm package deploy/charts/paradise --version "$version" --app-version "$version" --destination "$tmp" >/dev/null
@@ -23,4 +39,4 @@ tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner -C "$tmp" 
 helm show chart "$out/paradise-$version.tgz" | grep -Fx "version: $version" >/dev/null
 syft "dir:$tmp/paradise" --source-name paradise-chart --source-version "$version" -q -o "spdx-json=$out/paradise-chart.spdx.json"
 git archive --prefix=paradise/ HEAD LICENSE config deploy/gitops docs | gzip -n > "$out/paradise-installation.tgz"
-printf '%s\n' "$(git rev-parse HEAD)" > "$out/SOURCE_REVISION"
+printf '%s\n' "$revision" > "$out/SOURCE_REVISION"
