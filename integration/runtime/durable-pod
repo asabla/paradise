@@ -76,12 +76,31 @@ check_portal_checkpoint_history() (
   grep -F 'Recovered revision 1 in a new runtime' "$tmp/checkpoint-history"
   grep -F 'First checkpoint' "$tmp/checkpoint-history"
   grep -F "$expected_run" "$tmp/checkpoint-history"
-  if grep -F 'retained-turn' "$tmp/checkpoint-history"; then return 1; fi
+  if grep -Fq 'retained-turn' "$tmp/checkpoint-history"; then
+    echo 'checkpoint history contained a checkpoint payload' >&2
+    return 1
+  fi
   jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/worker.token" > "$tmp/worker.curl"
   curl -fsS --config "$tmp/worker.curl" "$endpoint" >"$tmp/foreign-checkpoint-history"
-  grep -F 'No checkpoint history is available for this session and account.' "$tmp/foreign-checkpoint-history"
-  if grep -F "$expected_run" "$tmp/foreign-checkpoint-history"; then return 1; fi
+  if ! grep -F 'No checkpoint history is available for this session and account.' "$tmp/foreign-checkpoint-history"; then
+    echo 'the other project operator did not receive the empty history state' >&2
+    sed -n '/id="checkpoints-heading"/,/<\/section>/p' "$tmp/foreign-checkpoint-history" >&2
+    return 1
+  fi
+  if grep -Fq "$expected_run" "$tmp/foreign-checkpoint-history"; then
+    echo 'another project operator received the owner run ID' >&2
+    return 1
+  fi
   jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/alice.token" > "$tmp/alice.curl"
-  test "$(curl -sS --config "$tmp/alice.curl" -o /dev/null -w '%{http_code}' "$endpoint")" = 403
-  test "$(curl -sS --config "$tmp/bob.curl" -o /dev/null -w '%{http_code}' "$endpoint&checkpointCursor=invalid")" = 400
+  local status
+  status=$(curl -sS --config "$tmp/alice.curl" -o /dev/null -w '%{http_code}' "$endpoint")
+  if [[ $status != 403 ]]; then
+    echo "expected project viewer status 403, got $status" >&2
+    return 1
+  fi
+  status=$(curl -sS --config "$tmp/bob.curl" -o /dev/null -w '%{http_code}' "$endpoint&checkpointCursor=invalid")
+  if [[ $status != 400 ]]; then
+    echo "expected invalid history cursor status 400, got $status" >&2
+    return 1
+  fi
 )
