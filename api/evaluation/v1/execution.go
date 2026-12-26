@@ -33,3 +33,17 @@ func ExecutionInputs(bundle io.Reader) (Receipt, []ExecutionInput, error) {
 	}
 	return p.receipt, inputs, nil
 }
+
+// ExpectationDigests identifies expected values in dataset order without exposing
+// the values themselves. It is used only by the trusted evidence publisher.
+func ExpectationDigests(bundle io.Reader) ([]string, error) {
+	p, err := parseInputs(bundle)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(p.dataset.Cases))
+	for i, entry := range p.dataset.Cases {
+		out[i] = digest(entry.Expected)
+	}
+	return out, nil
+}

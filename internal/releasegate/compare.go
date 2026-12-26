@@ -154,3 +154,37 @@ func Compare(p Policy, candidate, baseline evaljob.Run) (Verdict, error) {
 	}
 	return v, nil
 }
+
+// CaseComparison is a content-free exact-string score and its evidence.
+type CaseComparison struct {
+	Case            string `json:"case"`
+	Expected        string `json:"expected"`
+	CandidateOutput string `json:"candidateOutput"`
+	BaselineOutput  string `json:"baselineOutput"`
+	CandidatePassed bool   `json:"candidatePassed"`
+	BaselinePassed  bool   `json:"baselinePassed"`
+}
+
+// CaseComparisons is called after Compare has verified the executions and
+// their compatibility. A blocked but comparable evaluation can still explain
+// its scores. An incomplete or incompatible execution has no comparison.
+func (v Verdict) CaseComparisons(candidate, baseline evaljob.Run, expected []string) ([]CaseComparison, error) {
+	out := []CaseComparison{}
+	if v.Reason == "incomplete_execution" || v.Reason == "incompatible_baseline" {
+		return out, nil
+	}
+	if v.Cases == 0 || len(expected) != v.Cases || len(candidate.Results.Cases) != v.Cases || len(baseline.Results.Cases) != v.Cases {
+		return nil, errors.New("case evidence does not match the gate verdict")
+	}
+	for i, c := range candidate.Results.Cases {
+		b := baseline.Results.Cases[i]
+		label := c.Case
+		if !displayCase.MatchString(label) {
+			label = fmt.Sprintf("Case %d", i+1)
+		}
+		out = append(out, CaseComparison{label, expected[i], c.OutputDigest, b.OutputDigest, c.Status == "pass", b.Status == "pass"})
+	}
+	return out, nil
+}
+
+var displayCase = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`)

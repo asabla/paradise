@@ -117,6 +117,26 @@ Send a `PromotionRequest` JSON body. Use the exact new candidate release, worker
 | 422 | `WorkspaceError` Signature or provenance verification failed. |
 | 503 | The project policy or storage is unavailable. |
 
+## `GET /v1/projects/{project}/agents/{agent}/promotion/comparisons/{decision}`
+
+Read the recorded per-case scores and evidence fingerprints for a current candidate decision.
+
+| Parameter | Location | Meaning |
+| --- | --- | --- |
+| `project` | path | Administrator-configured project name. |
+| `agent` | path | Name of the Agent in the authorized project. |
+| `decision` | path | Exact current candidate gate decision ID. |
+
+| HTTP status | Response |
+| --- | --- |
+| 200 | `GateCaseComparisons` Recorded case comparisons. An empty array indicates incompatible or incomplete evidence. Null indicates no comparison for this current candidate. |
+| 400 | The page request is invalid. |
+| 401 | A valid API access token is required. |
+| 403 | The caller has no project grant for this operation. |
+| 404 | The Agent does not exist in the authorized project. |
+| 409 | `WorkspaceError` The observed release or gate changed. |
+| 503 | The project policy or storage is unavailable. |
+
 ## `GET /v1/projects/{project}/agents/{agent}/releases`
 
 List immutable release records for the current Agent UID in the authorized project.

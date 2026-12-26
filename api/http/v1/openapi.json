@@ -1131,6 +1131,60 @@
           "description": "Use the exact new candidate release, worker and gate decision for the observed routing revision."
         }
       }
+    },
+    "/v1/projects/{project}/agents/{agent}/promotion/comparisons/{decision}": {
+      "get": {
+        "operationId": "readCandidateComparison",
+        "summary": "Read the recorded per-case scores and evidence fingerprints for a current candidate decision.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/project"
+          },
+          {
+            "$ref": "#/components/parameters/agent"
+          },
+          {
+            "$ref": "#/components/parameters/decision"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recorded case comparisons. An empty array indicates incompatible or incomplete evidence. Null indicates no comparison for this current candidate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateCaseComparisons"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "description": "The observed release or gate changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/503"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1142,6 +1196,16 @@
       }
     },
     "parameters": {
+      "decision": {
+        "name": "decision",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "description": "Exact current candidate gate decision ID."
+      },
       "project": {
         "name": "project",
         "in": "path",
@@ -1335,6 +1399,45 @@
       }
     },
     "schemas": {
+      "GateCaseComparisons": {
+        "type": "array",
+        "maxItems": 1000,
+        "items": {
+          "type": "object",
+          "required": [
+            "case",
+            "expected",
+            "candidateOutput",
+            "baselineOutput",
+            "candidatePassed",
+            "baselinePassed"
+          ],
+          "properties": {
+            "case": {
+              "type": "string"
+            },
+            "expected": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "candidateOutput": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "baselineOutput": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "candidatePassed": {
+              "type": "boolean"
+            },
+            "baselinePassed": {
+              "type": "boolean"
+            }
+          }
+        },
+        "nullable": true
+      },
       "Principal": {
         "type": "object",
         "properties": {

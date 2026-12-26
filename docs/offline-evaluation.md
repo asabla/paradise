@@ -37,6 +37,19 @@ Install `config/routing/gates-v1.sql` as the project database owner after the ro
 
 To record a decision, give the trusted evaluation process `--gate-database` pointing to its own login file, plus `--project`, `--agent-uid`, `--release-uid`, `--worker-uid` and `--revision`. It returns a decision UUID for collected evidence, including blocked decisions. A recorded decision binds the candidate and provenance digests, both evaluation evidence digests, Job UIDs, current routing revision and policy epoch.
 
+To show the per-case comparison in the portal, apply the additive
+`config/routing/gate-comparisons-v1.sql` migration after the promotion portal
+migration. Supply the same `project_name`, `project_database`,
+`evaluator_role` and `promotion_role`. Add `--gate-case-comparisons` to the
+trusted evaluator's `gate` command with `--gate-database`. The case results
+and decision commit together. Recollect the exact evidence to add a comparison
+to an older decision whose routing revision and policy are still current.
+Raw inputs and answers stay in the offline evaluation environment. Each row
+reports the baseline and candidate pass/fail scores, the expected value
+fingerprint and both output fingerprints. Case IDs outside the display format
+use their one-based case number. Comparisons are absent for incompatible or
+incomplete evidence.
+
 Run `paradise-gate-review` with the project name, site Keycloak issuer and audience, project policy and the dedicated review database connection file. Supply `--tls-cert-file` and `--tls-key-file` on a network listener. A verified project operator who is also designated by the database owner can send `{"action":"override","reference":"CHANGE-55"}` to `POST /v1/projects/{project}/release-gates/{decision}/reviews`. Supported actions are approve, reject and override. The reference identifies the operator's change record. Approval satisfies ordinary review. Override requires a reviewable regression and the explicit override grant. A rejected or hard-blocked decision cannot promote.
 
 Use `paradise-route` with the existing signed worker and readiness checks and pass `--gate-decision <uuid>` before `promote`. The database checks the exact worker, artifact, proof, revision, review and current policy before updating the route and recording the promotion in the same transaction. The previous release keeps its active sessions. A retry of the same accepted decision can confirm the current revision. A stale decision cannot restore older traffic.
