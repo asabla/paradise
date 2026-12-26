@@ -1,0 +1,96 @@
+# Exercise Helm mounting the portal's independent reader credentials into the API.
+portal_sql() {
+  local role=$1 db=$2
+  shift 2
+  "${k[@]}" exec -i postgres-fixture-0 -- psql -X -v ON_ERROR_STOP=1 -AtqU "$role" -d "$db" "$@"
+}
+
+prepare_portal_data() {
+  local runs_password history_password sql_owner_id
+  runs_password=$(openssl rand -hex 32)
+  history_password=$(openssl rand -hex 32)
+  printf "CREATE ROLE portal_runs LOGIN PASSWORD '%s'; CREATE ROLE portal_history LOGIN PASSWORD '%s';\n" "$runs_password" "$history_password" | admin
+  for role in owner writer operator router ingress feedback; do
+    admin -c "CREATE ROLE portal_$role LOGIN"
+  done
+  admin -c 'CREATE DATABASE portal_state OWNER portal_owner'
+  local migration=(-v project_name=alpha -v project_database=portal_state -v writer_role=portal_writer
+    -v operator_role=portal_operator -v router_role=portal_router -v ingress_role=portal_ingress
+    -v reader_role=portal_runs -v feedback_role=portal_feedback)
+  for file in config/state/v1.sql config/routing/{v1,instances-v1}.sql config/telemetry/{runs-v1,inspection-v1}.sql config/evaluation/{feedback-v1,run-page-v1,discovery-v1}.sql; do
+    portal_sql portal_owner portal_state "${migration[@]}" < "$file"
+  done
+  portal_sql portal_owner portal_state -v project_name=alpha -v project_database=portal_state -v writer_role=portal_writer \
+    -v reader_role=portal_history < config/state/runtime-history-v1.sql
+
+  portal_session=$(cat /proc/sys/kernel/random/uuid)
+  portal_run=$(cat /proc/sys/kernel/random/uuid)
+  local release=87056157-fda1-4bec-b047-2cd7a07d61a8
+  local worker=abb8fb43-568c-4a08-a07f-466a2ce7cb36
+  local process=75a88cb8-823f-4882-9087-2e4156ac4071
+  portal_sql portal_operator portal_state -v a="$owner" -v r="$release" -v w="$worker" <<'SQL'
+SELECT paradise_routing.stage(:'a',:'r',:'w');
+SELECT paradise_routing.promote(:'a',:'r',:'w',0);
+SQL
+  portal_sql portal_router portal_state -v a="$owner" -v r="$release" -v w="$worker" -v s="$portal_session" \
+    -v run="$portal_run" -v issuer="$issuer" -v sub="$subject" <<'SQL'
+SELECT paradise_routing.bind_session(:'a',:'s');
+SELECT paradise_routing.pin_instance(:'a',:'s',:'r',:'w','container://fixture');
+SELECT paradise_trace.record_run(:'a',:'s',:'w','container://fixture',:'run',:'issuer',:'sub');
+SQL
+  portal_sql portal_owner portal_state -c 'INSERT INTO paradise_trace.inspection_policy(span_seconds,audit_seconds,spans_per_minute) VALUES(3600,3600,10)'
+  portal_sql portal_ingress portal_state -v run="$portal_run" -v issuer="$issuer" -v sub="$subject" <<'SQL'
+SELECT paradise_trace.keep_span(:'run',:'issuer',:'sub',root_span,'runtime',100,200,NULL)
+FROM paradise_trace.lookup_run(:'run',:'issuer',:'sub');
+SQL
+  sql_owner_id=$(jq -cnj --arg i "$issuer" --arg s "$subject" '[$i,$s]' | sha256sum | cut -d' ' -f1)
+  portal_sql portal_writer portal_state -v run="$portal_run" -v owner_id="$sql_owner_id" -v session="$portal_session" \
+    -v release="$release" -v process="$process" <<'SQL'
+SELECT paradise_state.append_runtime_checkpoint('runtime-v1:'||repeat('0',64),:'run',0,
+  convert_to('"private-checkpoint-fixture"','UTF8'),:'owner_id',:'session',:'release',:'process');
+SQL
+  printf 'postgresql://portal_runs:%s@postgres-fixture/portal_state?sslmode=verify-full&sslrootcert=/etc/paradise/portal/database-ca/ca.crt' "$runs_password" > "$tmp/run-reader-dsn"
+  printf 'postgresql://portal_history:%s@postgres-fixture/portal_state?sslmode=verify-full&sslrootcert=/etc/paradise/portal/database-ca/ca.crt' "$history_password" > "$tmp/history-reader-dsn"
+  "${k[@]}" create secret generic run-reader --from-file=dsn="$tmp/run-reader-dsn"
+  "${k[@]}" create secret generic history-reader --from-file=dsn="$tmp/history-reader-dsn"
+  printf '%s\n' '{"projects":{"alpha":["installed-worker"]}}' > "$tmp/workbenches.json"
+  "${k[@]}" create configmap workbench-map --from-file="$tmp/workbenches.json"
+
+  local render=(helm template core "$chart" -n "$infra" -f "$tmp/values.json" --kube-version 1.37.3)
+  reject_portal_values() {
+    local expected=$1
+    shift
+    if "${render[@]}" "$@" > "$tmp/helm-rejection" 2>&1; then
+      echo "invalid portal values rendered successfully" >&2
+      return 1
+    fi
+    grep -F "$expected" "$tmp/helm-rejection" >/dev/null
+  }
+  reject_portal_values 'api.portal.enabled is required' --set api.portal.workbenchMapConfigMap=workbench-map
+  reject_portal_values 'api.portal.project is required' --set api.portal.enabled=true --set api.portal.runReaderDSNSecret=run-reader
+  reject_portal_values 'require distinct Secrets' --set api.portal.enabled=true --set api.portal.project=alpha \
+    --set api.portal.runReaderDSNSecret=history-reader --set api.portal.checkpointReaderDSNSecret=history-reader
+
+  jq '.api.portal={enabled:true,project:"alpha",runReaderDSNSecret:"run-reader",checkpointReaderDSNSecret:"history-reader",
+    databaseCAConfigMap:"database-ca",workbenchMapConfigMap:"workbench-map"}' "$tmp/mutations.json" > "$tmp/portal-values.json"
+  mv "$tmp/portal-values.json" "$tmp/mutations.json"
+}
+
+check_installed_portal() {
+  local origin="https://$api:18443"
+  test "$("${curl_api[@]}" -sS -o /dev/null -w '%{http_code}' "$origin/projects")" = 401
+  "${curl_api[@]}" -fsS -H "@$tmp/auth-header" "$origin/projects/alpha/runs" > "$tmp/portal-runs"
+  grep -F "$portal_run" "$tmp/portal-runs" >/dev/null
+  "${curl_api[@]}" -fsS -H "@$tmp/auth-header" "$origin/projects/alpha/runs/$portal_run" > "$tmp/portal-run"
+  grep -F "$portal_session" "$tmp/portal-run" >/dev/null
+  "${curl_api[@]}" -fsS -H "@$tmp/auth-header" "$origin/projects/alpha/sessions?session=$portal_session" > "$tmp/portal-history"
+  grep -F 'First checkpoint' "$tmp/portal-history" >/dev/null
+  grep -F "$portal_run" "$tmp/portal-history" >/dev/null
+  if grep -Fq 'private-checkpoint-fixture' "$tmp/portal-history"; then
+    echo 'checkpoint history contained a checkpoint payload' >&2
+    return 1
+  fi
+  "${curl_api[@]}" -fsS -H "@$tmp/auth-header" "$origin/projects/alpha/agents/installed-worker/test" > "$tmp/portal-workbench"
+  grep -F 'data-workbench="/workbench/runtime/alpha/installed-worker"' "$tmp/portal-workbench" >/dev/null
+  test "$(kubectl auth can-i get secrets --as="system:serviceaccount:$infra:core-api" -n "$infra" || true)" = no
+}

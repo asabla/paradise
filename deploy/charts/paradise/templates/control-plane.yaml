@@ -1,3 +1,6 @@
+{{- include "paradise.portal.validate" . }}
+{{- $portal := .Values.api.portal }}
+{{- $readers := dict "run" $portal.runReaderDSNSecret "checkpoint" $portal.checkpointReaderDSNSecret }}
 {{- range $component := list "controller" "api" }}
 ---
 apiVersion: apps/v1
@@ -41,6 +44,18 @@ spec:
             - --project-policy=/etc/paradise/policy/projects.json
             - --tls-cert-file=/etc/paradise/tls/tls.crt
             - --tls-key-file=/etc/paradise/tls/tls.key
+            {{- if $portal.enabled }}
+            - --portal
+            {{- range $feature, $secret := $readers }}
+            {{- if $secret }}
+            - {{ printf "--portal-%s-project=%s" $feature $portal.project | quote }}
+            - {{ printf "--portal-%s-reader=/etc/paradise/portal/%s/dsn" $feature $feature | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if $portal.workbenchMapConfigMap }}
+            - --portal-workbench-map=/etc/paradise/portal/workbenches/workbenches.json
+            {{- end }}
+            {{- end }}
             {{- if or $.Values.api.enableWorkspaces $.Values.api.enableRetirement }}
             - --audit-dsn-file=/etc/paradise/audit/dsn
             {{- end }}
@@ -63,6 +78,17 @@ spec:
             - {name: audit-ca, mountPath: /etc/paradise/audit-ca, readOnly: true}
             {{- end }}
             {{- end }}
+            {{- range $feature, $secret := $readers }}
+            {{- if $secret }}
+            - {name: portal-{{ $feature }}, mountPath: /etc/paradise/portal/{{ $feature }}, readOnly: true}
+            {{- end }}
+            {{- end }}
+            {{- if $portal.databaseCAConfigMap }}
+            - {name: portal-database-ca, mountPath: /etc/paradise/portal/database-ca, readOnly: true}
+            {{- end }}
+            {{- if $portal.workbenchMapConfigMap }}
+            - {name: portal-workbenches, mountPath: /etc/paradise/portal/workbenches, readOnly: true}
+            {{- end }}
             - {name: tls, mountPath: /etc/paradise/tls, readOnly: true}
             - {name: policy, mountPath: /etc/paradise/policy, readOnly: true}
             {{- if $.Values.api.issuerCAConfigMap }}
@@ -74,6 +100,17 @@ spec:
         {{- if $.Values.api.auditCAConfigMap }}
         - {name: audit-ca, configMap: {name: {{ $.Values.api.auditCAConfigMap | quote }}, items: [{key: ca.crt, path: ca.crt}]}}
         {{- end }}
+        {{- end }}
+        {{- range $feature, $secret := $readers }}
+        {{- if $secret }}
+        - {name: portal-{{ $feature }}, secret: {secretName: {{ $secret | quote }}, items: [{key: dsn, path: dsn}]}}
+        {{- end }}
+        {{- end }}
+        {{- if $portal.databaseCAConfigMap }}
+        - {name: portal-database-ca, configMap: {name: {{ $portal.databaseCAConfigMap | quote }}, items: [{key: ca.crt, path: ca.crt}]}}
+        {{- end }}
+        {{- if $portal.workbenchMapConfigMap }}
+        - {name: portal-workbenches, configMap: {name: {{ $portal.workbenchMapConfigMap | quote }}, items: [{key: workbenches.json, path: workbenches.json}]}}
         {{- end }}
         - {name: tls, secret: {secretName: {{ $.Values.api.tlsSecret | quote }}}}
         - {name: policy, configMap: {name: {{ $.Values.api.projectPolicyConfigMap | quote }}}}

@@ -90,6 +90,7 @@ forward=$!
 curl_api=(curl --noproxy '*' --cacert "$tmp/ca.crt" --resolve "$api:18443:127.0.0.1")
 "${curl_api[@]}" --retry 8 --retry-connrefused -fsS "https://$api:18443/readyz"
 test "$("${curl_api[@]}" -s -o /dev/null -w '%{http_code}' "https://$api:18443/v1/projects/alpha/agents")" = 401
+test "$("${curl_api[@]}" -sS -o /dev/null -w '%{http_code}' "https://$api:18443/projects")" = 404
 workload=$(kubectl -n paradise-local get deploy document-assistant -o jsonpath='{.spec.template.spec.containers[0].image}')
 jq --arg img "$workload" '.metadata.name="installed-worker"|.spec.image=$img' internal/contract/testdata/v1alpha1/document-assistant.json | "${p[@]}" create -f -
 "${p[@]}" wait --for=condition=Ready agent/installed-worker --timeout=3m
@@ -103,7 +104,7 @@ test "$("${k[@]}" get deploy core-api -o jsonpath='{.spec.template.spec.containe
 test "$("${k[@]}" get deploy core-controller -o jsonpath='{.metadata.uid}')" = "$ctrl_uid"
 test "$("${p[@]}" get deploy installed-worker -o jsonpath='{.metadata.ownerReferences[0].uid}')" = "$owner"
 # Upgrade the original release against a separate, TLS-only PostgreSQL installation.
-integration/sandbox/postgres-tls "$infra" "$tmp" audit
+integration/sandbox/postgres-tls "$infra" "$tmp" upgrade
 integration/sandbox/start-postgres "$infra" "$tmp"
 admin(){ "${k[@]}" exec -i postgres-fixture-0 -- psql -X -v ON_ERROR_STOP=1 -AtqU postgres -d postgres "$@"; }
 writer_password=$(openssl rand -hex 32)
@@ -114,6 +115,8 @@ printf 'postgresql://audit_writer:%s@postgres-fixture/postgres?sslmode=verify-fu
 "${k[@]}" create secret generic audit-login --from-file=dsn="$tmp/dsn"
 if helm template core "$chart" -n "$infra" -f "$tmp/values.json" --kube-version 1.37.3 --set api.enableWorkspaces=true >/dev/null 2>&1; then exit 1; fi
 jq '.api += {enableWorkspaces:true,enableRetirement:true,auditDSNSecret:"audit-login",auditCAConfigMap:"database-ca"}' "$tmp/values.json" > "$tmp/mutations.json"
+source integration/upgrade/portal
+prepare_portal_data
 helm upgrade core "$chart" -n "$infra" -f "$tmp/mutations.json" --wait --timeout 5m
 kill "$forward" 2>/dev/null || true
 wait "$forward" 2>/dev/null || true
@@ -124,6 +127,7 @@ session=$(cat /proc/sys/kernel/random/uuid)
 "${curl_api[@]}" --retry 8 --retry-connrefused -fsS -X PUT -H "@$tmp/auth-header" "https://$api:18443/v1/projects/alpha/workspaces/$session" |
   jq -e '.uid!="" and .desired=="Running"' >/dev/null
 test "$(admin -c "SELECT count(DISTINCT result) FROM paradise_audit.lifecycle_events WHERE agent='ws-$session' AND operation='workspace.create' AND result IN ('received','accepted')")" = 2
+check_installed_portal
 test "$(kubectl auth can-i create agentretirements --as="system:serviceaccount:$infra:core-api" -n "$project_ns")" = yes
 test "$(kubectl auth can-i delete agents --as="system:serviceaccount:$infra:core-controller" -n "$project_ns")" = yes
 recover_provider
@@ -134,5 +138,5 @@ test -z "$("${p[@]}" get role paradise-project-controller paradise-project-api -
 test "$("${p[@]}" get agent installed-worker -o jsonpath='{.metadata.uid}')" = "$owner"
 test "$(kubectl get crd agents.agents.paradise.dev -o jsonpath='{.metadata.uid}')" = "$crd"
 "${k[@]}" get secret public-api-tls >/dev/null
-"${k[@]}" get secret audit-login >/dev/null
+"${k[@]}" get secret audit-login run-reader history-reader >/dev/null
 test "$(admin -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE agent='ws-$session'")" = 2

@@ -27,6 +27,42 @@ For Argo CD, render `deploy/gitops/application.yaml.tmpl` with site values and a
 
 The catalog and base controller can run without a database. To enable mutations, provision an existing PostgreSQL database with the audit migrations in `config/audit`, an explicit retention duration, and a restricted audit writer. Set `api.auditDSNSecret` to an infrastructure Secret with a `dsn` key containing that writer’s connection string. Use `sslmode=verify-full` for remote databases. For private PKI set `api.auditCAConfigMap` and use `sslrootcert=/etc/paradise/audit-ca/ca.crt` in the DSN. Set `api.enableWorkspaces` to accept project workspace requests, and install the OpenShell worker separately to fulfill them. Set `api.enableRetirement` to authorize retirement requests and enable the controller to process them. Each switch grants only its corresponding namespaced permissions. Restart the API Deployment after rotating the writer credential. Checkpoints, routing and OpenShell use their own project database roles, TLS and storage policies. Install the trusted sandbox gateway, local inference or observability separately when needed. The chart creates no external accounts or database credentials. Apply the artifact admission and tenant policies before admitting untrusted application images.
 
+## Enable the project portal
+
+Set `api.portal.enabled: true` to serve the signed-in project pages from the
+existing API Service. Put the Service behind your authenticated HTTPS gateway
+and route `/projects` and the portal's static resources as described in the
+[portal guide](project-portal.md). Users keep the same project assignments and
+API audience. Existing workspace lifecycle settings also apply to the portal.
+
+Add only the integrations that the site has configured. Use the same logical
+project name as in `projects.json` for the two database readers.
+
+```yaml
+api:
+  portal:
+    enabled: true
+    project: alpha
+    runReaderDSNSecret: alpha-run-reader
+    checkpointReaderDSNSecret: alpha-checkpoint-reader
+    databaseCAConfigMap: database-ca
+    workbenchMapConfigMap: workbench-map
+```
+
+Each reader Secret lives in the infrastructure namespace and provides a
+`dsn` key. Provision separate project logins and apply the migrations for
+[retained run inspection](run-explorer.md) and
+[checkpoint history](checkpoint-storage.md#owner-scoped-session-history).
+For private PKI, supply the database CA under the ConfigMap key `ca.crt` and use
+`sslmode=verify-full&sslrootcert=/etc/paradise/portal/database-ca/ca.crt` in the
+reader DSNs. Use a control-plane image built from a revision that contains the
+matching portal flags.
+
+The optional workbench ConfigMap supplies `workbenches.json`. Advertise an Agent
+after the site gateway has its [runtime route and audience](project-portal.md#runtime-invocation-workbench).
+Signed publishing and candidate promotion use the separate API deployment configuration
+described in the [candidate promotion guide](project-portal.md#candidate-promotion).
+
 Helm uninstall removes the control-plane Deployments, Service, accounts and their namespaced RBAC. Existing Agents, workloads, CRDs, TLS keys, policies and persistent data remain under their existing owners. Verify retention and backups before deliberately removing an application or project namespace.
 
 [Upgrade the control plane and roll back a compatible development release](upgrade-runbook.md).
