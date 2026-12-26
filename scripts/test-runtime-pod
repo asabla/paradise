@@ -137,6 +137,7 @@ test "$status" = 404
 jq -e '.code=="run_or_session_not_found"' "$tmp/result" >/dev/null
 if $durable_sdk; then
   continue_sdk_session
+  check_portal_checkpoint_history
   if [[ $framework == langgraph ]]; then
     jq -e '.result.graph=={version:1,turns:2,result:"fixture-history"}' "$tmp/session-two" >/dev/null
   fi

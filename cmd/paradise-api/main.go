@@ -44,8 +44,13 @@ func main() {
 	reviewKey := flag.String("portal-review-key-file", "", "shared 32-byte review signing key")
 	runProject := flag.String("portal-run-project", "", "project whose run explorer is enabled")
 	runDB := flag.String("portal-run-reader", "", "private run explorer database login file")
+	checkpointProject := flag.String("portal-checkpoint-project", "", "project with runtime checkpoint history")
+	checkpointDB := flag.String("portal-checkpoint-reader", "", "private runtime checkpoint history database login file")
 	workbenchMap := flag.String("portal-workbench-map", "", "site-configured same-origin runtime gateway Agent map")
 	flag.Parse()
+	if (*checkpointProject != "" || *checkpointDB != "") && (!*enablePortal || *checkpointProject == "" || *checkpointDB == "") {
+		log.Fatal("checkpoint history requires --portal, a project and a reader")
+	}
 	if *workbenchMap != "" && !*enablePortal {
 		log.Fatal("workbench map requires --portal")
 	}
@@ -131,7 +136,13 @@ func main() {
 			if *promotionDB != "" {
 				promotionProject = *deploymentProject
 			}
-			mux.Handle("/", portal.WithProjects(reads, verifier, publish, *runProject, *runDB, *workspaces, benches, promotionProject, *gateReviews))
+			history := project.CheckpointHistory{Project: *checkpointProject, Database: *checkpointDB, Policy: reads.Policy}
+			if history.Project != "" {
+				if _, err := reads.Policy.ProvisioningNamespace(history.Project); err != nil {
+					log.Fatal(err)
+				}
+			}
+			mux.Handle("/", portal.WithProjects(reads, verifier, publish, *runProject, *runDB, *workspaces, benches, promotionProject, *gateReviews, history))
 		}
 	}
 	server := http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}

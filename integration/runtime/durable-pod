@@ -1,13 +1,17 @@
 # The model-facing application receives only its model token and worker socket.
 configure_durable_session(){
-  local ip password digest
+  local ip password history_password digest
   ./integration/sandbox/postgres-tls "$ns" "$tmp" session
   ./integration/sandbox/start-postgres "$ns" "$tmp"
   password=$(openssl rand -hex 32)
-  printf "CREATE ROLE alpha_writer LOGIN PASSWORD '%s';\nCREATE DATABASE alpha_state;\n" "$password" |
+  history_password=$(openssl rand -hex 32)
+  printf "CREATE ROLE alpha_writer LOGIN PASSWORD '%s';\nCREATE ROLE alpha_history LOGIN PASSWORD '%s';\nCREATE DATABASE alpha_state;\n" "$password" "$history_password" |
     "${k[@]}" exec -i postgres-fixture-0 -- psql -X -qU postgres -v ON_ERROR_STOP=1
   "${k[@]}" exec -i postgres-fixture-0 -- psql -X -qU postgres -d alpha_state -v ON_ERROR_STOP=1 \
     -v project_database=alpha_state -v project_name=alpha -v writer_role=alpha_writer <config/state/v1.sql
+  "${k[@]}" exec -i postgres-fixture-0 -- psql -X -qU postgres -d alpha_state -v ON_ERROR_STOP=1 \
+    -v project_database=alpha_state -v project_name=alpha -v writer_role=alpha_writer -v reader_role=alpha_history <config/state/runtime-history-v1.sql
+  printf 'postgres://alpha_history:%s@127.0.0.1:13804/alpha_state?sslmode=verify-ca&sslrootcert=%s/db-ca.crt' "$history_password" "$tmp" >"$tmp/history-connection"
   printf 'postgres://alpha_writer:%s@postgres-fixture:5432/alpha_state?sslmode=verify-full&sslrootcert=/checkpoint-ca/ca.crt' "$password" >"$tmp/session-connection"
   "${k[@]}" create secret generic session-writer --from-file=connection="$tmp/session-connection"
   ip=$("${k[@]}" get pod postgres-fixture-0 -o jsonpath='{.status.podIP}')
@@ -53,3 +57,31 @@ YAML
   capabilities="$tmp/durable-capabilities"
   model_worker=worker
 }
+
+check_portal_checkpoint_history() (
+  set -euo pipefail
+  local pg_forward='' api_pid='' session endpoint expected_run
+  trap 'if [[ -n $pg_forward ]]; then kill "$pg_forward" 2>/dev/null || true; fi; if [[ -n $api_pid ]]; then kill "$api_pid" 2>/dev/null || true; fi' EXIT
+  session=$(cat "$tmp/sdk-session")
+  expected_run=$(jq -er .id "$tmp/session-two")
+  "${k[@]}" port-forward --address 127.0.0.1 pod/postgres-fixture-0 13804:5432 >"$tmp/history-forward.log" 2>&1 &
+  pg_forward=$!
+  go build -o "$tmp/history-api" ./cmd/paradise-api
+  "$tmp/history-api" --issuer "$issuer" --audience paradise-runtime --listen 127.0.0.1:13805 --kubeconfig "$KUBECONFIG" \
+    --project-policy "$tmp/projects.json" --portal --portal-checkpoint-project alpha --portal-checkpoint-reader "$tmp/history-connection" >"$tmp/history-api.log" 2>&1 &
+  api_pid=$!
+  curl --retry 8 --retry-connrefused -fsS http://127.0.0.1:13805/readyz
+  endpoint="http://127.0.0.1:13805/projects/alpha/sessions?session=$session"
+  curl -fsS --config "$tmp/bob.curl" "$endpoint" >"$tmp/checkpoint-history"
+  grep -F 'Recovered revision 1 in a new runtime' "$tmp/checkpoint-history"
+  grep -F 'First checkpoint' "$tmp/checkpoint-history"
+  grep -F "$expected_run" "$tmp/checkpoint-history"
+  if grep -F 'retained-turn' "$tmp/checkpoint-history"; then return 1; fi
+  jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/worker.token" > "$tmp/worker.curl"
+  curl -fsS --config "$tmp/worker.curl" "$endpoint" >"$tmp/foreign-checkpoint-history"
+  grep -F 'No checkpoint history is available for this session and account.' "$tmp/foreign-checkpoint-history"
+  if grep -F "$expected_run" "$tmp/foreign-checkpoint-history"; then return 1; fi
+  jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/alice.token" > "$tmp/alice.curl"
+  test "$(curl -sS --config "$tmp/alice.curl" -o /dev/null -w '%{http_code}' "$endpoint")" = 403
+  test "$(curl -sS --config "$tmp/bob.curl" -o /dev/null -w '%{http_code}' "$endpoint&checkpointCursor=invalid")" = 400
+)

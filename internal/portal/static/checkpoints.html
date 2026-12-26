@@ -1,0 +1,20 @@
+{{define "checkpoints"}}
+<section class="panel" aria-labelledby="checkpoints-heading">
+<div class="panel-heading"><h2 id="checkpoints-heading">Checkpoint history</h2></div>
+{{if .CheckpointMessage}}<p class="panel-inset" role="alert">{{.CheckpointMessage}}</p>
+{{else if .Checkpoints.Items}}
+<table class="responsive-records run-records" role="table">
+<caption class="sr-only">Committed session checkpoints and their recovery history</caption>
+<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Revision</th><th scope="col" role="columnheader">Release and run</th><th scope="col" role="columnheader">Checkpoint source</th><th scope="col" role="columnheader">Recorded</th></tr></thead>
+<tbody role="rowgroup">
+{{range .Checkpoints.Items}}<tr role="row">
+<td role="cell"><span class="mobile-record-label" aria-hidden="true">Revision</span>{{.Revision}}</td>
+<td role="cell"><span class="mobile-record-label" aria-hidden="true">Release and run</span><code>{{.ReleaseUID}}</code><br><small>Run <code>{{.RunUID}}</code></small></td>
+<td role="cell"><span class="mobile-record-label" aria-hidden="true">Checkpoint source</span>{{if eq .Recovery "recovered"}}Recovered revision {{.PreviousRevision}} in a new runtime{{else if eq .Recovery "continued"}}Continued from revision {{.PreviousRevision}}{{else if eq .Recovery "continued_unknown_process"}}Continued from revision {{.PreviousRevision}} · previous runtime unrecorded{{else if eq .Recovery "initial"}}First checkpoint{{else}}Unrecorded{{end}}</td>
+<td role="cell"><span class="mobile-record-label" aria-hidden="true">Recorded</span>{{if .RecordedAt}}<time datetime="{{.RecordedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{.RecordedAt.UTC.Format "02 Jan 2006, 15:04:05 UTC"}}</time>{{else}}Unrecorded{{end}}</td>
+</tr>{{end}}
+</tbody></table>
+{{if .CheckpointNext}}<p class="panel-inset"><a href="{{.CheckpointNext}}">Next checkpoint page</a></p>{{end}}
+{{else}}<p class="panel-inset">No checkpoint history is available for this session and account.</p>{{end}}
+</section>
+{{end}}

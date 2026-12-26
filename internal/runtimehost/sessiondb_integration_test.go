@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/asabla/paradise/internal/identity"
+	"github.com/asabla/paradise/internal/projectdb"
 	"github.com/google/uuid"
 )
 
@@ -126,4 +127,60 @@ func TestPostgresSessionContinuation(t *testing.T) {
 	if v := wait(host, resumed); string(v.Result) != `"known-bytes"` {
 		t.Fatal("last completed session result lost")
 	}
+	reader := os.Getenv("PARADISE_SESSION_HISTORY_TEST_DSN")
+	if reader == "" {
+		return
+	}
+	afterRestart, err := submit(next, owner, initial.Session, `"restore"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := wait(next, afterRestart); string(v.Result) != `"known-bytes"` {
+		t.Fatal("replacement host did not load the last revision")
+	}
+	db, err := projectdb.Connect(t.Context(), reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(t.Context())
+	wantRuns := []string{afterRestart.ID, resumed.ID, initial.ID}
+	wantSources := []string{"recovered", "continued", "initial"}
+	rows, err := db.Query(t.Context(), `SELECT release_uid,revision,run_uid,recovery
+		FROM paradise_state.runtime_history($1,$2,NULL,NULL)`, projectdb.RuntimeHistoryOwnerKey(owner.principal), initial.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := 0
+	for rows.Next() {
+		var gotRelease, run, source string
+		var revision int
+		if err = rows.Scan(&gotRelease, &revision, &run, &source); err != nil {
+			t.Fatal(err)
+		}
+		if i >= len(wantRuns) || gotRelease != release || revision != len(wantRuns)-i || run != wantRuns[i] || source != wantSources[i] {
+			t.Fatalf("unexpected checkpoint row %s %d %s %s", gotRelease, revision, run, source)
+		}
+		i++
+	}
+	if rows.Err() != nil || i != len(wantRuns) {
+		t.Fatalf("checkpoint history contained %d rows: %v", i, rows.Err())
+	}
+	for _, foreign := range []identity.Principal{{Issuer: "fixture", Subject: "bob"}, {Issuer: "other", Subject: "alice"}} {
+		var count int
+		err = db.QueryRow(t.Context(), "SELECT count(*) FROM paradise_state.runtime_history($1,$2,NULL,NULL)",
+			projectdb.RuntimeHistoryOwnerKey(foreign), initial.Session).Scan(&count)
+		if err != nil || count != 0 {
+			t.Fatalf("foreign history returned %d rows: %v", count, err)
+		}
+	}
+	var cursorRevision int
+	err = db.QueryRow(t.Context(), "SELECT revision FROM paradise_state.runtime_history($1,$2,$3,2)",
+		projectdb.RuntimeHistoryOwnerKey(owner.principal), initial.Session, release).Scan(&cursorRevision)
+	if err != nil || cursorRevision != 1 {
+		t.Fatalf("checkpoint cursor returned revision %d: %v", cursorRevision, err)
+	}
+	if _, err = db.Exec(t.Context(), "SELECT payload FROM paradise_state.checkpoints"); err == nil {
+		t.Fatal("history login read checkpoint payloads")
+	}
+
 }

@@ -29,8 +29,9 @@
 </tbody></table>{{else}}<p class="panel-inset">No retained sessions found for your account.</p>{{end}}
 {{if .Directory.Next}}<p class="panel-inset"><a href="{{.Directory.Next}}">Next page</a></p>{{end}}</section>
 {{end}}
-<section class="panel panel-inset" aria-labelledby="session-lookup"><h2 id="session-lookup">Find a session workspace</h2><p class="intro">Open the workspace associated with a known session ID. Only your authorized workspace is returned.</p>
+<section class="panel panel-inset" aria-labelledby="session-lookup"><h2 id="session-lookup">Find a session</h2>
 <form method="get" class="filters"><label>Session ID<input name="session" value="{{.SessionID}}" required autocomplete="off" maxlength="36"></label><button class="primary">Open session</button></form></section>
+{{if .ShowCheckpoints}}{{template "checkpoints" .}}{{end}}
 {{if .WorkspaceURL}}{{template "workspace" .}}{{end}}
 {{else if or (eq .Tab "new") (eq .Tab "review") (eq .Tab "submitted")}}{{template "deployment" .}}{{else if and (not .Agent) (or (eq .Tab "agents") (eq .Tab "overview"))}}
 {{if eq .Tab "overview"}}

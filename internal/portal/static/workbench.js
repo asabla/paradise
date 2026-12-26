@@ -6,6 +6,7 @@
   const prefix = root.dataset.workbench || '';
   const project = root.dataset.project || '';
   const canExplore = root.dataset.explorer === 'true';
+  const canReadCheckpoints = root.dataset.checkpointHistory === 'true';
   const runs = prefix + '/runtime/v1/projects/' + project + '/runs';
   const element = (/** @type {string} */ key) => {
     const e = root.querySelector(key);
@@ -21,6 +22,7 @@
   const submit = /** @type {HTMLButtonElement} */ (element('[data-submit]'));
   const refresh = /** @type {HTMLButtonElement} */ (element('[data-refresh]'));
   const find = /** @type {HTMLInputElement} */ (element('[name=run]'));
+  const checkpointHistory = /** @type {HTMLAnchorElement} */ (element('[data-session-history]'));
   const trace = /** @type {HTMLAnchorElement} */ (element('[data-trace]'));
   const validID = (/** @type {unknown} */ value) => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value) && value !== '00000000-0000-0000-0000-000000000000';
   /** @type {Map<string, string>} */ const profiles = new Map();
@@ -75,6 +77,10 @@
     element('[data-profile]').textContent = data.profile;
     element('[data-session-label]').hidden = element('[data-session-value]').hidden = !data.session;
     element('[data-session]').textContent = data.session || '';
+    const showCheckpoints = canReadCheckpoints && data.profile === 'session' && validID(data.session);
+    element('[data-checkpoint-link]').hidden = !showCheckpoints;
+    if (showCheckpoints) checkpointHistory.href = '/projects/' + project + '/sessions?session=' + data.session;
+    else checkpointHistory.removeAttribute('href');
     element('[data-output]').hidden = !Object.hasOwn(data, 'result');
     element('[data-result]').textContent = Object.hasOwn(data, 'result') ? JSON.stringify(data.result, null, 2) : '';
     // Only a configured explorer can inspect retained observations, which may
