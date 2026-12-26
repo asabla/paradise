@@ -2,7 +2,7 @@
 
 Prepare `release/0.5.0-rc.1/acceptance.md`, `compatibility.md` and `changes.md` on the reviewed main commit. Record cluster versions, passing and excluded profiles, failure recovery evidence and outstanding site configuration. Close the implementation work items covered by that evidence before publication.
 
-To build unsigned assets locally on Linux amd64, install the Go version in `.go-version`, Helm 4.3.3 and Syft 1.57.2, then run `scripts/package-candidate 0.5.0-rc.1 /tmp/paradise-candidate` with a new output directory. The distribution contains Linux amd64 and arm64 CLI binaries, the chart, and an operator archive. The archive contains the CRDs, Kubernetes configuration, database migrations, GitOps example and installation documentation from the same revision. The published control-plane image targets Linux amd64.
+To build unsigned assets locally on Linux amd64, install the Go version in `.go-version`, Helm 4.3.3 and Syft 1.57.2, then run `scripts/package-candidate 0.5.0-rc.1 /tmp/paradise-candidate` with a new output directory. The distribution contains Linux amd64 and arm64 CLI binaries and release tools, the chart, and an operator archive. The archive contains the CRDs, Kubernetes configuration, database migrations, GitOps example and installation documentation from the same revision. The published control-plane image targets Linux amd64.
 
 Dispatch the release workflow on main with the reviewed commit and candidate version.
 
@@ -22,3 +22,12 @@ gh attestation verify paradise-linux-amd64 --repo asabla/paradise \
 ```
 
 Read the verified `oci.json` for the image and chart digest references. Use `cosign verify` with the same certificate identity and issuer on each reference. The installation guide gives the namespace, issuer, TLS and policy inputs required by the chart.
+
+Extract the verified `paradise-release-tools-linux-ARCH.tgz` for the
+operator's Linux architecture. It includes `paradise-release-worker` and
+`paradise-route` for staging and registering immutable releases,
+`paradise-eval-job`, `paradise-eval-case` and `paradise-package` for offline
+evaluation and observer packaging, and `paradise-admission` and
+`paradise-gate-review` for the trusted site services. These commands use the
+same operator credentials and project authorization as their source builds.
+[Session routing](session-routing.md) · [Offline evaluation](offline-evaluation.md)

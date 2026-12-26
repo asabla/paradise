@@ -56,6 +56,12 @@ jobs:
           export PARADISE_RC_CONFIG="$RUNNER_TEMP/installation/paradise/config"
           test -s "$RUNNER_TEMP/installation/paradise/docs/helm-install.md"
           test -s "$RUNNER_TEMP/installation/paradise/deploy/gitops/application.yaml.tmpl"
+          tar -xzf "$out/paradise-release-tools-linux-amd64.tgz" -C "$RUNNER_TEMP/installation"
+          release_tools="$RUNNER_TEMP/installation/paradise-release-tools"
+          "$release_tools/paradise-release-worker" --help 2>&1 | grep -F -- -release-uid
+          "$release_tools/paradise-route" --help 2>&1 | grep -F -- -gate-decision
+          "$release_tools/paradise-eval-job" --help 2>&1 | grep -F -- -gate-case-comparisons
+          "$release_tools/paradise-gate-review" --help 2>&1 | grep -F -- -database
           ./scripts/local up
           ./scripts/test-helm-install
       - if: always()
