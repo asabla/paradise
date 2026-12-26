@@ -61,11 +61,28 @@ YAML
 check_portal_checkpoint_history() (
   set -euo pipefail
   local pg_forward='' api_pid='' session endpoint expected_run
-  trap 'if [[ -n $pg_forward ]]; then kill "$pg_forward" 2>/dev/null || true; fi; if [[ -n $api_pid ]]; then kill "$api_pid" 2>/dev/null || true; fi' EXIT
+  cleanup_history() {
+    local result=$?
+    if (( result != 0 )); then
+      tail -20 "$tmp/history-forward.log" "$tmp/history-api.log" 2>/dev/null || true
+    fi
+    if [[ -n $pg_forward ]]; then kill "$pg_forward" 2>/dev/null || true; fi
+    if [[ -n $api_pid ]]; then kill "$api_pid" 2>/dev/null || true; fi
+  }
+  trap cleanup_history EXIT
+  start_history_forward() {
+    "${k[@]}" port-forward --address 127.0.0.1 pod/postgres-fixture-0 13804:5432 >"$tmp/history-forward.log" 2>&1 &
+    pg_forward=$!
+    for ((attempt=0;attempt<30;attempt++)); do
+      if grep -Fq 'Forwarding from 127.0.0.1:13804' "$tmp/history-forward.log"; then return; fi
+      sleep .2
+    done
+    echo 'checkpoint database forward did not start' >&2
+    return 1
+  }
   session=$(cat "$tmp/sdk-session")
   expected_run=$(jq -er .id "$tmp/session-two")
-  "${k[@]}" port-forward --address 127.0.0.1 pod/postgres-fixture-0 13804:5432 >"$tmp/history-forward.log" 2>&1 &
-  pg_forward=$!
+  start_history_forward
   go build -o "$tmp/history-api" ./cmd/paradise-api
   "$tmp/history-api" --issuer "$issuer" --audience paradise-runtime --listen 127.0.0.1:13805 --kubeconfig "$KUBECONFIG" \
     --project-policy "$tmp/projects.json" --portal --portal-checkpoint-project alpha --portal-checkpoint-reader "$tmp/history-connection" >"$tmp/history-api.log" 2>&1 &
@@ -81,6 +98,11 @@ check_portal_checkpoint_history() (
     return 1
   fi
   jq -Rr '"header = \"Authorization: Bearer "+.+"\""' < "$tmp/worker.token" > "$tmp/worker.curl"
+  # Separate the fixture's database tunnels so the second request does not
+  # depend on port-forward surviving the first PostgreSQL TLS disconnect.
+  kill "$pg_forward" 2>/dev/null || true
+  wait "$pg_forward" 2>/dev/null || true
+  start_history_forward
   curl -fsS --config "$tmp/worker.curl" "$endpoint" >"$tmp/foreign-checkpoint-history"
   if ! grep -F 'No checkpoint history is available for this session and account.' "$tmp/foreign-checkpoint-history"; then
     echo 'the other project operator did not receive the empty history state' >&2
