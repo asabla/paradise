@@ -20,7 +20,7 @@ case ${3:-gateway} in
   gateway) hba='hostssl gateway gateway all scram-sha-256' ;;
   session) hba='hostssl alpha_state alpha_writer,alpha_history all scram-sha-256' ;;
   audit) hba='hostssl postgres audit_writer all scram-sha-256' ;;
-  upgrade) hba=$'hostssl postgres audit_writer all scram-sha-256\nhostssl portal_state portal_runs,portal_history all scram-sha-256' ;;
+  upgrade) hba=$'hostssl postgres audit_writer all scram-sha-256\nhostssl portal_state portal_runs,portal_history,portal_promote,portal_rollback all scram-sha-256' ;;
   *) exit 2 ;;
 esac
 cat > "$tmp/pg_hba.conf" <<HBA

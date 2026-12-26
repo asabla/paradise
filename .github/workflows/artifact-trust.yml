@@ -29,6 +29,7 @@ on:
       - 'internal/portal/static/rollback.js'
       - 'quality/rollback-live.spec.ts'
       - 'integration/project/signed-deployments'
+      - 'deploy/charts/paradise/templates/_signed-releases.tpl'
       - 'config/audit/deployments-v1.sql'
       - 'cmd/paradise-route/**'
       - 'internal/routing/**'

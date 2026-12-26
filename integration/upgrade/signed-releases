@@ -1,0 +1,91 @@
+# Exercise the packaged signed endpoints and their independent database roles.
+prepare_signed_releases() {
+  local promotion_password rollback_password policy_digest
+  promotion_password=$(openssl rand -hex 32)
+  rollback_password=$(openssl rand -hex 32)
+  printf "CREATE ROLE portal_promote LOGIN PASSWORD '%s'; CREATE ROLE portal_rollback LOGIN PASSWORD '%s';\n" "$promotion_password" "$rollback_password" | admin
+  admin -c 'CREATE ROLE portal_evaluator LOGIN; CREATE ROLE portal_reviewer LOGIN'
+  for migration in read-v1 kubernetes-v1 approvals-v1 deployments-v1 rollback-v1 promotion-v1; do
+    admin -v writer_role=audit_writer < "config/audit/$migration.sql"
+  done
+  local migration_args=(-v project_name=alpha -v project_database=portal_state -v writer_role=portal_writer
+    -v operator_role=portal_operator -v router_role=portal_router -v evaluator_role=portal_evaluator
+    -v review_role=portal_reviewer -v promotion_role=portal_promote -v rollback_role=portal_rollback)
+  for migration in gates-v1 rollback-v1 promotion-portal-v1 gate-comparisons-v1; do
+    portal_sql portal_owner portal_state "${migration_args[@]}" < "config/routing/$migration.sql"
+  done
+
+  candidate_release=$(cat /proc/sys/kernel/random/uuid)
+  local candidate_worker
+  candidate_worker=$(cat /proc/sys/kernel/random/uuid)
+  policy_digest="sha256:$(printf '%064d' 1)"
+  portal_sql portal_owner portal_state -c "SELECT paradise_gate.set_policy('$policy_digest')"
+  portal_sql portal_operator portal_state -c "SELECT paradise_routing.stage('$owner','$candidate_release','$candidate_worker')"
+  candidate_decision=$(portal_sql portal_evaluator portal_state -v a="$owner" -v r="$candidate_release" -v w="$candidate_worker" \
+    -v d="$policy_digest" <<'SQL'
+SELECT paradise_gate.record_with_comparison(:'a',:'r',:'w',1,:'d','unapproved.example.invalid/fixture@'||:'d',:'d',:'d',:'d',
+  gen_random_uuid(),gen_random_uuid(),'blocked','critical_case_failed',jsonb_build_array(jsonb_build_object(
+  'case','fixture','expected',:'d','candidateOutput',:'d','baselineOutput',:'d','baselinePassed',true,'candidatePassed',false)));
+SQL
+)
+  printf 'postgresql://portal_promote:%s@postgres-fixture/portal_state?sslmode=verify-full&sslrootcert=/etc/paradise/routing/ca/ca.crt' "$promotion_password" > "$tmp/promotion-dsn"
+  printf 'postgresql://portal_rollback:%s@postgres-fixture/portal_state?sslmode=verify-full&sslrootcert=/etc/paradise/routing/ca/ca.crt' "$rollback_password" > "$tmp/rollback-dsn"
+  "${k[@]}" create secret generic portal-promote --from-file=dsn="$tmp/promotion-dsn"
+  "${k[@]}" create secret generic portal-rollback --from-file=dsn="$tmp/rollback-dsn"
+  openssl rand -out "$tmp/review-key" 32
+  "${k[@]}" create secret generic portal-review-key --from-file=key="$tmp/review-key"
+  # This fixture has no approved registry. The signed artifact workflow covers successful publishing.
+  printf '%s\n' '{"rules":[]}' > "$tmp/rules.json"
+  "${k[@]}" create configmap release-trust --from-file="$tmp/rules.json" --from-file=release-ca.crt="$tmp/ca.crt"
+
+  local render=(helm template core "$chart" -n "$infra" -f "$tmp/mutations.json" --kube-version 1.37.3)
+  local trust=(--set api.signedReleases.project=alpha --set api.signedReleases.trustConfigMap=release-trust
+    --set 'api.signedReleases.certificateStores.fixture={release-ca.crt}')
+  if "${render[@]}" "${trust[@]}" --set api.signedReleases.promotionDSNSecret=portal-promote > "$tmp/release-rejection" 2>&1; then
+    echo 'promotion rendered without the browser origin and review key' >&2
+    return 1
+  fi
+  grep -F 'require the enabled portal, HTTPS origin and review key Secret' "$tmp/release-rejection" >/dev/null
+
+  jq --arg origin "https://$api:18443" '.api.signedReleases={project:"alpha",trustConfigMap:"release-trust",
+    certificateStores:{fixture:["release-ca.crt"]},portalOrigin:$origin,reviewKeySecret:"portal-review-key",
+    promotionDSNSecret:"portal-promote",rollbackDSNSecret:"portal-rollback",routingCAConfigMap:"database-ca",gateReviews:true}' \
+    "$tmp/mutations.json" > "$tmp/release-values.json"
+  mv "$tmp/release-values.json" "$tmp/mutations.json"
+}
+
+check_installed_signed_releases() {
+  local origin="https://$api:18443" submission promotion
+  submission="$origin/projects/alpha/new"
+  promotion="$origin/v1/projects/alpha/agents/installed-worker/promotion"
+  "${curl_api[@]}" -fsS -H "@$tmp/auth-header" "$submission" > "$tmp/deployment-form"
+  grep -F 'Preview deployment' "$tmp/deployment-form" >/dev/null
+  local form=(--data action=preview --data name=unsigned-fixture --data framework=custom --data replicas=1
+    --data cpu=100 --data memory=128 --data port=8080
+    --data-urlencode "image=unapproved.example.invalid/fixture@sha256:$(printf '%064d' 1)")
+  test "$("${curl_api[@]}" -sS -H "@$tmp/auth-header" -H 'Origin: https://unrelated.invalid' "${form[@]}" \
+    -o /dev/null -w '%{http_code}' "$submission")" = 403
+  test "$("${curl_api[@]}" -sS -H "@$tmp/auth-header" -H "Origin: $origin" "${form[@]}" \
+    -o "$tmp/rejected-preview" -w '%{http_code}' "$submission")" = 422
+  grep -F 'Artifact verification or admission failed' "$tmp/rejected-preview" >/dev/null
+  test -z "$("${p[@]}" get agent/unsigned-fixture --ignore-not-found -o name)"
+  test "$(admin -c "SELECT count(*) FROM paradise_audit.lifecycle_events WHERE agent='unsigned-fixture' AND operation='agent.submit' AND result='denied'")" = 1
+  test "$("${curl_api[@]}" -sS -H "@$tmp/auth-header" -o /dev/null -w '%{http_code}' "$promotion")" = 403
+
+  access_token operator "$tmp/operator-header"
+  "${curl_api[@]}" -fsS -H "@$tmp/operator-header" "$origin/projects/alpha/agents/installed-worker/releases" > "$tmp/release-review"
+  grep -F 'data-review-gateway="/workbench/release-review/alpha"' "$tmp/release-review" >/dev/null
+  "${curl_api[@]}" -fsS -H "@$tmp/operator-header" "$promotion" |
+    jq -e --arg d "$candidate_decision" --arg r "$candidate_release" '.revision==1 and any(.options[]; .decision==$d and .releaseUID==$r and .ready==false)' >/dev/null
+  "${curl_api[@]}" -fsS -H "@$tmp/operator-header" "$promotion/comparisons/$candidate_decision" |
+    jq -e 'length==1 and .[0].case=="fixture" and .[0].candidatePassed==false' >/dev/null
+  "${curl_api[@]}" -fsS -H "@$tmp/operator-header" "${promotion%/promotion}/rollback" |
+    jq -e '.revision==1' >/dev/null
+  local api_account="system:serviceaccount:$infra:core-api"
+  test "$(kubectl auth can-i create agents --as="$api_account" -n "$project_ns")" = yes
+  test "$(kubectl auth can-i update agents --as="$api_account" -n "$project_ns")" = yes
+  test "$(kubectl auth can-i get agentreleases --as="$api_account" -n "$project_ns")" = yes
+  test "$(kubectl auth can-i create agents --as="$api_account" -n "$infra" || true)" = no
+  test "$(kubectl auth can-i delete agents --as="$api_account" -n "$project_ns" || true)" = no
+  test "$(kubectl auth can-i update agentreleases --as="$api_account" -n "$project_ns" || true)" = no
+}

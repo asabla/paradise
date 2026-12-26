@@ -1,3 +1,4 @@
+{{- $release := .Values.api.signedReleases | default dict }}
 {{- if eq .Release.Namespace .Values.projectNamespace }}{{ fail "use a dedicated infrastructure namespace distinct from the project" }}{{ end }}
 {{- range $component := list "controller" "api" }}
 ---
@@ -77,6 +78,16 @@ rules:
   - apiGroups: [agents.paradise.dev]
     resources: [agentreleases]
     verbs: [list]
+{{- if $release.project }}
+  - apiGroups: [agents.paradise.dev]
+    resources: [agents]
+    verbs: [create, update]
+{{- if or $release.promotionDSNSecret $release.rollbackDSNSecret }}
+  - apiGroups: [agents.paradise.dev]
+    resources: [agentreleases]
+    verbs: [get]
+{{- end }}
+{{- end }}
 {{- if .Values.api.enableWorkspaces }}
   - apiGroups: [agents.paradise.dev]
     resources: [agentworkspaces]

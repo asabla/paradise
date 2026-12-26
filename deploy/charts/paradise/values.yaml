@@ -27,3 +27,18 @@ api:
     databaseCAConfigMap: ""
     # Supplies workbenches.json for the site's same-origin runtime gateway.
     workbenchMapConfigMap: ""
+  signedReleases:
+    # Setting a logical project enables the signed source submission API.
+    project: ""
+    # Public data only. The ConfigMap supplies rules.json and CA certificate keys.
+    trustConfigMap: ""
+    certificateStores: {}
+    # Pair a public portal HTTPS origin with the 32-byte review key Secret.
+    portalOrigin: ""
+    reviewKeySecret: ""
+    # Separate restricted routing logins, each supplied under a dsn key.
+    promotionDSNSecret: ""
+    rollbackDSNSecret: ""
+    routingCAConfigMap: ""
+    # Enable after the site has configured its designated reviewer gateway.
+    gateReviews: false

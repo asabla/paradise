@@ -1,4 +1,6 @@
 {{- include "paradise.portal.validate" . }}
+{{- include "paradise.signedReleases.validate" . }}
+{{- $release := .Values.api.signedReleases | default dict }}
 {{- $portal := .Values.api.portal | default dict }}
 {{- $readers := dict "run" $portal.runReaderDSNSecret "checkpoint" $portal.checkpointReaderDSNSecret }}
 {{- range $component := list "controller" "api" }}
@@ -44,6 +46,9 @@ spec:
             - --project-policy=/etc/paradise/policy/projects.json
             - --tls-cert-file=/etc/paradise/tls/tls.crt
             - --tls-key-file=/etc/paradise/tls/tls.key
+            {{- if $release.project }}
+            {{- include "paradise.signedReleases.args" $release | nindent 12 }}
+            {{- end }}
             {{- if $portal.enabled }}
             - --portal
             {{- range $feature, $secret := $readers }}
@@ -56,7 +61,7 @@ spec:
             - --portal-workbench-map=/etc/paradise/portal/workbenches/workbenches.json
             {{- end }}
             {{- end }}
-            {{- if or $.Values.api.enableWorkspaces $.Values.api.enableRetirement }}
+            {{- if or $.Values.api.enableWorkspaces $.Values.api.enableRetirement $release.project }}
             - --audit-dsn-file=/etc/paradise/audit/dsn
             {{- end }}
             {{- if $.Values.api.enableWorkspaces }}
@@ -72,7 +77,7 @@ spec:
           env: [{name: SSL_CERT_FILE, value: /etc/paradise/issuer/ca.crt}]
           {{- end }}
           volumeMounts:
-            {{- if or $.Values.api.enableWorkspaces $.Values.api.enableRetirement }}
+            {{- if or $.Values.api.enableWorkspaces $.Values.api.enableRetirement $release.project }}
             - {name: audit, mountPath: /etc/paradise/audit, readOnly: true}
             {{- if $.Values.api.auditCAConfigMap }}
             - {name: audit-ca, mountPath: /etc/paradise/audit-ca, readOnly: true}
@@ -90,12 +95,15 @@ spec:
             - {name: portal-workbenches, mountPath: /etc/paradise/portal/workbenches, readOnly: true}
             {{- end }}
             - {name: tls, mountPath: /etc/paradise/tls, readOnly: true}
+            {{- if $release.project }}
+            {{- include "paradise.signedReleases.mounts" $release | nindent 12 }}
+            {{- end }}
             - {name: policy, mountPath: /etc/paradise/policy, readOnly: true}
             {{- if $.Values.api.issuerCAConfigMap }}
             - {name: issuer-ca, mountPath: /etc/paradise/issuer, readOnly: true}
             {{- end }}
       volumes:
-        {{- if or $.Values.api.enableWorkspaces $.Values.api.enableRetirement }}
+        {{- if or $.Values.api.enableWorkspaces $.Values.api.enableRetirement $release.project }}
         - {name: audit, secret: {secretName: {{ $.Values.api.auditDSNSecret | quote }}, items: [{key: dsn, path: dsn}]}}
         {{- if $.Values.api.auditCAConfigMap }}
         - {name: audit-ca, configMap: {name: {{ $.Values.api.auditCAConfigMap | quote }}, items: [{key: ca.crt, path: ca.crt}]}}
@@ -113,6 +121,9 @@ spec:
         - {name: portal-workbenches, configMap: {name: {{ $portal.workbenchMapConfigMap | quote }}, items: [{key: workbenches.json, path: workbenches.json}]}}
         {{- end }}
         - {name: tls, secret: {secretName: {{ $.Values.api.tlsSecret | quote }}}}
+        {{- if $release.project }}
+        {{- include "paradise.signedReleases.volumes" $release | nindent 8 }}
+        {{- end }}
         - {name: policy, configMap: {name: {{ $.Values.api.projectPolicyConfigMap | quote }}}}
         {{- if $.Values.api.issuerCAConfigMap }}
         - {name: issuer-ca, configMap: {name: {{ $.Values.api.issuerCAConfigMap | quote }}}}
