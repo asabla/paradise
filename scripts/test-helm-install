@@ -64,10 +64,14 @@ certificate "$identity" identity-tls
 openssl rand -hex 32 | tr -d '\n' > "$tmp/password"
 "${k[@]}" create secret generic demo-login --from-file=password="$tmp/password"
 subject=3c657092-b8cc-48d2-8b5a-37789c0b3920
-jq --arg id "$subject" '.users[0].id=$id' dev/realm.json > "$tmp/realm.json"
+operator_subject=7fdec2e8-f62a-4b89-9d6f-6ddde3cacf81
+jq --arg id "$subject" --arg operator "$operator_subject" '
+  .users[0].id=$id | .users += [(.users[0] | .id=$operator | .username="operator" | .lastName="Operator" | .email="operator@example.invalid")]
+' dev/realm.json > "$tmp/realm.json"
 "${k[@]}" create configmap local-realm --from-file=realm.json="$tmp/realm.json"
-jq -n --arg ns "$project_ns" --arg issuer "$issuer" --arg subject "$subject" \
- '{projects:{alpha:{namespace:$ns,assignments:[{issuer:$issuer,subject:$subject,role:"developer",runtimeApprover:true}]}}}' > "$tmp/projects.json"
+jq -n --arg ns "$project_ns" --arg issuer "$issuer" --arg subject "$subject" --arg operator "$operator_subject" \
+ '{projects:{alpha:{namespace:$ns,assignments:[{issuer:$issuer,subject:$subject,role:"developer",runtimeApprover:true},
+  {issuer:$issuer,subject:$operator,role:"operator"}]}}}' > "$tmp/projects.json"
 "${k[@]}" create configmap project-policy --from-file=projects.json="$tmp/projects.json"
 "${k[@]}" create --dry-run=client -f dev/identity.yaml -o json | jq --arg url "https://$identity:8443" '
  .spec.template.spec.volumes += [{name:"tls",secret:{secretName:"identity-tls"}}] |
@@ -120,6 +124,8 @@ if helm template core "$chart" -n "$infra" -f "$tmp/values.json" --kube-version 
 jq '.api += {enableWorkspaces:true,enableRetirement:true,auditDSNSecret:"audit-login",auditCAConfigMap:"database-ca"}' "$tmp/values.json" > "$tmp/mutations.json"
 source integration/upgrade/portal
 prepare_portal_data
+source integration/upgrade/signed-releases
+prepare_signed_releases
 helm upgrade core "$chart" -n "$infra" -f "$tmp/mutations.json" --wait --timeout 5m
 kill "$forward" 2>/dev/null || true
 wait "$forward" 2>/dev/null || true
@@ -131,6 +137,7 @@ session=$(cat /proc/sys/kernel/random/uuid)
   jq -e '.uid!="" and .desired=="Running"' >/dev/null
 test "$(admin -c "SELECT count(DISTINCT result) FROM paradise_audit.lifecycle_events WHERE agent='ws-$session' AND operation='workspace.create' AND result IN ('received','accepted')")" = 2
 check_installed_portal
+check_installed_signed_releases
 test "$(kubectl auth can-i create agentretirements --as="system:serviceaccount:$infra:core-api" -n "$project_ns")" = yes
 test "$(kubectl auth can-i delete agents --as="system:serviceaccount:$infra:core-controller" -n "$project_ns")" = yes
 recover_provider

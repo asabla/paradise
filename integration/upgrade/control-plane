@@ -14,10 +14,11 @@ install_previous(){
   test "$("${k[@]}" get deploy core-api -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$old_image"
 }
 access_token(){
+  local user=${1:-developer} header=${2:-"$tmp/auth-header"}
   curl --noproxy '*' --cacert "$tmp/ca.crt" --resolve "$identity:18444:127.0.0.1" --retry 8 --retry-connrefused -fsS \
     "https://$identity:18444/realms/paradise-local/protocol/openid-connect/token" \
-    --data 'grant_type=password&client_id=paradise-local-cli&username=developer' --data-urlencode "password@$tmp/password" |
-    jq -er '"Authorization: Bearer "+(.access_token|select(length>0))' > "$tmp/auth-header"
+    --data 'grant_type=password&client_id=paradise-local-cli' --data-urlencode "username=$user" --data-urlencode "password@$tmp/password" |
+    jq -er '"Authorization: Bearer "+(.access_token|select(length>0))' > "$header"
 }
 begin_session(){
   mkdir "$tmp/prior-app"
@@ -75,6 +76,7 @@ rollback_and_resume(){
   helm rollback core 1 -n "$infra" --wait --timeout 5m
   test "$("${k[@]}" get deploy core-api -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$old_image"
   test "$(kubectl auth can-i create agentretirements --as="system:serviceaccount:$infra:core-api" -n "$project_ns" || true)" = no
+  test "$(kubectl auth can-i create agents --as="system:serviceaccount:$infra:core-api" -n "$project_ns" || true)" = no
   test "$("${p[@]}" get agent installed-worker -o jsonpath='{.metadata.uid}')" = "$owner"
   check_session
   curl -fsS -H "@$tmp/auth-header" --json '{"allow":true}' "$app/$run/approvals/$approval"

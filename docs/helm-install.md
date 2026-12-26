@@ -60,8 +60,52 @@ matching portal flags.
 
 The optional workbench ConfigMap supplies `workbenches.json`. Advertise an Agent
 after the site gateway has its [runtime route and audience](project-portal.md#runtime-invocation-workbench).
-Signed publishing and candidate promotion use the separate API deployment configuration
-described in the [candidate promotion guide](project-portal.md#candidate-promotion).
+## Enable signed deployments and routing changes
+
+Install artifact admission for the project namespace and apply the audit
+migrations for the operations you are enabling. The chart uses the existing
+project grants for signed submissions and routing changes.
+
+```yaml
+api:
+  auditDSNSecret: alpha-audit
+  portal:
+    enabled: true
+  signedReleases:
+    project: alpha
+    trustConfigMap: alpha-release-trust
+    certificateStores:
+      release:
+        - signing-ca.crt
+    portalOrigin: https://portal.example.internal
+    reviewKeySecret: alpha-portal-review
+    promotionDSNSecret: alpha-promotion
+    rollbackDSNSecret: alpha-rollback
+    routingCAConfigMap: database-ca
+    gateReviews: true
+```
+
+Create these resources in the infrastructure namespace. The trust ConfigMap
+supplies `rules.json` and the public certificate keys listed under each
+Notation CA store. The chart mounts individual files so the Notation store
+contains regular certificate files. Roll the API after changing the trust
+ConfigMap or review key. For a private registry CA, provide a bundle that
+trusts both the registry and Keycloak in `api.issuerCAConfigMap`.
+
+The review Secret supplies exactly 32 random bytes under `key`. Each routing
+Secret supplies its own restricted connection under `dsn`. For private
+database PKI, put `ca.crt` in the routing CA ConfigMap and use
+`sslmode=verify-full&sslrootcert=/etc/paradise/routing/ca/ca.crt` in the routing
+DSNs. Install the [signed submission](source-deployments.md),
+[candidate promotion](project-portal.md#candidate-promotion) and
+[rollback](session-routing.md#restore-a-previous-promotion) migrations for the
+capabilities in use. Set `gateReviews: true` once the site's separate reviewer
+gateway is configured.
+
+For CLI-only signed submissions, set the project, trust ConfigMap, certificate
+stores and audit Secret. Browser publishing needs the enabled portal, public
+origin and review key. Add the promotion or rollback DSN only when the
+corresponding database role is provisioned.
 
 Helm uninstall removes the control-plane Deployments, Service, accounts and their namespaced RBAC. Existing Agents, workloads, CRDs, TLS keys, policies and persistent data remain under their existing owners. Verify retention and backups before deliberately removing an application or project namespace.
 
