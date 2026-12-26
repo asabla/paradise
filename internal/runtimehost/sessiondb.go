@@ -17,6 +17,8 @@ import (
 type sessionDatabase struct {
 	file, project, release string
 	slots                  chan struct{}
+	process                uuid.UUID
+	recordHistory          bool
 }
 type sessionLease struct {
 	store    *sessionDatabase
@@ -24,6 +26,8 @@ type sessionLease struct {
 	tx       pgx.Tx
 	key      string
 	revision int64
+	ownerKey string
+	session  uuid.UUID
 }
 
 const sessionFormat = "paradise.runtime.completed-result"
@@ -35,12 +39,16 @@ func (e *Engine) ConfigureSessions(ctx context.Context, file, project, release s
 	if file == "" || len(validation.IsDNS1123Label(project)) != 0 || err != nil || id == uuid.Nil || id.String() != release {
 		return errors.New("configure the session writer, project and canonical release UID together")
 	}
-	db := &sessionDatabase{file, project, release, make(chan struct{}, e.capacity)}
+	db := &sessionDatabase{file: file, project: project, release: release, slots: make(chan struct{}, e.capacity), process: uuid.New()}
 	conn, err := db.connect(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close(ctx)
+	if err = conn.QueryRow(ctx, `SELECT coalesce(has_function_privilege(current_user,
+		to_regprocedure('paradise_state.append_runtime_checkpoint(text,uuid,bigint,bytea,text,uuid,uuid,uuid)'), 'EXECUTE'),false)`).Scan(&db.recordHistory); err != nil {
+		return errors.New("could not check runtime history support")
+	}
 	e.sessions = db
 	return nil
 }
@@ -76,7 +84,7 @@ func (s *sessionDatabase) begin(parent context.Context, owner scope, session str
 		return nil, nil, errFull
 	}
 	parts, _ := json.Marshal([]string{s.project, s.release, owner.principal.Issuer, owner.principal.Subject, session})
-	lease := &sessionLease{store: s, key: fmt.Sprintf("runtime-v1:%x", sha256.Sum256(parts))}
+	lease := &sessionLease{store: s, key: fmt.Sprintf("runtime-v1:%x", sha256.Sum256(parts)), ownerKey: projectdb.RuntimeHistoryOwnerKey(owner.principal), session: id}
 	keep := false
 	defer func() {
 		if !keep {
@@ -123,7 +131,14 @@ func (l *sessionLease) save(parent context.Context, run string, result json.RawM
 	}
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	if _, err := l.tx.Exec(ctx, "SELECT paradise_state.append_checkpoint($1,$2,$3,$4,1,$5,NULL,NULL)", l.key, run, l.revision, sessionFormat, []byte(result)); err != nil {
+	var err error
+	if l.store.recordHistory {
+		_, err = l.tx.Exec(ctx, "SELECT paradise_state.append_runtime_checkpoint($1,$2,$3,$4,$5,$6,$7,$8)",
+			l.key, run, l.revision, []byte(result), l.ownerKey, l.session, l.store.release, l.store.process)
+	} else {
+		_, err = l.tx.Exec(ctx, "SELECT paradise_state.append_checkpoint($1,$2,$3,$4,1,$5,NULL,NULL)", l.key, run, l.revision, sessionFormat, []byte(result))
+	}
+	if err != nil {
 		return errors.New("session checkpoint failed")
 	}
 	return l.tx.Commit(ctx)

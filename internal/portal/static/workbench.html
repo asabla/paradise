@@ -1,5 +1,5 @@
 {{define "workbench"}}
-<section data-workbench="{{.WorkbenchURL}}" data-project="{{.Project}}" data-explorer="{{.CanExplore}}" aria-labelledby="workbench-title">
+<section data-workbench="{{.WorkbenchURL}}" data-project="{{.Project}}" data-explorer="{{.CanExplore}}" data-checkpoint-history="{{.CanCheckpointHistory}}" aria-labelledby="workbench-title">
 <h2 id="workbench-title">Invocation workbench</h2>
 <p class="intro">Send one explicit test invocation through this Agent's configured runtime gateway. Results and profiles come from the runtime. No input is retained by the portal.</p>
 <p data-feedback role="status">Checking available runtime profiles…</p>
@@ -20,6 +20,7 @@
 <div data-current hidden>
 <dl><dt>Run ID</dt><dd><code data-run></code></dd><dt>Runtime state</dt><dd data-state></dd><dt>Execution profile</dt><dd data-profile></dd><dt data-session-label hidden>Session ID</dt><dd data-session-value hidden><code data-session></code></dd></dl>
 <div data-output hidden><h4>Result</h4><pre data-result></pre></div>
+<p data-checkpoint-link hidden><a data-session-history>Open checkpoint history</a></p>
 <p data-inspection hidden><a data-trace>Inspect retained observations</a></p>
 <button type="button" data-refresh>Refresh run</button>
 </div>

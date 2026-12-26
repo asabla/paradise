@@ -25,14 +25,17 @@ type projectPage struct {
 	Observation                                                               project.StatusSnapshot
 	ProjectNames                                                              []string
 	SessionID, WorkspaceURL, WorkbenchURL, GateReviewURL                      string
-	CanPromote                                                                bool
+	CanPromote, CanCheckpointHistory                                          bool
 	Directory                                                                 retainedDirectory
 	WorkspaceItems                                                            any
 	WorkspaceNext, WorkspaceMessage, HistoryURL                               string
 	WorkspaceDirectory                                                        bool
+	ShowCheckpoints                                                           bool
+	Checkpoints                                                               project.CheckpointPage
+	CheckpointMessage, CheckpointNext                                         string
 }
 
-var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html", "static/deployment.html", "static/workspace.html", "static/workbench.html", "static/promotion.html", "static/history.html"))
+var projectTemplate = template.Must(template.ParseFS(assets, "static/shell.html", "static/projects.html", "static/deployment.html", "static/workspace.html", "static/workbench.html", "static/promotion.html", "static/history.html", "static/checkpoints.html"))
 
 func renderProject(w http.ResponseWriter, status int, data projectPage) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -50,7 +53,7 @@ func renderProject(w http.ResponseWriter, status int, data projectPage) {
 }
 
 // WithProjects uses the same authorizer and Kubernetes reader as the JSON API.
-func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *Publish, runProject, runDatabase string, workspaces bool, benches *Workbenches, promotionProject string, gateReviews bool) http.Handler {
+func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *Publish, runProject, runDatabase string, workspaces bool, benches *Workbenches, promotionProject string, gateReviews bool, checkpointHistory project.CheckpointHistory) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", reference(true))
 	mux.Handle("GET /projects", verifier.Authenticated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +91,7 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 			_, err := agents.Policy.Authorize(r.Context(), name, project.Run)
 			data.CanExplore = err == nil
 		}
-		if workspaces {
+		if workspaces || name == checkpointHistory.Project {
 			_, err := agents.Policy.Authorize(r.Context(), name, project.Run)
 			data.CanSessions = err == nil
 		}
@@ -148,6 +151,7 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 		if path := benches.Path(data.Project, data.Agent); path != "" {
 			if _, err := agents.Policy.Authorize(r.Context(), data.Project, project.Run); err == nil {
 				data.WorkbenchURL = path
+				data.CanCheckpointHistory = data.Project == checkpointHistory.Project
 			}
 		}
 		data.CanExplore = data.Project == runProject
@@ -155,7 +159,7 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 			_, err := agents.Policy.Authorize(r.Context(), data.Project, project.Run)
 			data.CanExplore = err == nil
 		}
-		if workspaces {
+		if workspaces || data.Project == checkpointHistory.Project {
 			_, err := agents.Policy.Authorize(r.Context(), data.Project, project.Run)
 			data.CanSessions = err == nil
 		}
@@ -224,9 +228,13 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 		}
 		renderProject(w, 200, data)
 	})
-	if workspaces {
+	if workspaces || checkpointHistory.Project != "" {
 		pages.HandleFunc("GET /projects/{project}/sessions", func(w http.ResponseWriter, r *http.Request) {
 			data := projectPage{Title: "Sessions", Project: r.PathValue("project"), Tab: "sessions"}
+			if !workspaces && data.Project != checkpointHistory.Project {
+				http.NotFound(w, r)
+				return
+			}
 			if _, err := agents.Policy.Authorize(r.Context(), data.Project, project.Run); err != nil {
 				projectError(w, data, err)
 				return
@@ -240,37 +248,58 @@ func WithProjects(agents project.Agents, verifier *identity.Verifier, publish *P
 					return
 				}
 				data.SessionID = id.String()
-				data.WorkspaceURL = "/v1/projects/" + data.Project + "/workspaces/" + data.SessionID
-			} else {
-				data.WorkspaceDirectory = true
-				q := url.Values{}
-				if r.URL.Query().Has("workspaceCursor") {
-					q["cursor"] = r.URL.Query()["workspaceCursor"]
+				if workspaces {
+					data.WorkspaceURL = "/v1/projects/" + data.Project + "/workspaces/" + data.SessionID
 				}
-				if r.URL.Query().Has("workspaceLimit") {
-					q["limit"] = r.URL.Query()["workspaceLimit"]
-				}
-				result, err := agents.WorkspaceCatalog(r.Context(), data.Project, q.Encode())
-				status := 200
-				if err != nil {
-					if errors.Is(err, project.ErrDenied) {
+				if data.Project == checkpointHistory.Project {
+					data.ShowCheckpoints = true
+					result, err := checkpointHistory.History(r.Context(), data.Project, id, r.URL.Query().Get("checkpointCursor"))
+					if errors.Is(err, project.ErrDenied) || project.IsInvalidPage(err) {
 						projectError(w, data, err)
 						return
 					}
-					data.WorkspaceMessage = "Workspace inventory is unavailable. Known-ID lookup remains available."
-					if project.IsInvalidPage(err) {
-						data.WorkspaceMessage = "Invalid workspace continuation. Reopen the first page."
-						status = 400
-					}
-				} else {
-					data.WorkspaceItems = result.Items
-					if result.Next != "" {
-						next := url.Values{}
-						next.Set("workspaceCursor", result.Next)
-						if q.Has("limit") {
-							next.Set("workspaceLimit", q.Get("limit"))
+					if err != nil {
+						data.CheckpointMessage = "Checkpoint history is temporarily unavailable."
+					} else {
+						data.Checkpoints = result
+						if result.Next != "" {
+							q := url.Values{"session": {data.SessionID}, "checkpointCursor": {result.Next}}
+							data.CheckpointNext = "?" + q.Encode()
 						}
-						data.WorkspaceNext = "?" + next.Encode()
+					}
+				}
+			} else {
+				status := 200
+				if workspaces {
+					data.WorkspaceDirectory = true
+					q := url.Values{}
+					if r.URL.Query().Has("workspaceCursor") {
+						q["cursor"] = r.URL.Query()["workspaceCursor"]
+					}
+					if r.URL.Query().Has("workspaceLimit") {
+						q["limit"] = r.URL.Query()["workspaceLimit"]
+					}
+					result, err := agents.WorkspaceCatalog(r.Context(), data.Project, q.Encode())
+					if err != nil {
+						if errors.Is(err, project.ErrDenied) {
+							projectError(w, data, err)
+							return
+						}
+						data.WorkspaceMessage = "Workspace inventory is unavailable. Known-ID lookup remains available."
+						if project.IsInvalidPage(err) {
+							data.WorkspaceMessage = "Invalid workspace continuation. Reopen the first page."
+							status = 400
+						}
+					} else {
+						data.WorkspaceItems = result.Items
+						if result.Next != "" {
+							next := url.Values{}
+							next.Set("workspaceCursor", result.Next)
+							if q.Has("limit") {
+								next.Set("workspaceLimit", q.Get("limit"))
+							}
+							data.WorkspaceNext = "?" + next.Encode()
+						}
 					}
 				}
 				if data.Project == runProject && runDatabase != "" {

@@ -126,3 +126,34 @@ graph execution is a separate adapter test.
 [Configure and restore the native Workflow PostgreSQL store](workflow-storage.md).
 
 [Run an encrypted project backup and recovery drill](project-backups.md).
+
+## Owner-scoped session history
+
+The Go host can record checkpoint history in the same project database and
+transaction as the completed session result. Apply the history migration
+as the migration owner and restart the updated durable session hosts.
+Provision a dedicated login for the portal first.
+
+```sh
+psql "$MIGRATION_DSN" -v ON_ERROR_STOP=1 -v project_name=weather \
+  -v project_database=weather_state -v writer_role=weather_state_writer \
+  -v reader_role=weather_history_reader -f config/state/runtime-history-v1.sql
+```
+
+Configure the portal API with `--portal-checkpoint-project weather` and
+`--portal-checkpoint-reader /run/project/checkpoint-history-dsn`. Under
+**Sessions**, open the session ID. Project run access and the exact verified
+owner are required. The portal login can call the metadata reader in that
+project database. Checkpoint contents and artifact locations are outside
+its grant.
+
+Each row names the committed revision, release and run. A recovery row means
+a continuation loaded the previous revision, committed its own result, and
+ran in a different host instance from the author of the previous revision.
+Cancelled or failed invocations have no committed checkpoint. Upgraded
+hosts continue using existing storage keys. Existing revisions become
+visible once the updated host successfully continues that session. Historical
+commit times and host identity remain unknown for writes made before the
+migration. Framework-native checkpoint stores have independent formats and
+history. Include the metadata tables in the same database backup as the
+checkpoints.

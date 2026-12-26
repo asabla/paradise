@@ -18,7 +18,7 @@ openssl x509 -req -days 1 -in "$tmp/db-server.csr" -CA "$tmp/db-ca.crt" -CAkey "
 case ${3:-gateway} in
   eve) hba='hostssl eve_world eve_workflow all scram-sha-256' ;;
   gateway) hba='hostssl gateway gateway all scram-sha-256' ;;
-  session) hba='hostssl alpha_state alpha_writer all scram-sha-256' ;;
+  session) hba='hostssl alpha_state alpha_writer,alpha_history all scram-sha-256' ;;
   audit) hba='hostssl postgres audit_writer all scram-sha-256' ;;
   *) exit 2 ;;
 esac

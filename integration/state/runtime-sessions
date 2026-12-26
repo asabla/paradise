@@ -4,5 +4,12 @@
   printf "ALTER ROLE alpha_writer PASSWORD '%s';\n" "$password" | sql postgres postgres
   port=$(docker port "$container" 5432/tcp | cut -d: -f2)
   printf 'postgresql://alpha_writer:%s@127.0.0.1:%s/alpha_state?sslmode=disable' "$password" "$port" > "$tmp/runtime-session-dsn"
-  PARADISE_SESSION_TEST_DSN="$tmp/runtime-session-dsn" go test -tags=integration -race -count=1 -run '^TestPostgresSessionContinuation$' ./internal/runtimehost
+  export PARADISE_SESSION_TEST_DSN="$tmp/runtime-session-dsn"
+  go test -tags=integration -race -count=1 -run '^TestPostgresSessionContinuation$' ./internal/runtimehost
+  password=$(openssl rand -hex 32)
+  printf "CREATE ROLE alpha_history LOGIN PASSWORD '%s';\n" "$password" | sql postgres postgres
+  sql alpha_owner alpha_state -v project_database=alpha_state -v project_name=alpha \
+    -v writer_role=alpha_writer -v reader_role=alpha_history < config/state/runtime-history-v1.sql
+  printf 'postgresql://alpha_history:%s@127.0.0.1:%s/alpha_state?sslmode=disable' "$password" "$port" > "$tmp/runtime-history-dsn"
+  PARADISE_SESSION_HISTORY_TEST_DSN="$tmp/runtime-history-dsn" go test -tags=integration -race -count=1 -run '^TestPostgresSessionContinuation$' ./internal/runtimehost
 )
