@@ -22,5 +22,5 @@ tar -xf "$tmp/paradise-$version.tgz" -C "$tmp"
 tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - paradise | gzip -n > "$out/paradise-$version.tgz"
 helm show chart "$out/paradise-$version.tgz" | grep -Fx "version: $version" >/dev/null
 syft "dir:$tmp/paradise" --source-name paradise-chart --source-version "$version" -q -o "spdx-json=$out/paradise-chart.spdx.json"
-git archive --prefix=paradise/ HEAD config/crd docs/helm-install.md | gzip -n > "$out/paradise-installation.tgz"
+git archive --prefix=paradise/ HEAD LICENSE config deploy/gitops docs | gzip -n > "$out/paradise-installation.tgz"
 printf '%s\n' "$(git rev-parse HEAD)" > "$out/SOURCE_REVISION"

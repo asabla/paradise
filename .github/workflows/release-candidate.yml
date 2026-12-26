@@ -6,6 +6,13 @@ on:
       - '.github/actions/release-tools/**'
       - 'scripts/package-candidate'
       - 'deploy/Dockerfile'
+      - 'deploy/charts/paradise/**'
+      - 'deploy/gitops/**'
+      - 'config/**'
+      - 'docs/candidate-publication.md'
+      - 'docs/helm-install.md'
+      - 'scripts/test-helm-install'
+      - 'integration/upgrade/**'
   workflow_dispatch:
     inputs:
       revision:
@@ -24,8 +31,11 @@ jobs:
   packaging:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version-file: .go-version
@@ -35,6 +45,21 @@ jobs:
           docker build --target runtime-host -t paradise-host:fixture -f deploy/Dockerfile .
           docker run --rm paradise-host:fixture --help 2>&1 | grep -F -- -framework-socket
       - run: scripts/package-candidate 0.5.0-rc.1 "$RUNNER_TEMP/candidate"
+      - uses: ./.github/actions/local-tools
+      - name: Install from the packaged chart and operator archive
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/candidate"
+          mkdir "$RUNNER_TEMP/installation"
+          tar -xzf "$out/paradise-installation.tgz" -C "$RUNNER_TEMP/installation"
+          export PARADISE_RC_CHART="$out/paradise-0.5.0-rc.1.tgz"
+          export PARADISE_RC_CONFIG="$RUNNER_TEMP/installation/paradise/config"
+          test -s "$RUNNER_TEMP/installation/paradise/docs/helm-install.md"
+          test -s "$RUNNER_TEMP/installation/paradise/deploy/gitops/application.yaml.tmpl"
+          ./scripts/local up
+          ./scripts/test-helm-install
+      - if: always()
+        run: if [[ -f .paradise-local/id ]]; then ./scripts/local down; fi
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.revision
     runs-on: ubuntu-24.04
@@ -106,6 +131,9 @@ jobs:
           jq -n --arg host "$host_ref" --arg image "$image_ref" --arg chart "$chart_ref" --arg commit "$GITHUB_SHA" '{image:$image,runtimeHost:$host,chart:$chart,revision:$commit}' > "$out/oci.json"
           echo "PARADISE_RC_IMAGE=$image_ref" >> "$GITHUB_ENV"
           echo "PARADISE_RC_CHART=$out/paradise-$VERSION.tgz" >> "$GITHUB_ENV"
+          mkdir "$RUNNER_TEMP/installation"
+          tar -xzf "$out/paradise-installation.tgz" -C "$RUNNER_TEMP/installation"
+          echo "PARADISE_RC_CONFIG=$RUNNER_TEMP/installation/paradise/config" >> "$GITHUB_ENV"
           echo "HOST_NAME=$host" >> "$GITHUB_ENV"
           echo "HOST_DIGEST=${host_ref##*@}" >> "$GITHUB_ENV"
           echo "IMAGE_NAME=$image" >> "$GITHUB_ENV"
@@ -134,7 +162,7 @@ jobs:
           subject-name: ${{ env.HOST_NAME }}
           subject-digest: ${{ env.HOST_DIGEST }}
           push-to-registry: true
-      - name: Qualify the published image digest and packaged chart
+      - name: Qualify the published image, chart and operator archive
         run: |
           set -euo pipefail
           command -v skopeo >/dev/null || sudo apt-get install -y skopeo

@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 ./scripts/local status >/dev/null
 export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
 tmp=$(mktemp -d)
+installation_config=${PARADISE_RC_CONFIG:-config}
 infra='' project_ns='' forward='' issuer_forward='' app_forward=''
 cleanup(){
   result=$?
@@ -30,7 +31,7 @@ project_ns=$(new_ns paradise-project-)
 kubectl label ns "$project_ns" pod-security.kubernetes.io/enforce=restricted
 k=(kubectl -n "$infra")
 p=(kubectl -n "$project_ns")
-kubectl apply -f config/crd
+kubectl apply -f "$installation_config/crd"
 kubectl wait --for=condition=Established --timeout=90s crd/agents.agents.paradise.dev
 crd=$(kubectl get crd agents.agents.paradise.dev -o jsonpath='{.metadata.uid}')
 registry="paradise-$(cut -c1-8 .paradise-local/id)-registry"
@@ -116,8 +117,8 @@ integration/sandbox/start-postgres "$infra" "$tmp"
 admin(){ "${k[@]}" exec -i postgres-fixture-0 -- psql -X -v ON_ERROR_STOP=1 -AtqU postgres -d postgres "$@"; }
 writer_password=$(openssl rand -hex 32)
 printf "CREATE ROLE audit_writer LOGIN PASSWORD '%s';\n" "$writer_password" | admin
-admin -v writer_role=audit_writer -v retention_seconds=3600 < config/audit/v1.sql
-admin < config/audit/workspaces-v1.sql
+admin -v writer_role=audit_writer -v retention_seconds=3600 < "$installation_config/audit/v1.sql"
+admin < "$installation_config/audit/workspaces-v1.sql"
 printf 'postgresql://audit_writer:%s@postgres-fixture/postgres?sslmode=verify-full&sslrootcert=/etc/paradise/audit-ca/ca.crt' "$writer_password" > "$tmp/dsn"
 "${k[@]}" create secret generic audit-login --from-file=dsn="$tmp/dsn"
 if helm template core "$chart" -n "$infra" -f "$tmp/values.json" --kube-version 1.37.3 --set api.enableWorkspaces=true >/dev/null 2>&1; then exit 1; fi
