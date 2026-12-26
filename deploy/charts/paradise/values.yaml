@@ -15,3 +15,15 @@ api:
   auditDSNSecret: ""
   # Optional private PostgreSQL CA, mounted at /etc/paradise/audit-ca/ca.crt.
   auditCAConfigMap: ""
+
+  portal:
+    enabled: false
+    # Name in projects.json for the configured database readers.
+    project: ""
+    # Each Secret supplies one project's restricted reader in its dsn key.
+    runReaderDSNSecret: ""
+    checkpointReaderDSNSecret: ""
+    # Supplies ca.crt at /etc/paradise/portal/database-ca/ca.crt.
+    databaseCAConfigMap: ""
+    # Supplies workbenches.json for the site's same-origin runtime gateway.
+    workbenchMapConfigMap: ""
