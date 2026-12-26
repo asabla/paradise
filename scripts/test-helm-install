@@ -82,6 +82,9 @@ chart=${PARADISE_RC_CHART:-deploy/charts/paradise}
 helm lint "$chart" --kube-version 1.37.3 -n "$infra" -f "$tmp/values.json"
 if helm template core "$chart" --kube-version 1.37.3 -n "$infra" -f "$tmp/values.json" --set image=mutable:latest >/dev/null 2>&1; then exit 1; fi
 helm template core "$chart" --kube-version 1.37.3 -n "$infra" -f "$tmp/values.json" | kubectl apply --dry-run=server -f - >/dev/null
+# Older release values may omit the entire portal block during upgrades.
+helm template core "$chart" --kube-version 1.37.3 -n "$infra" -f "$tmp/values.json" --set api.portal=null > "$tmp/no-portal"
+if grep -Fq -- '--portal' "$tmp/no-portal"; then exit 1; fi
 install(){ helm upgrade --install core "$chart" -n "$infra" -f "$tmp/values.json" --wait --timeout 5m; }
 source integration/upgrade/control-plane
 install_previous
