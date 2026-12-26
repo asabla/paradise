@@ -23,6 +23,12 @@ helm upgrade --install core deploy/charts/paradise -n paradise-system -f site-va
 kubectl -n paradise-system get deploy/core-api deploy/core-controller svc/core-api
 ```
 
+For a published candidate, verify the release checksums and OCI references first.
+Extract `paradise-installation.tgz` for the matching `config/` files and guides.
+Substitute the downloaded `paradise-VERSION.tgz` for the chart directory in the
+installation command. Use the control-plane image digest from the same release's
+`oci.json`. [Candidate verification](candidate-publication.md)
+
 For Argo CD, render `deploy/gitops/application.yaml.tmpl` with site values and a verified full Git commit in `PARADISE_GIT_REVISION`. Use an AppProject limited to the intended repository and namespaces. The example uses manual sync.
 
 The catalog and base controller can run without a database. To enable mutations, provision an existing PostgreSQL database with the audit migrations in `config/audit`, an explicit retention duration, and a restricted audit writer. Set `api.auditDSNSecret` to an infrastructure Secret with a `dsn` key containing that writer’s connection string. Use `sslmode=verify-full` for remote databases. For private PKI set `api.auditCAConfigMap` and use `sslrootcert=/etc/paradise/audit-ca/ca.crt` in the DSN. Set `api.enableWorkspaces` to accept project workspace requests, and install the OpenShell worker separately to fulfill them. Set `api.enableRetirement` to authorize retirement requests and enable the controller to process them. Each switch grants only its corresponding namespaced permissions. Restart the API Deployment after rotating the writer credential. Checkpoints, routing and OpenShell use their own project database roles, TLS and storage policies. Install the trusted sandbox gateway, local inference or observability separately when needed. The chart creates no external accounts or database credentials. Apply the artifact admission and tenant policies before admitting untrusted application images.

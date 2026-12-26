@@ -2,7 +2,7 @@
 
 Prepare `release/0.5.0-rc.1/acceptance.md`, `compatibility.md` and `changes.md` on the reviewed main commit. Record cluster versions, passing and excluded profiles, failure recovery evidence and outstanding site configuration. Close the implementation work items covered by that evidence before publication.
 
-To build unsigned assets locally on Linux amd64, install the Go version in `.go-version`, Helm 4.3.3 and Syft 1.57.2, then run `scripts/package-candidate 0.5.0-rc.1 /tmp/paradise-candidate` with a new output directory. The distribution contains Linux amd64 and arm64 CLI binaries, the chart, CRDs and installation guide. The published control-plane image targets Linux amd64.
+To build unsigned assets locally on Linux amd64, install the Go version in `.go-version`, Helm 4.3.3 and Syft 1.57.2, then run `scripts/package-candidate 0.5.0-rc.1 /tmp/paradise-candidate` with a new output directory. The distribution contains Linux amd64 and arm64 CLI binaries, the chart, and an operator archive. The archive contains the CRDs, Kubernetes configuration, database migrations, GitOps example and installation documentation from the same revision. The published control-plane image targets Linux amd64.
 
 Dispatch the release workflow on main with the reviewed commit and candidate version.
 
@@ -10,7 +10,7 @@ Dispatch the release workflow on main with the reviewed commit and candidate ver
 gh workflow run release-candidate.yml --ref main -f revision="$(git rev-parse HEAD)" -f version=0.5.0-rc.1
 ```
 
-The workflow signs the immutable GHCR image and OCI chart with GitHub Actions OIDC, generates SPDX inventories, attests the artifacts and verifies the packaged chart and image in a disposable Kubernetes cluster before creating the GitHub prerelease. Download its assets into one directory and verify the signed checksum list before using the binaries or chart.
+The workflow signs the immutable GHCR image and OCI chart with GitHub Actions OIDC, generates SPDX inventories, attests the artifacts and verifies the packaged chart, operator manifests and image in a disposable Kubernetes cluster before creating the GitHub prerelease. Download its assets into one directory and verify the signed checksum list before using the binaries or chart.
 
 ```sh
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \

@@ -6,13 +6,13 @@ prepare_signed_releases() {
   printf "CREATE ROLE portal_promote LOGIN PASSWORD '%s'; CREATE ROLE portal_rollback LOGIN PASSWORD '%s';\n" "$promotion_password" "$rollback_password" | admin
   admin -c 'CREATE ROLE portal_evaluator LOGIN; CREATE ROLE portal_reviewer LOGIN'
   for migration in read-v1 kubernetes-v1 approvals-v1 deployments-v1 rollback-v1 promotion-v1; do
-    admin -v writer_role=audit_writer < "config/audit/$migration.sql"
+    admin -v writer_role=audit_writer < "$installation_config/audit/$migration.sql"
   done
   local migration_args=(-v project_name=alpha -v project_database=portal_state -v writer_role=portal_writer
     -v operator_role=portal_operator -v router_role=portal_router -v evaluator_role=portal_evaluator
     -v review_role=portal_reviewer -v promotion_role=portal_promote -v rollback_role=portal_rollback)
   for migration in gates-v1 rollback-v1 promotion-portal-v1 gate-comparisons-v1; do
-    portal_sql portal_owner portal_state "${migration_args[@]}" < "config/routing/$migration.sql"
+    portal_sql portal_owner portal_state "${migration_args[@]}" < "$installation_config/routing/$migration.sql"
   done
 
   candidate_release=$(cat /proc/sys/kernel/random/uuid)
