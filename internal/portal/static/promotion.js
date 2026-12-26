@@ -15,6 +15,11 @@
   const status = elem('[data-promotion-status]');
   const controls = elem('[data-candidate-controls]');
   const select = /** @type {HTMLSelectElement} */ (elem('#candidate-decision'));
+  const comparisons = /** @type {HTMLDetailsElement} */ (elem('[data-case-comparisons]'));
+  const comparisonStatus = elem('[data-case-summary]');
+  const comparisonTable = elem('[data-case-table]');
+  const comparisonRows = elem('[data-case-table] tbody');
+  /** @type {AbortController|undefined} */ let comparisonRequest;
   const refresh = /** @type {HTMLButtonElement} */ (elem('[data-gate-refresh]'));
   const reviewForm = /** @type {HTMLFormElement} */ (elem('[data-gate-review-form]'));
   const reviewAction = /** @type {HTMLSelectElement} */ (elem('#gate-action'));
@@ -36,7 +41,73 @@
     reviewSubmit.disabled = busy || !selected || reviewConfirm.value !== selected.decision || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/.test(reference.value);
     promote.disabled = busy || !selected?.ready || confirm.value !== selected.releaseUID;
   }
+  function clearComparison() {
+    comparisonRequest?.abort();
+    comparisons.open = false;
+    comparisons.hidden = true;
+    comparisonRows.replaceChildren();
+    comparisonStatus.textContent = '';
+    comparisonTable.hidden = true;
+  }
+  /** @typedef {{case:string,expected:string,candidateOutput:string,baselineOutput:string,candidatePassed:boolean,baselinePassed:boolean}} CaseComparison */
+  async function loadComparison() {
+    if (!comparisons.open || !selected?.decision) return;
+    if (comparisonStatus.textContent && !comparisonTable.hidden) return;
+    comparisonRequest?.abort();
+    const request = new AbortController();
+    comparisonRequest = request;
+    comparisonStatus.textContent = 'Loading case scores…';
+    try {
+      const response = await fetch(endpoint + '/comparisons/' + selected.decision, {
+        mode:'same-origin', cache:'no-store', redirect:'error', signal:AbortSignal.any([request.signal, AbortSignal.timeout(10000)])
+      });
+      if (!response.ok) throw new Error();
+      const cases = /** @type {CaseComparison[]|null} */ (await response.json());
+      if (request.signal.aborted) return;
+      if (cases === null || cases.length === 0) {
+        comparisonStatus.textContent = cases === null ? 'No case comparison was recorded for this decision.' : 'The evaluations did not produce comparable case scores.';
+        return;
+      }
+      for (const result of cases) {
+        const row = document.createElement('tr');
+        row.setAttribute('role','row');
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = result.case;
+        details.append(summary);
+        const fingerprints = document.createElement('dl');
+        for (const [label, fingerprint] of [['Expected value fingerprint', result.expected], ['Baseline output fingerprint', result.baselineOutput], ['Candidate output fingerprint', result.candidateOutput]]) {
+          const term = document.createElement('dt'), value = document.createElement('dd'), code = document.createElement('code');
+          term.textContent = label;
+          code.textContent = fingerprint;
+          value.append(code);
+          fingerprints.append(term,value);
+        }
+        details.append(fingerprints);
+        const labels = ['Case', 'Baseline', 'Candidate', 'Change'];
+        const change = result.candidatePassed === result.baselinePassed ? 'Unchanged' : result.candidatePassed ? 'Improved' : 'Regressed';
+        [details, result.baselinePassed ? 'Pass' : 'Fail', result.candidatePassed ? 'Pass' : 'Fail', change].forEach((value,i)=>{
+          const cell = document.createElement('td');
+          cell.setAttribute('role','cell');
+          const label = document.createElement('span');
+          label.className = 'mobile-record-label';
+          label.setAttribute('aria-hidden','true');
+          label.textContent = labels[i];
+          cell.append(label,value);
+          row.append(cell);
+        });
+        comparisonRows.append(row);
+      }
+      const baseline = cases.filter(result=>result.baselinePassed).length;
+      const candidate = cases.filter(result=>result.candidatePassed).length;
+      comparisonStatus.textContent = 'Baseline passed '+baseline+' of '+cases.length+' cases. Candidate passed '+candidate+' of '+cases.length+'.';
+      comparisonTable.hidden = false;
+    } catch {
+      if (!request.signal.aborted) comparisonStatus.textContent = 'Case comparisons are unavailable. Reopen this section to retry.';
+    }
+  }
   function show() {
+    clearComparison();
     selected = plan?.options[Number(select.value)];
     reviewForm.hidden = promotionForm.hidden = true;
     reviewConfirm.value = reference.value = confirm.value = '';
@@ -56,6 +127,7 @@
     fill('[data-gate-image]',selected.image);
     fill('[data-gate-provenance]',selected.provenance);
     fill('[data-gate-id]',selected.decision);
+    comparisons.hidden = !validID(selected.decision);
     const needsReview = validID(selected.decision) && !selected.review && (selected.state === 'review_required' || selected.state === 'override_required');
     elem('[data-review-unavailable]').hidden = !needsReview || !!reviewGateway;
     if (reviewGateway && needsReview) {
@@ -68,6 +140,7 @@
     buttons();
   }
   async function load(/** @type {string} */ message = '') {
+    clearComparison();
     busy=true;refresh.disabled=select.disabled=true;controls.hidden=true;plan=null;selected=undefined;
     select.replaceChildren();
     try {
@@ -91,6 +164,7 @@
   function mutation(/** @type {string} */ path,/** @type {object} */ data) {
     return fetch(path,{method:'POST',mode:'same-origin',redirect:'error',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(35000)});
   }
+  comparisons.addEventListener('toggle',()=>void loadComparison());
   select.addEventListener('change',show);
   refresh.addEventListener('click',()=>void load());
   reviewConfirm.addEventListener('input',buttons);reference.addEventListener('input',buttons);confirm.addEventListener('input',buttons);

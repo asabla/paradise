@@ -14,7 +14,48 @@ exercise_gate() (
   "${k[@]}" wait --for=condition=Complete "job/$bname" "job/$cname" --timeout=8m
   gate=("${job[@]}" --bundle "$evaldir/scored.json" --baseline-bundle "$evaldir/scored.json" --gate-policy "$evaldir/gate-policy"
     --job "$cname" --uid "$cuid" --baseline-job "$bname" --baseline-uid "$buid" --artifact-policy "$tmp/rules.json" --trust-dir "$verifier/notation")
-  "${gate[@]}" gate > "$evaldir/gate"
+  printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$evaldir/postgres-env"
+  pg=$(docker run -d --env-file "$evaldir/postgres-env" -p 127.0.0.1::5432 postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241)
+  trap 'docker rm -fv "$pg" >/dev/null' EXIT
+  sql(){ local role=$1 db=$2; shift 2; docker exec -i "$pg" psql -X -Atq -v ON_ERROR_STOP=1 -U "$role" -d "$db" "$@"; }
+  for ((i=0;i<60;i++)); do
+    if docker exec "$pg" sh -ec 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q'; then break; fi
+    sleep 1
+  done
+  password=$(openssl rand -hex 32)
+  printf "CREATE ROLE eval_owner LOGIN; CREATE ROLE eval_writer LOGIN; CREATE ROLE eval_operator LOGIN;
+    CREATE ROLE eval_router LOGIN; CREATE ROLE eval_review LOGIN; CREATE ROLE eval_portal LOGIN;
+    CREATE ROLE eval_publish LOGIN PASSWORD '%s'; CREATE DATABASE eval_gate OWNER eval_owner;\n" "$password" | sql postgres postgres
+  port=$(docker port "$pg" 5432/tcp | cut -d: -f2)
+  printf 'postgres://eval_publish:%s@127.0.0.1:%s/eval_gate?sslmode=disable\n' "$password" "$port" > "$evaldir/gate-dsn"
+  migration=(-v project_name=offline -v project_database=eval_gate -v writer_role=eval_writer -v operator_role=eval_operator
+    -v router_role=eval_router -v evaluator_role=eval_publish -v review_role=eval_review -v promotion_role=eval_portal)
+  for file in config/state/v1.sql config/routing/{v1,instances-v1,gates-v1,promotion-portal-v1,gate-comparisons-v1}.sql; do
+    sql eval_owner eval_gate "${migration[@]}" < "$file"
+  done
+  a=31b0665e-2d60-4e8c-89e7-a80b5f05eb56
+  r=c41548d0-77df-4643-b3a0-95fc514430ad
+  w=d9cf2c43-8045-4c62-98cd-0866e6ffba52
+  sql eval_operator eval_gate -c "SELECT paradise_routing.stage('$a','$r','$w')"
+  policy_hash="sha256:$(sha256sum "$evaldir/gate-policy" | cut -d' ' -f1)"
+  sql eval_owner eval_gate -c "SELECT paradise_gate.set_policy('$policy_hash')"
+  record=(--gate-database "$evaldir/gate-dsn" --gate-case-comparisons --project offline --agent-uid "$a" --release-uid "$r" --worker-uid "$w" --revision 0)
+  "${gate[@]}" "${record[@]}" gate > "$evaldir/gate"
+  decision=$(jq -er .decision "$evaldir/gate")
+  test "$("${gate[@]}" "${record[@]}" gate | jq -er .decision)" = "$decision"
+  sql eval_portal eval_gate -c "SELECT paradise_gate.candidate_comparison('$a','$decision')" > "$evaldir/comparison"
+  jq -e --slurpfile gate "$evaldir/gate" '
+    length==2 and [.[].case]==["match","mismatch"] and
+    [.[].candidatePassed]==[true,false] and [.[].baselinePassed]==[true,false] and
+    [.[].candidateOutput]==[$gate[0].candidate.results.cases[].outputDigest] and
+    [.[].baselineOutput]==[$gate[0].baseline.results.cases[].outputDigest] and
+    all(.[]; length==6 and (.expected|test("^sha256:[a-f0-9]{64}$")))
+  ' "$evaldir/comparison"
+  test -z "$(sql eval_portal eval_gate -c "SELECT paradise_gate.candidate_comparison('$r','$decision')")"
+  reject sql eval_portal eval_gate -c 'TABLE paradise_gate.comparisons'
+  reject sql eval_publish eval_gate -c 'TABLE paradise_gate.comparisons'
+  sql eval_owner eval_gate -c "SELECT paradise_gate.set_policy('$policy_hash')"
+  test -z "$(sql eval_portal eval_gate -c "SELECT paradise_gate.candidate_comparison('$a','$decision')")"
   jq -e '.verdict.state=="eligible" and .verdict.candidatePassed==1 and .verdict.cases==2 and .candidate.jobUID!=.baseline.jobUID' "$evaldir/gate"
   jq '.criticalCases=["mismatch"]' "$evaldir/gate-policy" > "$evaldir/hard"
   if "${gate[@]}" --gate-policy "$evaldir/hard" gate > "$evaldir/rejected-gate"; then return 1; fi

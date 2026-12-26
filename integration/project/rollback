@@ -12,7 +12,7 @@ prepare_rollback(){
  unset promote_pw review_pw
  printf 'postgres://undo_api:%s@127.0.0.1:%s/rollback_test?sslmode=disable\n' "$pw" "$port" > "$tmp/undo.dsn"
  local migrate=(-v project_name=alpha -v project_database=rollback_test -v operator_role=route_operator -v router_role=route_router -v writer_role=route_writer -v evaluator_role=undo_eval -v review_role=undo_reviewer -v rollback_role=undo_api -v promotion_role=promote_api)
- for file in config/state/v1.sql config/routing/{v1,instances-v1,gates-v1,rollback-v1,promotion-portal-v1}.sql; do
+ for file in config/state/v1.sql config/routing/{v1,instances-v1,gates-v1,rollback-v1,promotion-portal-v1,gate-comparisons-v1}.sql; do
    sql route_owner rollback_test "${migrate[@]}" < "$file"
  done
  sql postgres deployment_audit < config/audit/rollback-v1.sql
@@ -36,7 +36,9 @@ SQL
  for state in blocked review_required; do
    if [[ $state == blocked ]]; then why=critical_case_failed; evidence="sha256:$(printf '%064d' 2)"; else why=policy_requires_review; evidence="sha256:$(printf '%064d' 3)"; fi
    sql undo_eval rollback_test -v a="$agent" -v r="$r2" -v w="$w2" -v image="$image2" -v proof="$proof2" -v hash="$hash" -v state="$state" -v reason="$why" -v evidence="$evidence" <<'SQL' > "$tmp/promotion-$state"
-SELECT paradise_gate.record(:'a',:'r',:'w',1,:'hash',:'image',:'proof',:'evidence',:'proof',gen_random_uuid(),gen_random_uuid(),:'state',:'reason');
+SELECT paradise_gate.record_with_comparison(:'a',:'r',:'w',1,:'hash',:'image',:'proof',:'evidence',:'proof',gen_random_uuid(),gen_random_uuid(),:'state',:'reason',
+ jsonb_build_array(jsonb_build_object('case','mismatch','expected',:'hash','candidateOutput',:'evidence','baselineOutput',:'proof',
+   'candidatePassed',false,'baselinePassed',true)));
 SQL
  done
  "${k[@]}" apply -f config/project-reader/role.yaml

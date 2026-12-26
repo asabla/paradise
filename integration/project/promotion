@@ -9,6 +9,7 @@ exercise_promotion(){
  post_promotion(){ curl -sS --config "$tmp/submit-token.curl" -H "Origin: $1" --json "@$2" -o "$tmp/promotion-result" -w '%{http_code}' "$endpoint"; }
  grant developer
  test "$(post_promotion http://127.0.0.1:13731 "$tmp/promotion.json")" = 403
+ test "$(curl -sS --config "$tmp/submit-token.curl" -o /dev/null -w '%{http_code}' "$endpoint/comparisons/$decision")" = 403
  grant operator
  test "$(post_promotion https://unrelated.invalid "$tmp/promotion.json")" = 403
  test "$(post_promotion http://127.0.0.1:13731 "$tmp/promotion-hard-block.json")" = 409

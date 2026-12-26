@@ -48,6 +48,7 @@ func (s Rollbacks) Register(mux *http.ServeMux) {
 	path := "/v1/projects/{project}/agents/{agent}/rollback"
 	if s.Promotion {
 		path = "/v1/projects/{project}/agents/{agent}/promotion"
+		mux.Handle("GET "+path+"/comparisons/{decision}", s)
 	}
 	mux.Handle("GET "+path, s)
 	mux.Handle("POST "+path, s)
@@ -141,7 +142,14 @@ func (s Rollbacks) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer db.Close(ctx)
 	if !mutation {
 		var data json.RawMessage
-		if s.Promotion {
+		if decision := r.PathValue("decision"); s.Promotion && decision != "" {
+			id, parseErr := uuid.Parse(decision)
+			if parseErr != nil || id == uuid.Nil || id.String() != decision {
+				reply(400, "invalid", nil)
+				return
+			}
+			data, err = db.GateComparison(ctx, string(a.UID), decision)
+		} else if s.Promotion {
 			data, err = db.PromotionOptions(ctx, string(a.UID))
 		} else {
 			data, err = db.RollbackOptions(ctx, string(a.UID))

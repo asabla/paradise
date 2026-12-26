@@ -39,6 +39,7 @@ func run() error {
 	name := flag.String("job", "", "observed Job name")
 	uid := flag.String("uid", "", "observed Job UID")
 	var gate gateOptions
+	flag.BoolVar(&gate.caseComparisons, "gate-case-comparisons", false, "record case comparisons with the decision (requires gate comparison migration)")
 	flag.StringVar(&gate.database, "gate-database", "", "project evaluator login file to record gate decisions")
 	flag.StringVar(&gate.project, "project", "", "gate project")
 	flag.StringVar(&gate.agent, "agent-uid", "", "gate source Agent UID")
@@ -50,6 +51,9 @@ func run() error {
 	flag.StringVar(&gate.baselineJob, "baseline-job", "", "observed baseline Job name")
 	flag.StringVar(&gate.baselineUID, "baseline-uid", "", "observed baseline Job UID")
 	flag.Parse()
+	if gate.caseComparisons && (gate.database == "" || flag.Arg(0) != "gate") {
+		return errors.New("case comparisons require gate recording and --gate-database")
+	}
 	if flag.NArg() != 1 || *contextName == "" || cfg.Namespace == "" {
 		return errors.New("supply context, namespace and submit, results, gate or cancel")
 	}

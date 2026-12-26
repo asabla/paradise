@@ -23,6 +23,13 @@ test('review a candidate and promote only its authorized release',async({page},i
  const choice=panel.getByLabel('Candidate release and decision');
  await choice.selectOption({label:'Critical case failed · '+target!.slice(0,8)});
  await expect(panel.getByText('Blocked',{exact:true})).toBeVisible();
+ const comparison = panel.getByText('Per-case comparison',{exact:true});
+ await comparison.click();
+ const scores = panel.getByRole('table',{name:'Baseline and candidate scores by case'});
+ await expect(scores.getByRole('row').filter({hasText:'mismatch'})).toContainText('Regressed');
+ await expect(panel.getByText('Baseline passed 1 of 1 cases. Candidate passed 0 of 1.')).toBeVisible();
+ await scores.getByText('mismatch',{exact:true}).click();
+ await expect(scores.getByText('Expected value fingerprint',{exact:true})).toBeVisible();
  await expect(panel.getByRole('button',{name:'Promote candidate'})).toBeHidden();
  await expect(panel.getByRole('button',{name:'Record review'})).toBeHidden();
  await choice.selectOption({label:'Policy requires review · '+target!.slice(0,8)});
