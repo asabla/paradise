@@ -4,11 +4,11 @@
 
 | Component | Qualified configuration |
 | --- | --- |
-| Kubernetes | The full disposable-cluster suite uses K3s v1.37.3-k3s1 with k3d 5.9.0. A separate upstream Kubernetes v1.37.4 cluster exercises strict admission, managed Deployment rollout, Pod replacement and suspension. |
+| Kubernetes | The full disposable-cluster suite uses K3s v1.37.3-k3s1 with k3d 5.9.0. A separate upstream Kubernetes v1.38.0 cluster exercises strict admission, managed Deployment rollout, Pod replacement and suspension. |
 | Packaging | Helm 4.3.3. Linux amd64 control-plane and framework-host images. The Go 1.27.5 CLI and operator release tools are packaged for Linux amd64 and arm64. The cluster integration runner uses Linux amd64. |
 | Build environment | Dependency locks and container base digests are part of each starter. The checkout pins its development Go and Node versions. Framework images select their own interpreter and SDK. |
 
-See the [installation guide](https://github.com/asabla/paradise/blob/v0.5.0-rc.2/docs/helm-install.md), [cluster qualification](https://github.com/asabla/paradise/pull/189) and [quickstarts](https://github.com/asabla/paradise/blob/v0.5.0-rc.2/docs/quickstarts.md).
+See the [installation guide](https://github.com/asabla/paradise/blob/v0.5.0-rc.2/docs/helm-install.md), [cluster qualification](https://github.com/asabla/paradise/pull/221) and [quickstarts](https://github.com/asabla/paradise/blob/v0.5.0-rc.2/docs/quickstarts.md).
 
 ## Project portal and release operations
 
