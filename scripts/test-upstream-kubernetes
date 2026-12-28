@@ -18,10 +18,10 @@ cleanup(){
   exit "$result"
 }
 trap cleanup EXIT
-version=v1.37.4
+version=v1.38.0
 archive="$tmp/kubernetes-server-linux-amd64.tar.gz"
 curl -fsSL --retry 3 "https://dl.k8s.io/release/$version/kubernetes-server-linux-amd64.tar.gz" -o "$archive"
-echo "9eace9fc3ead3fe07f5aad6392548ef39a742d2b9892cadf647d4367df9d821b  $archive" | sha256sum -c
+echo "7aa823cc34700b6e67a2cf1d027097e6d8321db85874527e2e08b28d42ca850f  $archive" | sha256sum -c
 kind build node-image --type file --image "$name:node" "$archive"
 kind create cluster --name "$name" --image "$name:node" --kubeconfig "$KUBECONFIG" --wait 180s
 kubectl version -o json > "$tmp/versions"
