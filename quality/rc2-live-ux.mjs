@@ -27,9 +27,11 @@ async function screenshot(page, name) {
 try {
   if (process.argv[2] === 'recovery') {
     const owner = await authenticatedPage(process.env.RC2_OWNER_HEADER);
-    const ownOverview = await owner.goto(origin + '/projects/alpha');
-    expect(ownOverview.status()).toBe(200);
-    await expect(owner.getByRole('main')).toContainText('document-assistant');
+    const projectPicker = await owner.goto(origin + '/projects');
+    expect(projectPicker.status()).toBe(200);
+    await owner.getByRole('link', { name: 'alpha Open workspace' }).click();
+    await expect(owner.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+    await expect(owner.getByRole('link', { name: 'document-assistant', exact: true })).toBeVisible();
     await screenshot(owner, '01-project-overview');
 
     const historyResponse = await owner.goto(origin + '/projects/alpha/sessions?session=' + session);
