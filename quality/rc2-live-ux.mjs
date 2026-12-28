@@ -59,12 +59,14 @@ try {
     const comparison = await (await comparisonResponse).json();
     expect(comparison).toHaveLength(3);
     const table = panel.getByRole('table', { name: 'Baseline and candidate scores by case' });
-    await expect(table.getByRole('row').filter({ hasText: 'renewal-date' })).toContainText('Regressed');
+    const renewalDate = operator.getByText('renewal-date', { exact: true });
+    const regressedCase = table.getByRole('row').filter({ has: renewalDate });
+    await expect(regressedCase).toContainText('Regressed');
     await expect(panel.getByText('Baseline passed 3 of 3 cases. Candidate passed 2 of 3.')).toBeVisible();
     await screenshot(operator, '02-evaluation-comparison');
     await operator.setViewportSize(mobile);
-    await table.getByText('renewal-date', {exact:true}).click();
-    await expect(table.getByText('Expected value fingerprint', {exact:true})).toBeVisible();
+    await regressedCase.getByText('renewal-date', { exact: true }).click();
+    await expect(regressedCase.getByText('Expected value fingerprint', { exact: true })).toBeVisible();
     await screenshot(operator, '04-evaluation-fingerprints-mobile');
   }
 } finally {
