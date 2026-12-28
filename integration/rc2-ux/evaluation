@@ -126,7 +126,7 @@ YAML
     "${ek[@]}" get events --field-selector type=Warning | tail -25 >&2
     return 1
   }
-  local baseline_hash policy_hash base_release candidate_release base_worker candidate_worker
+  local baseline_hash policy_hash candidate_release candidate_worker
   baseline_hash=$(sha256sum "$evaldir/baseline.json" | cut -d' ' -f1)
   jq -n --arg hash "sha256:$baseline_hash" --arg observer "$observer" \
     '{apiVersion:"gates.paradise.dev/v1",baselineBundle:$hash,observer:$observer,criticalCases:["renewal-date"],minPassBPS:5000,maxRegressionBPS:0,requireReview:false}' > "$evaldir/policy.json"
@@ -139,15 +139,14 @@ YAML
         protocolVersion:"paradise.runtime/v1",workload:(.spec|.image=$ref)}}' |
       "${p[@]}" create -f - -o jsonpath='{.metadata.uid}'
   }
-  base_release=$(create_release document-baseline "$base_image" "$(cat "$evaldir/baseline-proof")")
+  create_release document-baseline "$base_image" "$(cat "$evaldir/baseline-proof")"
   candidate_release=$(create_release document-candidate "$candidate_image" "$(cat "$evaldir/candidate-proof")")
-  base_worker=$("${p[@]}" get deploy document-assistant -o jsonpath='{.metadata.uid}')
   candidate_worker=$(cat /proc/sys/kernel/random/uuid)
-  portal_sql portal_operator portal_state -c "SELECT paradise_routing.stage('$owner','$base_release','$base_worker'); SELECT paradise_routing.promote('$owner','$base_release','$base_worker',0); SELECT paradise_routing.stage('$owner','$candidate_release','$candidate_worker');"
+  portal_sql portal_operator portal_state -c "SELECT paradise_routing.stage('$owner','$candidate_release','$candidate_worker');"
   portal_sql portal_owner portal_state -c "SELECT paradise_gate.set_policy('$policy_hash')"
   if "${job[@]}" --bundle "$evaldir/candidate.json" --baseline-bundle "$evaldir/baseline.json" --gate-policy "$evaldir/policy.json" \
       --job "$cname" --uid "$cuid" --baseline-job "$bname" --baseline-uid "$buid" --gate-database "$tmp/gate-dsn" --gate-case-comparisons \
-      --project alpha --agent-uid "$owner" --release-uid "$candidate_release" --worker-uid "$candidate_worker" --revision 1 gate > "$evaldir/gate-report"; then
+      --project alpha --agent-uid "$owner" --release-uid "$candidate_release" --worker-uid "$candidate_worker" --revision 0 gate > "$evaldir/gate-report"; then
     echo 'Expected the deliberate renewal-date regression to block the candidate.' >&2
     return 1
   fi

@@ -25,44 +25,46 @@ async function screenshot(page, name) {
 }
 
 try {
-  const owner = await authenticatedPage(process.env.RC2_OWNER_HEADER);
-  const ownOverview = await owner.goto(origin + '/projects/alpha');
-  expect(ownOverview.status()).toBe(200);
-  await expect(owner.getByRole('main')).toContainText('document-assistant');
-  await screenshot(owner, '01-project-overview');
+  if (process.argv[2] === 'recovery') {
+    const owner = await authenticatedPage(process.env.RC2_OWNER_HEADER);
+    const ownOverview = await owner.goto(origin + '/projects/alpha');
+    expect(ownOverview.status()).toBe(200);
+    await expect(owner.getByRole('main')).toContainText('document-assistant');
+    await screenshot(owner, '01-project-overview');
 
-  const operator = await authenticatedPage(process.env.RC2_OPERATOR_HEADER);
-  const releases = await operator.goto(origin + '/projects/alpha/agents/document-assistant/releases');
-  expect(releases.status()).toBe(200);
-  const panel = operator.getByRole('region', { name: 'Candidate decisions' });
-  await expect(panel.getByRole('status')).toContainText('Routing revision 1');
-  const choice = panel.getByLabel('Candidate release and decision');
-  const option = choice.locator('option').filter({ hasText: 'Critical case failed' });
-  await expect(option).toHaveCount(1);
-  await choice.selectOption(await option.getAttribute('value'));
-  const comparisonResponse = operator.waitForResponse(response =>
-    response.url().endsWith('/comparisons/' + decision) && response.ok());
-  await panel.getByText('Per-case comparison', { exact: true }).click();
-  const comparison = await (await comparisonResponse).json();
-  expect(comparison).toHaveLength(3);
-  const table = panel.getByRole('table', { name: 'Baseline and candidate scores by case' });
-  await expect(table.getByRole('row').filter({ hasText: 'renewal-date' })).toContainText('Regressed');
-  await expect(panel.getByText('Baseline passed 3 of 3 cases. Candidate passed 2 of 3.')).toBeVisible();
-  await screenshot(operator, '02-evaluation-comparison');
-  await operator.setViewportSize(mobile);
-  await table.getByText('renewal-date', {exact:true}).click();
-  await expect(table.getByText('Expected value fingerprint', {exact:true})).toBeVisible();
-  await screenshot(operator, '04-evaluation-fingerprints-mobile');
-
-  const historyResponse = await owner.goto(origin + '/projects/alpha/sessions?session=' + session);
-  expect(historyResponse.status()).toBe(200);
-  const history = owner.getByRole('region', { name: 'Checkpoint history' });
-  await expect(history.getByRole('row').filter({ hasText: 'Recovered revision 2 in a new runtime' })).toBeVisible();
-  await expect(history.getByText('Continued from revision 1', {exact:true})).toBeVisible();
-  await expect(history.getByText('First checkpoint', {exact:true})).toBeVisible();
-  await screenshot(owner, '03-checkpoint-recovery');
-  await owner.setViewportSize(mobile);
-  await screenshot(owner, '05-checkpoint-recovery-mobile');
+    const historyResponse = await owner.goto(origin + '/projects/alpha/sessions?session=' + session);
+    expect(historyResponse.status()).toBe(200);
+    const history = owner.getByRole('region', { name: 'Checkpoint history' });
+    await expect(history.getByRole('row').filter({ hasText: 'Recovered revision 2 in a new runtime' })).toBeVisible();
+    await expect(history.getByText('Continued from revision 1', {exact:true})).toBeVisible();
+    await expect(history.getByText('First checkpoint', {exact:true})).toBeVisible();
+    await screenshot(owner, '03-checkpoint-recovery');
+    await owner.setViewportSize(mobile);
+    await screenshot(owner, '05-checkpoint-recovery-mobile');
+  } else {
+    const operator = await authenticatedPage(process.env.RC2_OPERATOR_HEADER);
+    const releases = await operator.goto(origin + '/projects/alpha/agents/document-assistant/releases');
+    expect(releases.status()).toBe(200);
+    const panel = operator.getByRole('region', { name: 'Candidate decisions' });
+    await expect(panel.getByRole('status')).toContainText('Routing revision 0');
+    const choice = panel.getByLabel('Candidate release and decision');
+    const option = choice.locator('option').filter({ hasText: 'Critical case failed' });
+    await expect(option).toHaveCount(1);
+    await choice.selectOption(await option.getAttribute('value'));
+    const comparisonResponse = operator.waitForResponse(response =>
+      response.url().endsWith('/comparisons/' + decision) && response.ok());
+    await panel.getByText('Per-case comparison', { exact: true }).click();
+    const comparison = await (await comparisonResponse).json();
+    expect(comparison).toHaveLength(3);
+    const table = panel.getByRole('table', { name: 'Baseline and candidate scores by case' });
+    await expect(table.getByRole('row').filter({ hasText: 'renewal-date' })).toContainText('Regressed');
+    await expect(panel.getByText('Baseline passed 3 of 3 cases. Candidate passed 2 of 3.')).toBeVisible();
+    await screenshot(operator, '02-evaluation-comparison');
+    await operator.setViewportSize(mobile);
+    await table.getByText('renewal-date', {exact:true}).click();
+    await expect(table.getByText('Expected value fingerprint', {exact:true})).toBeVisible();
+    await screenshot(operator, '04-evaluation-fingerprints-mobile');
+  }
 } finally {
   await browser.close();
 }

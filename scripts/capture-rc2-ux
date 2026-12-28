@@ -230,26 +230,26 @@ access_token operator "$tmp/operator-header"
 
 source integration/rc2-ux/recovery
 capture_recovery
-source integration/rc2-ux/evaluation
-capture_evaluation
-
-# Refresh both identities after executing the evaluation jobs.
-access_token
-access_token operator "$tmp/operator-header"
 "${curl_api[@]}" -fsS -H "@$tmp/auth-header" "$origin/projects/alpha/sessions?session=$session" > "$tmp/history"
 grep -Fq 'Recovered revision 2 in a new runtime' "$tmp/history"
 grep -Fq 'First checkpoint' "$tmp/history"
 if grep -Fq 'Quarterly contract terms' "$tmp/history"; then exit 1; fi
 "${curl_api[@]}" -fsS -H "@$tmp/operator-header" "$origin/projects/alpha/sessions?session=$session" > "$tmp/other-history"
 grep -Fq 'No checkpoint history is available for this session and account.' "$tmp/other-history"
-result_url="$origin/v1/projects/alpha/agents/document-assistant/promotion/comparisons/$decision"
-"${curl_api[@]}" -fsS -H "@$tmp/operator-header" "$result_url" > "$tmp/comparison.json"
-jq -e 'length==3 and any(.[]; .case=="renewal-date" and .baselinePassed and (.candidatePassed|not))' "$tmp/comparison.json"
 api_spki=$(openssl x509 -in "$tmp/portal-api.crt" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)
 export RC2_ORIGIN="$origin" RC2_API_HOST="$api" RC2_API_SPKI="$api_spki"
 export RC2_OWNER_HEADER="$tmp/auth-header" RC2_OPERATOR_HEADER="$tmp/operator-header"
-export RC2_SESSION="$session" RC2_DECISION="$decision" RC2_CAPTURE_DIR
-node quality/rc2-live-ux.mjs
+export RC2_SESSION="$session" RC2_CAPTURE_DIR
+node quality/rc2-live-ux.mjs recovery
+
+source integration/rc2-ux/evaluation
+capture_evaluation
+access_token operator "$tmp/operator-header"
+result_url="$origin/v1/projects/alpha/agents/document-assistant/promotion/comparisons/$decision"
+"${curl_api[@]}" -fsS -H "@$tmp/operator-header" "$result_url" > "$tmp/comparison.json"
+jq -e 'length==3 and any(.[]; .case=="renewal-date" and .baselinePassed and (.candidatePassed|not))' "$tmp/comparison.json"
+export RC2_DECISION="$decision"
+node quality/rc2-live-ux.mjs evaluation
 jq -n --arg publicImage "$PARADISE_RC_IMAGE" --arg runtimeImage "$PARADISE_RC_RUNTIME" --arg chart "0.5.0-rc.2" \
   --arg project "alpha" --arg session "$session" --arg first "$first_pod" --arg second "$second_pod" \
   --arg baseline "$baseline_uid" --arg candidate "$candidate_uid" --arg decision "$decision" \
