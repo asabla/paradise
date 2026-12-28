@@ -1,0 +1,163 @@
+capture_evaluation_jobs() (
+  set -euo pipefail
+  evaldir="$tmp/evaluation"
+  mkdir -p "$evaldir"/{tls,registry-auth}
+  export DOCKER_CONFIG="$evaldir/registry-auth"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=rc2-evaluation-registry' \
+    -addext 'subjectAltName=IP:127.0.0.1' -keyout "$evaldir/tls/key.pem" -out "$evaldir/tls/cert.pem" 2>/dev/null
+  local container eval_ns=''
+  container=$(docker run -d -p 127.0.0.1::5000 -v "$evaldir/tls:/tls:ro" \
+    -e REGISTRY_HTTP_TLS_CERTIFICATE=/tls/cert.pem -e REGISTRY_HTTP_TLS_KEY=/tls/key.pem \
+    registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)
+  trap 'if [[ -n $eval_ns ]]; then kubectl delete ns "$eval_ns" --timeout=2m || true; fi; docker rm -fv "$container" >/dev/null' EXIT
+  local address eval_repo signer verifier signing_name distinguished builder workdir
+  address=$(docker port "$container" 5000/tcp)
+  eval_repo="$address/paradise/document-evaluation"
+  export SSL_CERT_FILE="$evaldir/tls/cert.pem"
+  curl --noproxy '*' --retry 10 --retry-connrefused --retry-delay 1 -fsS "https://$address/v2/" >/dev/null
+  signer="$evaldir/signer"; verifier="$evaldir/verifier"; signing_name=evaluation.example.invalid
+  builder=https://builder.example.invalid/rc2-evaluation
+  XDG_CONFIG_HOME="$signer" notation cert generate-test --default "$signing_name" >/dev/null
+  local cert="$signer/notation/localkeys/$signing_name.crt"
+  XDG_CONFIG_HOME="$verifier" notation cert add --type ca --store fixture "$cert" >/dev/null
+  distinguished=$(openssl x509 -in "$cert" -noout -subject -nameopt RFC2253)
+  jq -n --arg r "$eval_repo" --arg s "x509.subject: ${distinguished#subject=}" --arg b "$builder" \
+    '{rules:[{repository:$r,trustStore:"fixture",signer:$s,builder:$b}]}' > "$evaldir/rules.json"
+
+  # Both are real runnable workload images. The candidate fixture changes only
+  # the contract renewal result so the observer can demonstrate a regression.
+  local release_container
+  docker pull "$PARADISE_RC_RUNTIME"
+  release_container=$(docker create "$PARADISE_RC_RUNTIME")
+  docker cp "$release_container:/paradise-reference-runtime" "$evaldir/baseline"
+  docker rm "$release_container" >/dev/null
+  python3 - "$evaldir" <<'PY'
+import json
+from pathlib import Path
+import sys
+out = Path(sys.argv[1])
+source = Path("cmd/paradise-reference-runtime/main.go").resolve()
+text = source.read_text()
+needle = "value, err := json.Marshal(request.Value)"
+assert text.count(needle) == 1
+candidate = out / "candidate.go"
+candidate.write_text(text.replace(needle, 'if request.Value == "2027-01-15" { request.Value = "2027-02-15" }\n\t' + needle))
+(out / "overlay.json").write_text(json.dumps({"Replace": {str(source): str(candidate)}}))
+PY
+  CGO_ENABLED=0 go build -overlay "$evaldir/overlay.json" -trimpath -o "$evaldir/candidate" ./cmd/paradise-reference-runtime
+  jq -n '{protocolVersion:"paradise.runtime/v1",profiles:["service","session","job"]|map({name:.,persistence:"process",streaming:true,cancellation:true,approvals:true})}' > "$evaldir/capabilities"
+  printf '%s\n' '{"protocolVersion":"paradise.runtime/v1","profiles":[]}' > "$evaldir/observer-capabilities"
+  sign_image() { XDG_CONFIG_HOME="$signer" notation sign "$1" >/dev/null; }
+  package_eval_image() {
+    local side=$1 bin=$2 profiles=$3 digest ref
+    digest=$("$RC2_TOOLS/paradise-package" --binary "$bin" --capabilities "$profiles" --output "$evaldir/$side-layout")
+    ref="$eval_repo@$digest"
+    oras cp --from-oci-layout "$evaldir/$side-layout:worker" "$eval_repo:$side" >/dev/null
+    integration/admission/import-layout "$ref" "$evaldir/$side-layout" >&2
+    printf '%s\n' "$ref"
+  }
+  local base_image candidate_image observer side ref proof
+  base_image=$(package_eval_image baseline "$evaldir/baseline" "$evaldir/capabilities")
+  candidate_image=$(package_eval_image candidate "$evaldir/candidate" "$evaldir/capabilities")
+  observer=$(package_eval_image observer "$RC2_TOOLS/paradise-eval-case" "$evaldir/observer-capabilities")
+  test "$base_image" != "$candidate_image"
+  workdir=$PWD
+  for side in baseline candidate; do
+    if [[ $side == baseline ]]; then ref=$base_image; else ref=$candidate_image; fi
+    sign_image "$ref"
+    jq -n --arg r "$eval_repo" --arg digest "${ref##*@sha256:}" --arg builder "$builder" \
+      --arg sha "$(sha256sum "$evaldir/$side" | cut -d' ' -f1)" \
+      '{"_type":"https://in-toto.io/Statement/v1",subject:[{name:$r,digest:{sha256:$digest}}],predicateType:"https://slsa.dev/provenance/v1",
+        predicate:{buildDefinition:{buildType:"https://builder.example.invalid/probe",externalParameters:{},internalParameters:{},resolvedDependencies:[
+          {uri:"paradise-reference-runtime",digest:{sha256:$sha}}]},runDetails:{builder:{id:$builder},metadata:{invocationId:"rc2-live-ux"}}}}' > "$evaldir/provenance.json"
+    (cd "$evaldir" && oras attach --no-tty --artifact-type application/vnd.in-toto+json --export-manifest envelope.json \
+      "$ref" provenance.json:application/vnd.in-toto+json >/dev/null)
+    proof="sha256:$(sha256sum "$evaldir/envelope.json" | cut -d' ' -f1)"
+    sign_image "$eval_repo@$proof"
+    printf '%s\n' "$proof" > "$evaldir/$side-proof"
+    jq --arg image "$ref" '.candidate=$image|.environment.definition.resultField="value"|.dataset.cases=[
+      {id:"counterparty",input:{value:"Juniper Labs"},expected:"Juniper Labs"},
+      {id:"notice-period",input:{value:"30 days"},expected:"30 days"},
+      {id:"renewal-date",input:{value:"2027-01-15"},expected:"2027-01-15"}]' examples/evaluation/weekday.json > "$evaldir/$side.json"
+  done
+
+  eval_ns=$(kubectl create -f - -o jsonpath='{.metadata.name}' <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata:
+  generateName: rc2-evaluation-
+  labels: {agents.paradise.dev/evaluation: offline, pod-security.kubernetes.io/enforce: restricted}
+YAML
+)
+  ek=(kubectl -n "$eval_ns")
+  "${ek[@]}" create sa paradise-eval
+  "${ek[@]}" patch sa paradise-eval --type=merge -p '{"automountServiceAccountToken":false}'
+  "${ek[@]}" create quota evaluation-capacity --hard='count/jobs.batch=5,pods=4'
+  "${ek[@]}" wait --for='jsonpath={.status.hard.pods}=4' resourcequota/evaluation-capacity --timeout=1m
+  "${ek[@]}" create -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: offline}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress], ingress: [], egress: []}
+YAML
+  local eval_subject=c0112c46-4c85-4be3-a2d9-341645882d75
+  openssl rand -hex 32 | tr -d '\n' > "$evaldir/password"
+  jq --arg id "$eval_subject" --rawfile pw "$evaldir/password" '.realm="paradise-eval" |
+    (.users[0] |= (.username="fixture"|.id=$id|.credentials[0].value=$pw)) |
+    .clients[0].clientId="paradise-eval" | .clients[0].protocolMappers[0].config["included.custom.audience"]="paradise-eval"' \
+    dev/realm.json > "$evaldir/realm.json"
+  jq -n --arg s "$eval_subject" '{projects:{offline:{namespace:"offline",assignments:[{issuer:"http://127.0.0.1:8080/realms/paradise-eval",subject:$s,role:"developer"}]}}}' > "$evaldir/projects.json"
+  "${ek[@]}" create secret generic paradise-eval-fixture --from-file="$evaldir/realm.json" --from-file="$evaldir/password" --from-file="$evaldir/projects.json"
+
+  job=("$RC2_TOOLS/paradise-eval-job" --context "$(kubectl config current-context)" --namespace "$eval_ns" --observer-image "$observer"
+    --artifact-policy "$evaldir/rules.json" --trust-dir "$verifier/notation")
+  local hash
+  for side in baseline candidate; do
+    hash=$(sha256sum "$evaldir/$side.json" | cut -d' ' -f1)
+    "${ek[@]}" create secret generic "eval-${hash:0:40}" --from-file=bundle.json="$evaldir/$side.json" --dry-run=client -o json |
+      jq '.immutable=true' | "${ek[@]}" create -f -
+    "${job[@]}" --bundle "$evaldir/$side.json" --provenance-digest "$(cat "$evaldir/$side-proof")" --parallelism 2 submit > "$evaldir/$side-job"
+  done
+  local bname buid cname cuid
+  read -r bname buid < <(jq -er '[.job,.uid]|@tsv' "$evaldir/baseline-job")
+  read -r cname cuid < <(jq -er '[.job,.uid]|@tsv' "$evaldir/candidate-job")
+  "${ek[@]}" wait --for=condition=Complete "job/$bname" "job/$cname" --timeout=9m || {
+    "${ek[@]}" get pods,jobs -o wide >&2
+    "${ek[@]}" get events --field-selector type=Warning | tail -25 >&2
+    return 1
+  }
+  local baseline_hash policy_hash base_release candidate_release base_worker candidate_worker
+  baseline_hash=$(sha256sum "$evaldir/baseline.json" | cut -d' ' -f1)
+  jq -n --arg hash "sha256:$baseline_hash" --arg observer "$observer" \
+    '{apiVersion:"gates.paradise.dev/v1",baselineBundle:$hash,observer:$observer,criticalCases:["renewal-date"],minPassBPS:5000,maxRegressionBPS:0,requireReview:false}' > "$evaldir/policy.json"
+  policy_hash="sha256:$(sha256sum "$evaldir/policy.json" | cut -d' ' -f1)"
+  create_release() {
+    local name=$1 ref=$2 proof=$3
+    "${p[@]}" get agent document-assistant -o json | jq --arg name "$name" --arg ref "$ref" --arg proof "$proof" '
+      {apiVersion:"agents.paradise.dev/v1alpha1",kind:"AgentRelease",metadata:{name:$name},spec:{
+        agent:.metadata.name,agentUID:.metadata.uid,agentGeneration:.metadata.generation,provenanceDigest:$proof,
+        protocolVersion:"paradise.runtime/v1",workload:(.spec|.image=$ref)}}' |
+      "${p[@]}" create -f - -o jsonpath='{.metadata.uid}'
+  }
+  base_release=$(create_release document-baseline "$base_image" "$(cat "$evaldir/baseline-proof")")
+  candidate_release=$(create_release document-candidate "$candidate_image" "$(cat "$evaldir/candidate-proof")")
+  base_worker=$("${p[@]}" get deploy document-assistant -o jsonpath='{.metadata.uid}')
+  candidate_worker=$(cat /proc/sys/kernel/random/uuid)
+  portal_sql portal_operator portal_state -c "SELECT paradise_routing.stage('$owner','$base_release','$base_worker'); SELECT paradise_routing.promote('$owner','$base_release','$base_worker',0); SELECT paradise_routing.stage('$owner','$candidate_release','$candidate_worker');"
+  portal_sql portal_owner portal_state -c "SELECT paradise_gate.set_policy('$policy_hash')"
+  if "${job[@]}" --bundle "$evaldir/candidate.json" --baseline-bundle "$evaldir/baseline.json" --gate-policy "$evaldir/policy.json" \
+      --job "$cname" --uid "$cuid" --baseline-job "$bname" --baseline-uid "$buid" --gate-database "$tmp/gate-dsn" --gate-case-comparisons \
+      --project alpha --agent-uid "$owner" --release-uid "$candidate_release" --worker-uid "$candidate_worker" --revision 1 gate > "$evaldir/gate-report"; then
+    echo 'Expected the deliberate renewal-date regression to block the candidate.' >&2
+    return 1
+  fi
+  jq -e --arg baseline "$buid" --arg candidate "$cuid" '
+    .verdict.reason=="critical_case_failed" and .verdict.baselinePassed==3 and .verdict.candidatePassed==2 and
+    .baseline.jobUID==$baseline and .candidate.jobUID==$candidate and (.decision|length)>0' "$evaldir/gate-report" >/dev/null
+  jq -n --arg b "$buid" --arg c "$cuid" --arg d "$(jq -er .decision "$evaldir/gate-report")" \
+    '{baseline:$b,candidate:$c,decision:$d}' > "$tmp/eval-evidence"
+)
+capture_evaluation() {
+  capture_evaluation_jobs
+  read -r baseline_uid candidate_uid decision < <(jq -er '[.baseline,.candidate,.decision]|@tsv' "$tmp/eval-evidence")
+}

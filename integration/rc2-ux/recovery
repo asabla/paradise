@@ -1,0 +1,59 @@
+capture_recovery() {
+  local runtime_repo="127.0.0.1:$port/runtime-host" runtime_digest runtime_image identity_release
+  runtime_digest=${PARADISE_RC_RUNTIME##*@}
+  skopeo copy --preserve-digests --dest-tls-verify=false "docker://$PARADISE_RC_RUNTIME" "docker://$runtime_repo:rc2"
+  test "$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$runtime_repo:rc2")" = "$runtime_digest"
+  runtime_image="$registry:5000/runtime-host@$runtime_digest"
+  identity_release=$(cat /proc/sys/kernel/random/uuid)
+  jq -n --arg image "$runtime_image" --arg issuer "$issuer" --arg uid "$identity_release" '
+    {apiVersion:"v1",kind:"Pod",metadata:{name:"document-runtime"},
+      spec:{automountServiceAccountToken:false,securityContext:{runAsNonRoot:true,runAsUser:10001,runAsGroup:10001,seccompProfile:{type:"RuntimeDefault"}},
+        containers:[{name:"runtime",image:$image,args:["--issuer",$issuer,"--audience","paradise-api","--project-policy","/policy/projects.json",
+          "--listen","0.0.0.0:3101","--runs-per-project","20","--events-per-run","32","--session-database-file","/checkpoint/dsn",
+          "--session-project","alpha","--session-release-uid",$uid],
+          securityContext:{allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}},
+          readinessProbe:{httpGet:{path:"/readyz",port:3101},periodSeconds:2},
+          env:[{name:"SSL_CERT_FILE",value:"/issuer-ca/ca.crt"}],
+          volumeMounts:[{name:"policy",mountPath:"/policy",readOnly:true},{name:"issuer",mountPath:"/issuer-ca",readOnly:true},
+            {name:"connection",mountPath:"/checkpoint",readOnly:true},{name:"db-ca",mountPath:"/checkpoint-ca",readOnly:true}]}],
+        volumes:[{name:"policy",configMap:{name:"project-policy"}},{name:"issuer",configMap:{name:"site-ca"}},
+          {name:"connection",secret:{secretName:"portal-runtime"}},{name:"db-ca",configMap:{name:"database-ca"}}]}}' > "$tmp/runtime.json"
+  start_runtime() {
+    "${k[@]}" create -f "$tmp/runtime.json"
+    "${k[@]}" wait --for=condition=Ready pod/document-runtime --timeout=3m
+    "${k[@]}" port-forward --address 127.0.0.1 pod/document-runtime 18445:3101 > "$tmp/runtime-forward" 2>&1 &
+    app_forward=$!
+    curl --noproxy '*' --retry 8 --retry-connrefused -fsS http://127.0.0.1:18445/readyz
+  }
+  run_turn() {
+    local value=$1 prior=${2:-} run_id
+    jq -nc --arg value "$value" --arg session "${session:-}" '{profile:"session",input:{value:$value}} + (if $session=="" then {} else {session:$session} end)' > "$tmp/turn"
+    curl --noproxy '*' -fsS -H "@$tmp/auth-header" --json "@$tmp/turn" "$runs" > "$tmp/started-run"
+    run_id=$(jq -er .id "$tmp/started-run")
+    session=$(jq -er .session "$tmp/started-run")
+    for ((attempt=0;attempt<70;attempt++)); do
+      curl --noproxy '*' -fsS -H "@$tmp/auth-header" "$runs/$run_id" > "$tmp/run"
+      if jq -e --arg v "$value" --arg p "$prior" '.state=="completed" and .result.value==$v and (.result.previous // "")==$p' "$tmp/run" >/dev/null; then
+        printf 'Committed run %s for session %s\n' "$run_id" "$session"
+        return
+      fi
+      sleep .3
+    done
+    jq '{id,state,error}' "$tmp/run" >&2
+    return 1
+  }
+  local runs=http://127.0.0.1:18445/runtime/v1/projects/alpha/runs
+  start_runtime
+  first_pod=$("${k[@]}" get pod document-runtime -o jsonpath='{.metadata.uid}')
+  run_turn 'Quarterly contract terms'
+  run_turn 'Renewal clause summary' 'Quarterly contract terms'
+  kill "$app_forward"
+  wait "$app_forward" || true
+  app_forward=''
+  "${k[@]}" delete pod document-runtime --wait --timeout=2m
+  start_runtime
+  second_pod=$("${k[@]}" get pod document-runtime -o jsonpath='{.metadata.uid}')
+  test "$first_pod" != "$second_pod"
+  access_token
+  run_turn 'Next review actions' 'Renewal clause summary'
+}

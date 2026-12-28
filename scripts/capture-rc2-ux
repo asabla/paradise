@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+./scripts/local status >/dev/null
+export KUBECONFIG="$PWD/.paradise-local/kubeconfig"
+tmp=$(mktemp -d)
+installation_config=${PARADISE_RC_CONFIG:-config}
+infra='' project_ns='' forward='' issuer_forward='' app_forward='' pg_forward=''
+cleanup(){
+  result=$?
+  if [[ -n $pg_forward ]]; then kill "$pg_forward" 2>/dev/null || true; fi
+  if [[ -n $app_forward ]]; then kill "$app_forward" 2>/dev/null || true; fi
+  if [[ -n $issuer_forward ]]; then kill "$issuer_forward" 2>/dev/null || true; fi
+  if [[ -n $forward ]]; then kill "$forward" 2>/dev/null || true; fi
+  if [[ -n $infra ]]; then
+    if [[ $result != 0 ]]; then
+      kubectl -n "$infra" get pods || true
+      kubectl -n "$infra" logs deploy/core-api --tail=20 || true
+      kubectl -n "$infra" logs deploy/identity --tail=12 || true
+    fi
+    kubectl delete ns "$infra" --timeout=2m || result=1
+  fi
+  if [[ -n $project_ns ]]; then kubectl delete ns "$project_ns" --timeout=2m || result=1; fi
+  rm -rf "$tmp"
+  exit "$result"
+}
+trap cleanup EXIT
+new_ns(){ kubectl create -f - -o jsonpath='{.metadata.name}' <<<"$(jq -nc --arg prefix "$1" '{apiVersion:"v1",kind:"Namespace",metadata:{generateName:$prefix}}')"; }
+infra=$(new_ns paradise-rc2-)
+project_ns=$(new_ns paradise-alpha-)
+kubectl label ns "$project_ns" pod-security.kubernetes.io/enforce=restricted
+k=(kubectl -n "$infra")
+p=(kubectl -n "$project_ns")
+kubectl apply -f "$installation_config/crd"
+kubectl wait --for=condition=Established --timeout=90s crd/agents.agents.paradise.dev
+crd=$(kubectl get crd agents.agents.paradise.dev -o jsonpath='{.metadata.uid}')
+registry="paradise-$(cut -c1-8 .paradise-local/id)-registry"
+port=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5000/tcp") 0).HostPort}}' "$registry")
+repo="127.0.0.1:$port/control-plane"
+: "${PARADISE_RC_IMAGE:?}" "${PARADISE_RC_CHART:?}" "${PARADISE_RC_CONFIG:?}"
+if [[ -n $PARADISE_RC_IMAGE ]]; then
+  [[ $PARADISE_RC_IMAGE =~ ^ghcr.io/[a-z0-9._/-]+@(sha256:[0-9a-f]{64})$ ]] || exit 2
+  digest=${BASH_REMATCH[1]}
+  skopeo copy --preserve-digests --dest-tls-verify=false "docker://$PARADISE_RC_IMAGE" "docker://$repo:fixture"
+  test "$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$repo:fixture")" = "$digest"
+fi
+image="$registry:5000/control-plane@$digest"
+control_plane="$image"
+identity="identity.$infra.svc"
+api="core-api.$infra.svc"
+issuer="https://$identity:8443/realms/paradise-local"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=fixture-ca -keyout "$tmp/ca.key" -out "$tmp/ca.crt" 2>/dev/null
+certificate(){
+ local host=$1 secret=$2
+ openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$host" -keyout "$tmp/key" -out "$tmp/csr" 2>/dev/null
+ printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$host" > "$tmp/ext"
+ openssl x509 -req -days 1 -CA "$tmp/ca.crt" -CAkey "$tmp/ca.key" -CAcreateserial -in "$tmp/csr" -extfile "$tmp/ext" -out "$tmp/cert" 2>/dev/null
+ "${k[@]}" create secret tls "$secret" --cert="$tmp/cert" --key="$tmp/key"
+}
+certificate "$api" public-api-tls
+cp "$tmp/cert" "$tmp/portal-api.crt"
+certificate "$identity" identity-tls
+"${k[@]}" create configmap site-ca --from-file=ca.crt="$tmp/ca.crt"
+openssl rand -hex 32 | tr -d '\n' > "$tmp/password"
+"${k[@]}" create secret generic demo-login --from-file=password="$tmp/password"
+subject=3c657092-b8cc-48d2-8b5a-37789c0b3920
+operator_subject=7fdec2e8-f62a-4b89-9d6f-6ddde3cacf81
+jq --arg id "$subject" --arg operator "$operator_subject" '
+  .users[0].id=$id | .users += [(.users[0] | .id=$operator | .username="operator" | .lastName="Operator" | .email="operator@example.invalid")]
+' dev/realm.json > "$tmp/realm.json"
+"${k[@]}" create configmap local-realm --from-file=realm.json="$tmp/realm.json"
+jq -n --arg ns "$project_ns" --arg issuer "$issuer" --arg subject "$subject" --arg operator "$operator_subject" \
+ '{projects:{alpha:{namespace:$ns,assignments:[{issuer:$issuer,subject:$subject,role:"developer",runtimeApprover:true},
+  {issuer:$issuer,subject:$operator,role:"operator"}]}}}' > "$tmp/projects.json"
+"${k[@]}" create configmap project-policy --from-file=projects.json="$tmp/projects.json"
+"${k[@]}" create --dry-run=client -f dev/identity.yaml -o json | jq --arg url "https://$identity:8443" '
+ .spec.template.spec.volumes += [{name:"tls",secret:{secretName:"identity-tls"}}] |
+ .spec.template.spec.containers[0] |= (.args += ["--hostname="+$url,"--https-certificate-file=/tls/tls.crt","--https-certificate-key-file=/tls/tls.key","--http-enabled=false"] |
+ .volumeMounts += [{name:"tls",mountPath:"/tls",readOnly:true}] |
+ .ports=[{name:"https",containerPort:8443}] | .readinessProbe.httpGet.port="https" | .readinessProbe.httpGet.scheme="HTTPS")' | "${k[@]}" create -f -
+"${k[@]}" expose deployment identity --name=identity --port=8443 --target-port=https
+"${k[@]}" rollout status deployment/identity --timeout=4m
+jq -n --arg ns "$project_ns" --arg img "$image" --arg issuer "$issuer" \
+ '{image:$img,projectNamespace:$ns,api:{issuer:$issuer,audience:"paradise-api",projectPolicyConfigMap:"project-policy",tlsSecret:"public-api-tls",issuerCAConfigMap:"site-ca"}}' > "$tmp/values.json"
+chart=${PARADISE_RC_CHART:-deploy/charts/paradise}
+
+# Exercise Helm mounting the portal's independent reader credentials into the API.
+portal_sql() {
+  local role=$1 db=$2
+  shift 2
+  "${k[@]}" exec -i postgres-fixture-0 -- psql -X -v ON_ERROR_STOP=1 -AtqU "$role" -d "$db" "$@"
+}
+
+prepare_portal_data() {
+  local runs_password history_password sql_owner_id
+  runs_password=$(openssl rand -hex 32)
+  history_password=$(openssl rand -hex 32)
+  printf "CREATE ROLE portal_runs LOGIN PASSWORD '%s'; CREATE ROLE portal_history LOGIN PASSWORD '%s';\n" "$runs_password" "$history_password" | admin
+  for role in owner operator router ingress feedback; do
+    admin -c "CREATE ROLE portal_$role LOGIN"
+  done
+  writer_password=$(openssl rand -hex 32)
+  printf "CREATE ROLE portal_writer LOGIN PASSWORD '%s';\n" "$writer_password" | admin
+  admin -c 'CREATE DATABASE portal_state OWNER portal_owner'
+  printf 'postgresql://portal_writer:%s@postgres-fixture:5432/portal_state?sslmode=verify-full&sslrootcert=/checkpoint-ca/ca.crt' "$writer_password" > "$tmp/runtime-dsn"
+  "${k[@]}" create secret generic portal-runtime --from-file=dsn="$tmp/runtime-dsn"
+  local migration=(-v project_name=alpha -v project_database=portal_state -v writer_role=portal_writer
+    -v operator_role=portal_operator -v router_role=portal_router -v ingress_role=portal_ingress
+    -v reader_role=portal_runs -v feedback_role=portal_feedback)
+  for file in state/v1.sql routing/{v1,instances-v1}.sql telemetry/{runs-v1,inspection-v1}.sql evaluation/{feedback-v1,run-page-v1,discovery-v1}.sql; do
+    portal_sql portal_owner portal_state "${migration[@]}" < "$installation_config/$file"
+  done
+  portal_sql portal_owner portal_state -v project_name=alpha -v project_database=portal_state -v writer_role=portal_writer \
+    -v reader_role=portal_history < "$installation_config/state/runtime-history-v1.sql"
+
+  printf 'postgresql://portal_runs:%s@postgres-fixture/portal_state?sslmode=verify-full&sslrootcert=/etc/paradise/portal/database-ca/ca.crt' "$runs_password" > "$tmp/run-reader-dsn"
+  printf 'postgresql://portal_history:%s@postgres-fixture/portal_state?sslmode=verify-full&sslrootcert=/etc/paradise/portal/database-ca/ca.crt' "$history_password" > "$tmp/history-reader-dsn"
+  "${k[@]}" create secret generic run-reader --from-file=dsn="$tmp/run-reader-dsn"
+  "${k[@]}" create secret generic history-reader --from-file=dsn="$tmp/history-reader-dsn"
+  printf '%s\n' '{"projects":{"alpha":["document-assistant"]}}' > "$tmp/workbenches.json"
+  "${k[@]}" create configmap workbench-map --from-file="$tmp/workbenches.json"
+
+  local render=(helm template core "$chart" -n "$infra" -f "$tmp/values.json" --kube-version 1.37.3)
+  reject_portal_values() {
+    local expected=$1
+    shift
+    if "${render[@]}" "$@" > "$tmp/helm-rejection" 2>&1; then
+      echo "invalid portal values rendered successfully" >&2
+      return 1
+    fi
+    grep -F "$expected" "$tmp/helm-rejection" >/dev/null
+  }
+  reject_portal_values 'api.portal.enabled is required' --set api.portal.workbenchMapConfigMap=workbench-map
+  reject_portal_values 'api.portal.project is required' --set api.portal.enabled=true --set api.portal.runReaderDSNSecret=run-reader
+  reject_portal_values 'require distinct Secrets' --set api.portal.enabled=true --set api.portal.project=alpha \
+    --set api.portal.runReaderDSNSecret=history-reader --set api.portal.checkpointReaderDSNSecret=history-reader
+
+  jq '.api.portal={enabled:true,project:"alpha",runReaderDSNSecret:"run-reader",checkpointReaderDSNSecret:"history-reader",
+    databaseCAConfigMap:"database-ca",workbenchMapConfigMap:"workbench-map"}' "$tmp/mutations.json" > "$tmp/portal-values.json"
+  mv "$tmp/portal-values.json" "$tmp/mutations.json"
+}
+
+# Exercise the packaged signed endpoints and their independent database roles.
+prepare_signed_releases() {
+  local promotion_password rollback_password policy_digest
+  promotion_password=$(openssl rand -hex 32)
+  rollback_password=$(openssl rand -hex 32)
+  printf "CREATE ROLE portal_promote LOGIN PASSWORD '%s'; CREATE ROLE portal_rollback LOGIN PASSWORD '%s';\n" "$promotion_password" "$rollback_password" | admin
+  evaluator_password=$(openssl rand -hex 32)
+  printf "CREATE ROLE portal_evaluator LOGIN PASSWORD '%s'; CREATE ROLE portal_reviewer LOGIN;\n" "$evaluator_password" | admin
+  printf 'postgresql://portal_evaluator:%s@127.0.0.1:18446/portal_state?sslmode=verify-ca&sslrootcert=%s/db-ca.crt' "$evaluator_password" "$tmp" > "$tmp/gate-dsn"
+  for migration in read-v1 kubernetes-v1 approvals-v1 deployments-v1 rollback-v1 promotion-v1; do
+    admin -v writer_role=audit_writer < "$installation_config/audit/$migration.sql"
+  done
+  local migration_args=(-v project_name=alpha -v project_database=portal_state -v writer_role=portal_writer
+    -v operator_role=portal_operator -v router_role=portal_router -v evaluator_role=portal_evaluator
+    -v review_role=portal_reviewer -v promotion_role=portal_promote -v rollback_role=portal_rollback)
+  for migration in gates-v1 rollback-v1 promotion-portal-v1 gate-comparisons-v1; do
+    portal_sql portal_owner portal_state "${migration_args[@]}" < "$installation_config/routing/$migration.sql"
+  done
+
+  printf 'postgresql://portal_promote:%s@postgres-fixture/portal_state?sslmode=verify-full&sslrootcert=/etc/paradise/routing/ca/ca.crt' "$promotion_password" > "$tmp/promotion-dsn"
+  printf 'postgresql://portal_rollback:%s@postgres-fixture/portal_state?sslmode=verify-full&sslrootcert=/etc/paradise/routing/ca/ca.crt' "$rollback_password" > "$tmp/rollback-dsn"
+  "${k[@]}" create secret generic portal-promote --from-file=dsn="$tmp/promotion-dsn"
+  "${k[@]}" create secret generic portal-rollback --from-file=dsn="$tmp/rollback-dsn"
+  openssl rand -out "$tmp/review-key" 32
+  "${k[@]}" create secret generic portal-review-key --from-file=key="$tmp/review-key"
+  # This fixture has no approved registry. The signed artifact workflow covers successful publishing.
+  printf '%s\n' '{"rules":[]}' > "$tmp/rules.json"
+  "${k[@]}" create configmap release-trust --from-file="$tmp/rules.json" --from-file=release-ca.crt="$tmp/ca.crt"
+
+  local render=(helm template core "$chart" -n "$infra" -f "$tmp/mutations.json" --kube-version 1.37.3)
+  local trust=(--set api.signedReleases.project=alpha --set api.signedReleases.trustConfigMap=release-trust
+    --set 'api.signedReleases.certificateStores.fixture={release-ca.crt}')
+  if "${render[@]}" "${trust[@]}" --set api.signedReleases.promotionDSNSecret=portal-promote > "$tmp/release-rejection" 2>&1; then
+    echo 'promotion rendered without the browser origin and review key' >&2
+    return 1
+  fi
+  grep -F 'require the enabled portal, HTTPS origin and review key Secret' "$tmp/release-rejection" >/dev/null
+
+  jq --arg origin "https://$api:18443" '.api.signedReleases={project:"alpha",trustConfigMap:"release-trust",
+    certificateStores:{fixture:["release-ca.crt"]},portalOrigin:$origin,reviewKeySecret:"portal-review-key",
+    promotionDSNSecret:"portal-promote",rollbackDSNSecret:"portal-rollback",routingCAConfigMap:"database-ca",gateReviews:true}' \
+    "$tmp/mutations.json" > "$tmp/release-values.json"
+  mv "$tmp/release-values.json" "$tmp/mutations.json"
+}
+
+# Provision services around a new install of the published chart.
+integration/sandbox/postgres-tls "$infra" "$tmp" upgrade
+# Extend the disposable TLS-only database fixture with the two trusted writers.
+sed -i 's/portal_promote,portal_rollback/portal_promote,portal_rollback,portal_writer,portal_evaluator/' "$tmp/pg_hba.conf"
+# Keep the server certificate and the user-scoped TLS rules from the fixture.
+"${k[@]}" create secret generic database-tls --from-file=server.crt="$tmp/db-server.crt" \
+  --from-file=server.key="$tmp/db-server.key" --from-file=pg_hba.conf="$tmp/pg_hba.conf" --from-file=ca.crt="$tmp/db-ca.crt" \
+  --dry-run=client -o json | "${k[@]}" apply -f -
+integration/sandbox/start-postgres "$infra" "$tmp"
+admin(){ "${k[@]}" exec -i postgres-fixture-0 -- psql -X -v ON_ERROR_STOP=1 -AtqU postgres -d postgres "$@"; }
+audit_password=$(openssl rand -hex 32)
+printf "CREATE ROLE audit_writer LOGIN PASSWORD '%s';\n" "$audit_password" | admin
+admin -v writer_role=audit_writer -v retention_seconds=3600 < "$installation_config/audit/v1.sql"
+admin < "$installation_config/audit/workspaces-v1.sql"
+printf 'postgresql://audit_writer:%s@postgres-fixture/postgres?sslmode=verify-full&sslrootcert=/etc/paradise/audit-ca/ca.crt' "$audit_password" > "$tmp/audit-dsn"
+"${k[@]}" create secret generic audit-login --from-file=dsn="$tmp/audit-dsn"
+jq '.api += {enableWorkspaces:true,enableRetirement:true,auditDSNSecret:"audit-login",auditCAConfigMap:"database-ca"}' "$tmp/values.json" > "$tmp/mutations.json"
+prepare_portal_data
+prepare_signed_releases
+helm install core "$chart" -n "$infra" -f "$tmp/mutations.json" --wait --timeout 5m
+test "$("${k[@]}" get deploy core-api -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$control_plane"
+helm list -n "$infra" -o json | jq -e 'any(.[]; .name=="core" and .chart=="paradise-0.5.0-rc.2" and .status=="deployed")'
+
+# Create a normal project Agent and forward the installed API and site identity.
+workload=$(kubectl -n paradise-local get deploy document-assistant -o jsonpath='{.spec.template.spec.containers[0].image}')
+jq --arg img "$workload" '.metadata.name="document-assistant"|.spec.image=$img|.spec.framework="custom"' internal/contract/testdata/v1alpha1/document-assistant.json |
+  "${p[@]}" create -f -
+"${p[@]}" wait --for=condition=Ready agent/document-assistant --timeout=3m
+owner=$("${p[@]}" get agent document-assistant -o jsonpath='{.metadata.uid}')
+"${k[@]}" port-forward --address 127.0.0.1 svc/core-api 18443:443 > "$tmp/api-forward" 2>&1 &
+forward=$!
+"${k[@]}" port-forward --address 127.0.0.1 svc/identity 18444:8443 > "$tmp/issuer-forward" 2>&1 &
+issuer_forward=$!
+"${k[@]}" port-forward --address 127.0.0.1 pod/postgres-fixture-0 18446:5432 > "$tmp/db-forward" 2>&1 &
+pg_forward=$!
+curl_api=(curl --noproxy '*' --cacert "$tmp/ca.crt" --resolve "$api:18443:127.0.0.1")
+origin="https://$api:18443"
+"${curl_api[@]}" --retry 8 --retry-connrefused -fsS "$origin/readyz"
+source integration/upgrade/control-plane
+access_token
+access_token operator "$tmp/operator-header"
+
+source integration/rc2-ux/recovery
+capture_recovery
+source integration/rc2-ux/evaluation
+capture_evaluation
+
+# Refresh both identities after executing the evaluation jobs.
+access_token
+access_token operator "$tmp/operator-header"
+"${curl_api[@]}" -fsS -H "@$tmp/auth-header" "$origin/projects/alpha/sessions?session=$session" > "$tmp/history"
+grep -Fq 'Recovered revision 2 in a new runtime' "$tmp/history"
+grep -Fq 'First checkpoint' "$tmp/history"
+if grep -Fq 'Quarterly contract terms' "$tmp/history"; then exit 1; fi
+"${curl_api[@]}" -fsS -H "@$tmp/operator-header" "$origin/projects/alpha/sessions?session=$session" > "$tmp/other-history"
+grep -Fq 'No checkpoint history is available for this session and account.' "$tmp/other-history"
+result_url="$origin/v1/projects/alpha/agents/document-assistant/promotion/comparisons/$decision"
+"${curl_api[@]}" -fsS -H "@$tmp/operator-header" "$result_url" > "$tmp/comparison.json"
+jq -e 'length==3 and any(.[]; .case=="renewal-date" and .baselinePassed and (.candidatePassed|not))' "$tmp/comparison.json"
+api_spki=$(openssl x509 -in "$tmp/portal-api.crt" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)
+export RC2_ORIGIN="$origin" RC2_API_HOST="$api" RC2_API_SPKI="$api_spki"
+export RC2_OWNER_HEADER="$tmp/auth-header" RC2_OPERATOR_HEADER="$tmp/operator-header"
+export RC2_SESSION="$session" RC2_DECISION="$decision" RC2_CAPTURE_DIR
+node quality/rc2-live-ux.mjs
+jq -n --arg publicImage "$PARADISE_RC_IMAGE" --arg runtimeImage "$PARADISE_RC_RUNTIME" --arg chart "0.5.0-rc.2" \
+  --arg project "alpha" --arg session "$session" --arg first "$first_pod" --arg second "$second_pod" \
+  --arg baseline "$baseline_uid" --arg candidate "$candidate_uid" --arg decision "$decision" \
+  '{chart:$chart,controlPlane:$publicImage,runtimeHost:$runtimeImage,project:$project, session:$session,
+    pods:{before:$first,after:$second},evaluationJobs:{baseline:$baseline,candidate:$candidate},decision:$decision}' > "$RC2_CAPTURE_DIR/evidence.json"

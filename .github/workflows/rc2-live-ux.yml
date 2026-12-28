@@ -1,0 +1,100 @@
+name: RC2 clean install and live UX captures
+on:
+  push:
+    branches: [codex/rc2-live-ux]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: .go-version
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: quality/package-lock.json
+      - uses: ./.github/actions/release-tools
+      - uses: ./.github/actions/local-tools
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: v3.1.6
+      - name: Install fixture tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir artifact-tools
+          cd artifact-tools
+          curl -fsSL --retry 3 https://github.com/oras-project/oras/releases/download/v1.4.0/oras_1.4.0_linux_amd64.tar.gz -o oras.tgz
+          curl -fsSL --retry 3 https://github.com/notaryproject/notation/releases/download/v1.3.2/notation_1.3.2_linux_amd64.tar.gz -o notation.tgz
+          curl -fsSL --retry 3 https://github.com/containerd/containerd/releases/download/v2.4.3/containerd-static-2.4.3-linux-amd64.tar.gz -o containerd.tgz
+          sha256sum -c <<'DIGESTS'
+          3c04696609939393e9943924009ce39177bdf0718d742b35796cb2b42adcbf05  containerd.tgz
+          d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1  oras.tgz
+          e1a0f060308086bf8020b2d31defb7c5348f133ca0dba6a1a7820ef3cbb6dfe5  notation.tgz
+          DIGESTS
+          tar -xzf containerd.tgz --strip-components=1 bin/ctr
+          tar -xzf oras.tgz oras
+          tar -xzf notation.tgz notation
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: Download and verify published RC2 artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/rc2"
+          mkdir -p "$out" "$RUNNER_TEMP/installation" "$RUNNER_TEMP/tools" "$RUNNER_TEMP/rc2-screenshots"
+          gh release download v0.5.0-rc.2 --repo asabla/paradise --dir "$out" \
+            -p SHA256SUMS -p SHA256SUMS.sigstore.json -p SOURCE_REVISION -p oci.json \
+            -p paradise-0.5.0-rc.2.tgz -p paradise-installation.tgz -p paradise-release-tools-linux-amd64.tgz
+          revision=f805c1391110a4d28eb0f597c4187fbad3b77dc7
+          test "$(cat "$out/SOURCE_REVISION")" = "$revision"
+          test "$(jq -er .revision "$out/oci.json")" = "$revision"
+          identity=https://github.com/asabla/paradise/.github/workflows/release-candidate.yml@refs/heads/main
+          policy=(--certificate-identity "$identity" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-sha "$revision")
+          cosign verify-blob "${policy[@]}" --bundle "$out/SHA256SUMS.sigstore.json" "$out/SHA256SUMS"
+          (
+            cd "$out"
+            for asset in SOURCE_REVISION oci.json paradise-0.5.0-rc.2.tgz paradise-installation.tgz paradise-release-tools-linux-amd64.tgz; do
+              awk -v asset="$asset" '$2==asset' SHA256SUMS | sha256sum --strict -c -
+            done
+          )
+          image=$(jq -er .image "$out/oci.json")
+          runtime=$(jq -er .runtimeHost "$out/oci.json")
+          chart=$(jq -er .chart "$out/oci.json")
+          for ref in "$image" "$runtime" "$chart"; do cosign verify "${policy[@]}" "$ref" >/dev/null; done
+          tar -xzf "$out/paradise-installation.tgz" -C "$RUNNER_TEMP/installation"
+          tar -xzf "$out/paradise-release-tools-linux-amd64.tgz" -C "$RUNNER_TEMP/tools"
+          {
+            echo "PARADISE_RC_CONFIG=$RUNNER_TEMP/installation/paradise/config"
+            echo "PARADISE_RC_CHART=$out/paradise-0.5.0-rc.2.tgz"
+            echo "PARADISE_RC_IMAGE=$image"
+            echo "PARADISE_RC_RUNTIME=$runtime"
+            echo "RC2_TOOLS=$RUNNER_TEMP/tools/paradise-release-tools"
+            echo "RC2_CAPTURE_DIR=$RUNNER_TEMP/rc2-screenshots"
+          } >> "$GITHUB_ENV"
+      - name: Install browser and OCI transport
+        run: |
+          command -v skopeo >/dev/null || sudo apt-get install -y skopeo
+          npm ci --prefix quality --ignore-scripts --no-audit
+          cd quality
+          npx --no-install playwright install chromium
+      - name: Start clean Kubernetes cluster
+        run: ./scripts/local up
+      - name: Install RC2, run evaluation and recovery, and capture live pages
+        run: ./scripts/capture-rc2-ux
+      - name: Retain live RC2 captures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rc2-live-ux
+          path: ${{ runner.temp }}/rc2-screenshots/
+          if-no-files-found: warn
+      - if: always()
+        run: if [[ -s .paradise-local/id ]]; then ./scripts/local down; fi
