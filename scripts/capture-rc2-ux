@@ -111,6 +111,7 @@ prepare_portal_data() {
   for file in state/v1.sql routing/{v1,instances-v1}.sql telemetry/{runs-v1,inspection-v1}.sql evaluation/{feedback-v1,run-page-v1,discovery-v1}.sql; do
     portal_sql portal_owner portal_state "${migration[@]}" < "$installation_config/$file"
   done
+  portal_sql portal_owner portal_state -c 'INSERT INTO paradise_trace.inspection_policy(span_seconds,audit_seconds,spans_per_minute) VALUES(3600,3600,10)'
   portal_sql portal_owner portal_state -v project_name=alpha -v project_database=portal_state -v writer_role=portal_writer \
     -v reader_role=portal_history < "$installation_config/state/runtime-history-v1.sql"
 
