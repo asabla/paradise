@@ -38,8 +38,8 @@ try {
     expect(historyResponse.status()).toBe(200);
     const history = owner.getByRole('region', { name: 'Checkpoint history' });
     await expect(history.getByRole('row').filter({ hasText: 'Recovered revision 2 in a new runtime' })).toBeVisible();
-    await expect(history.getByText('Continued from revision 1', {exact:true})).toBeVisible();
-    await expect(history.getByText('First checkpoint', {exact:true})).toBeVisible();
+    await expect(history.getByRole('cell', {name:'Continued from revision 1', exact:true})).toBeVisible();
+    await expect(history.getByRole('cell', {name:'First checkpoint', exact:true})).toBeVisible();
     await screenshot(owner, '03-checkpoint-recovery');
     await owner.setViewportSize(mobile);
     await screenshot(owner, '05-checkpoint-recovery-mobile');
